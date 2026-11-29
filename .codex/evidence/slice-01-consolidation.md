@@ -34,3 +34,22 @@ coordinationrecords. Commands: targetedguest_switch/registration unittest,
 verification-policy and fullquality. Result18PASS0skip/full4058run37skip0fail.
 arc42Updated=false;adrUpdated=false; reviewedexistingdecisionsunchanged. Actual
 CP_COMMIT and pushref will be recorded privately after successful D8 publication.
+
+## issue-516-classic-native-acceptance / S516-01
+
+Independent Senior Tester and Senior DevOps reviews accepted. S3 and S3D
+passed. The local native host identity matched. Official RC-5 and RC-6.3
+refs, candidate tree and all six release checksums matched. Twenty retained
+upgrade and recovery artifact hashes matched. The exact candidate activation,
+regular no-op and staged abort/recovery results remain eligible for reuse.
+Preview exits and some exact argv are supported by the prior run summary.
+The occupied host and missing independent human block the fresh live case.
+No new live or external quality runs. Existing arc42 and lifecycle ADR
+constraints reviewed. No amendments needed.
+
+CP_RECORD: workflowVersion 1.0, sliceId S516-01. Rollback reference
+`8b64a87a1e9c76bdff651e443fa13aac351e7e76`. Tracked files are the
+slice-01 distribution and consolidation evidence. Redacted issue-local
+matrix and test results remain protected. Targeted git diff --check and
+required source and artifact admission checks passed for the read-only
+slice. Fresh fixture remains gated. arc42Updated=false; adrUpdated=false.
