@@ -35,15 +35,22 @@ explicit task changes the product scope.
 ## Operating Assumptions
 
 - Treat the runtime as native Linux only.
-- For authorized agent-run tests and quality gates, connect via SSH to
-  `matthias@192.168.178.33` and execute directly on that Linux host.
-  Resolve the remote repository path and verify that tested files match the
-  current task changes before running checks. If SSH or the Linux host is
-  unavailable, report verification as blocked instead of using another host.
-- Read SSH credentials from `~/.access` in the agent user's home directory.
-  Keep credentials out of tool output, logs, command arguments and repository
-  files. If credentials are missing or unusable, report verification as blocked.
-  Credentials alone do not authorize tests or quality gates.
+- For authorized agent-run tests and quality gates, use the designated native
+  Linux test host. At the start of each session, verify native Linux and check
+  the operator-enrolled local identity at
+  `~/.config/tiny-swarm-world/test-host-id`. This owner-only regular file (mode
+  0600) contains the SHA-256 of the bytes of `/etc/machine-id`. Compare locally
+  without printing either value. Enroll or replace it only on explicit operator
+  designation of the machine. IP addresses and hostnames are routing hints.
+- On a verified match, run directly from the local repository root. Otherwise
+  use SSH to the operator-provided endpoint with its trusted pinned host key.
+  Resolve the repository root and verify that tested files match the current
+  task changes before running checks. If neither route can verify the test
+  host, report verification as blocked.
+- If SSH authentication is needed, use operator-provided protected credentials
+  from `~/.access`. Keep credentials, host identity and host-key values out of
+  tool output, logs, command arguments and repository files. Host identity and
+  credentials establish neither authorization nor a qualifying live fixture.
 - Use Linux Python;
 - Use POSIX paths and shell commands in examples, scripts, tests, and docs.
 - Do not introduce external static-analysis CI configuration unless explicitly
@@ -139,8 +146,8 @@ inspection.
 - Do not start agent-run tests or quality gates during ongoing development.
   Run them when creating a pull request or when the user explicitly requests
   verification.
-- Run authorized tests and quality gates on the SSH Linux test host specified
-  under Operating Assumptions, from its verified repository root.
+- Run authorized tests and quality gates on the designated Linux test host
+  verified under Operating Assumptions, from its verified repository root.
 - Preferred quality gate from the repository root:
   `python3 modules/tsw_core/tools/linux/quality_gate.py quality`
 - When verification is authorized, run the nearest relevant sub-gate first:
