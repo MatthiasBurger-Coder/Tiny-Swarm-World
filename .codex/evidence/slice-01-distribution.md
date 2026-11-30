@@ -27,3 +27,12 @@ verification-policy gate. execute_governance_fix and open_requirements ACCEPT
 exactworkflow/context amendment and neutral read-only admission wording. No
 workflow-create backwards or productscope change. Retry1/3: verification-policy
 first then fullquality against refreshed source; five repair hashes unchanged.
+
+## issue-516-classic-native-acceptance / S516-01
+
+- Purpose is host, candidate and evidence admission. S3 passed on the clean matched workflow branch. S3D returned the serial order S516-01 → S516-02 → S516-03.
+- Selected streams are tests/evidence, runtime admission, and architecture. Senior Tester and Senior DevOps supply read-only specialist reviews. Root integrates findings under the existing native-host architecture review.
+- Real subagents used. A single writer owns the issue-local matrix and test results. The current dedicated workflow checkout is used for serial work.
+- Native host and protected evidence locks are shared with S516-02. No parallel writers or live operations. Root consolidates accepted findings and runs the diff and artifact checks.
+- Targets are `.tiny-swarm/evidence/issue-516/requirement_matrix.md` and `test_results.md`, with the prescribed workflow slice distribution and consolidation records.
+- Required verification includes branch and context hashes, enrolled local identity, official release SHA/tree and manifest, retained artifact and fixture review.

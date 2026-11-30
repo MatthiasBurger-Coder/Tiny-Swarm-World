@@ -1,41 +1,23 @@
-# Four-role authoring gate
+# Three Amigos planning decision
 
-Decision: READY_FOR_WORKFLOW; confidence95percent; FULL_PATH.
-Process: workflow create. Branch: docs/workflow-issue440-open-20261111. Baseline: c40d87ed81101dd582a112fe8b427d84372f36e2.
-Original request: create a workflow for the remaining #440 points.
+Requested scope is the remaining Native Linux acceptance of #516 and durable test-host identification. This is workflow authoring under FULL_PATH because test-host selection changes agent governance. The Classic Beta scope in #513 and the frozen candidate in #514 remain authoritative. The closed #440 workflow is historical and remains in Git at the authoring baseline. Confidence for the bounded plan is 95%. Decision **READY_FOR_WORKFLOW**. Live execution remains contingent on the relevant prerequisites.
 
-Four real read-only Codex subagents contributed; no same-author role fiction:
+| Review role | Finding |
+| --- | --- |
+| Senior Requirement Engineer | Keep the independent human acceptance criterion. Retain adequate RC-6.3 upgrade and recovery evidence. #517 owns release approval. |
+| Senior System Architect | Pin machine identity outside Git and revalidate every session. Strict SSH is the remote route. Admission of the host and qualification of a clean fixture are independent. The arc42 constraints, quality requirements and native lifecycle ADR cover the existing boundary. |
+| Senior Python Automation Developer | Host selection belongs in agent operating instructions. The reproduced inventory limit belongs with the Incus adapter owner. A later repair must retain bounded output, complete ownership verification and fail-closed behavior. |
+| Senior Tester | Review retained exact-candidate files and rerun deficient cases only. Human setup must record all interventions and verify required functions and credentials with trusted TLS. |
 
-| Role | Agent | Decision / required refinement |
-|---|---|---|
-| Senior Requirement Engineer | open_requirements | READY; preserve47LCM/15parent/45childAC/late/global and historicalP01; source acquisition first; no live consent inferred |
-| Senior System Architect | open_architecture | READY; no new ADR under existing policy; all helper/policy edits before C/preparation; only capability-only childK; real restoration before downtime |
-| Senior Python Automation Developer | open_python | READY; add explicit product and SIGINT/API-down producer/reporter implementation locks; canonical core source, native wrappers only |
-| Senior Tester | open_testing | READY; historical18/4058not a new-branch/live PASS; designated SSH/WSL, exact source; PR authorization before actual Sonar |
+## Options considered
 
-Root integrated those constraints in14 ordered slices. No product code,
-configuration, CI, ADR or live state changes occur during authoring. Original
-uncommitted repair and its evidence stay in the original workspace. The clean
-new branch publishes only the regenerated planning files, not runtime fixes.
+| Option | Assessment |
+| --- | --- |
+| Replace the hardcoded IP | Restores routing until the next address change. The address provides no durable identity. |
+| Require SSH on every run | Pinned SSH works off-host. Local sessions incur an unnecessary network dependency. |
+| Enroll local identity and keep pinned SSH for remote sessions | Selected. Persists across sessions, preserves target verification and supports execution on the host regardless of address. Enrollment needs operator designation and host-specific evidence. |
+| Use a separate clean native fixture | Preferred for BETA-02. Preserves the current installation. A verified pre-install restore point on the designated host is also viable, subject to specific operator consent for restoration. |
+| Accept the agent replay or current installation | Useful technical evidence. Neither covers the fresh, independent human criterion. |
+| Raise the inventory cap or remove archives | Changes candidate behavior or fixture state. Record the defect with the responsible owner. If a successor is selected, qualify its exact revision. |
 
-arc42 checked: existing building blocks, runtime/deployment and accepted Classic
-lifecycle/scoped profile ADRs. No decision change; actual implementation deltas
-reopen appropriate review. Console review only if future CLI output changes;
-no browser frontend scope. Same-host writes/effects serialize, independent
-read-only role reviews may run concurrently.
-
-Authoring checks: complete metadata/DAG/locks, paths, all requirement IDs, source
-hashes, catalogue links and git diff --check. Full Python quality NOT_RUN_DOC_ONLY
-for this plan. Historical repair evidence is explicitly bounded. Published
-commit/push identity is recorded after reviewed authoring publication; no PR,
-merge, issue mutation or cleanup is authorized.
-
-Final specialist corrections incorporated: late/global owner remapping and
-historical Sonar wording;05/12 policy-contract test locks preserving fixed
-candidate-denial assertions;02 explicit tested fixture-restored→product-window
-re-entry before freeze;09 admitted K rather than structurally accepted C.
-
-Final read-back: open_requirements ACCEPT (47LCM/15parent/45child plus late/global
-owners); open_architecture ACCEPT (re-entry/C-preparation/K-admission sequence);
-open_python ACCEPT (policy/capability test scope and canonical source paths).
-These verdicts accept authoring only, not execution or Epic completion.
+Dependency review found one serial path with no cycles. A clean fixture, a human operator and live consent are execution prerequisites. Backend, frontend and product architecture changes are outside this workflow. Native Linux, Incus/LXC and Docker Swarm boundaries remain applicable.
