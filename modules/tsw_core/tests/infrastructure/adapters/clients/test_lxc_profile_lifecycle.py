@@ -344,7 +344,85 @@ class ListenerFrameRunner(FrameRunner):
         return self.listener_result
 
 
+def archived_inventory(runner, intent):
+    profile_name = intent.profile.profile.profile_name
+    profiles = runner.frames['/1.0/profiles?recursion=1&project=default']
+    profiles[0]['used_by'].append('/1.0/instances/' + intent.node_name)
+    profiles.append({'name': profile_name, 'project': 'default',
+                     'description': 'Tiny Swarm World installation profile',
+                     'config': intent.markers(), 'devices': intent.devices(),
+                     'used_by': ['/1.0/instances/' + intent.node_name]})
+    runner.frames['/1.0/instances?recursion=1&project=default'] = [instance_fixture(intent)]
+    for index in range(12):
+        project = f'archive-{index}'
+        runner.frames['/1.0/projects?recursion=1'].append(
+            {'name': project, 'description': '', 'config': {}, 'used_by': []})
+        runner.frames[f'/1.0/profiles?recursion=1&project={project}'] = profiles
+        archives = [dict(name=f'stopped-{entry}', project=project, config={'user.archive': 'x' * 4096},
+                         devices={}, profiles=['docker-swarm'], ephemeral=False, stateful=False,
+                         type='container', status='Stopped', status_code=102) for entry in range(8)]
+        runner.frames[f'/1.0/instances?recursion=1&project={project}'] = archives
+        profiles[0]['used_by'].extend(f'/1.0/instances/{entry["name"]}?project={project}' for entry in archives)
+    return archives
+
+
 class RealObservationFrameTests(unittest.IsolatedAsyncioTestCase):
+    async def test_repeated_complete_archive_observations_keep_shared_command_budget(self):
+        intent = intent_fixture()
+        for read_only in (True, False):
+            runner = FrameRunner()
+            last_archive = archived_inventory(runner, intent)[-1]
+            adapter = IncusProfileLifecycleRuntime(runner)
+            with self.subTest(read_only=read_only), FakeInstallationLock().exclusive('setup') as lease, \
+                    patch('tiny_swarm_world.infrastructure.adapters.clients.lxc.profile.lifecycle.assert_local_socket'):
+                if read_only:
+                    runtime = adapter.for_observation(intent)
+                    runtime.budget.command_limit = 4096  # Same limit as the read-only reproduction.
+                else:
+                    runtime = adapter.for_preparation(lease, full_setup=True).for_operation(lease, intent)
+                first = await runtime.inspect(intent)
+                self.assertEqual((first.profile_state, first.instance_state, first.instance_uuid),
+                                 ('exact', 'stopped', _UUID))
+                self.assertTrue(first.effective_routes_match)
+                if not read_only:
+                    self.assertEqual(runtime.endpoint_kind, intent.endpoint_kind)
+                # The archive config alone exceeds 16 MiB over these 45 complete observations.
+                for _ in range(44):
+                    self.assertEqual(await runtime.inspect(intent), first)
+                self.assertEqual(runner.root_reads, 90)
+                last_archive['config']['user.archive'] = 'updated'
+                changed = await runtime.inspect(intent)
+                self.assertNotEqual(changed.preservation_sha256, first.preservation_sha256)
+                self.assertEqual(changed.base_profiles_sha256, first.base_profiles_sha256)
+                last_archive['profiles'].append(intent.profile.profile.profile_name)
+                with self.assertRaises(LifecycleStateError):
+                    await runtime.inspect(intent)
+                self.assertEqual(runtime.budget.commands, len(runner.calls))
+
+    async def test_archive_observation_keeps_per_command_and_total_output_limits(self):
+        intent = intent_fixture()
+        for size in (8 * 1024 * 1024 + 1, 6 * 1024 * 1024):
+            runner = FrameRunner()
+            archived_inventory(runner, intent)
+            capture = runner.run
+
+            async def padded(args, timeout):
+                result = await capture(args, timeout)
+                if args[-1].startswith('/1.0/instances?recursion=1&project=archive-'):
+                    return LxcNodeCommandResult(0, result.stdout.ljust(size))
+                return result
+
+            runtime = IncusProfileLifecycleRuntime(runner).for_observation(intent)
+            with self.subTest(size=size), patch.object(runner, 'run', side_effect=padded), \
+                    patch('tiny_swarm_world.infrastructure.adapters.clients.lxc.profile.lifecycle.assert_local_socket'), \
+                    self.assertRaises(LifecycleStateError):
+                await runtime.inspect(intent)
+            stop_project = 'archive-0' if size > 8 * 1024 * 1024 else 'archive-2'
+            self.assertEqual(runner.calls[-1][-1], '/1.0/instances?recursion=1&project=' + stop_project)
+            self.assertEqual(runtime.budget.commands, len(runner.calls))
+            with patch('tiny_swarm_world.infrastructure.adapters.clients.lxc.profile.lifecycle.assert_local_socket'):
+                self.assertEqual((await runtime.inspect(intent)).profile_state, 'exact')
+
     async def test_listener_observation_avoids_unused_cgroup_expansion_without_losing_pid_data(self):
         stdout = 'LISTEN 0 4096 127.0.0.53:53 0.0.0.0:* users:(("systemd-resolve",pid=41,fd=14))\n'
         runner = ListenerFrameRunner(LxcNodeCommandResult(0, stdout))
