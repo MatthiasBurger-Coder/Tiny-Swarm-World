@@ -104,6 +104,13 @@ For a fresh selective installation, bounded read-only Incus inventory must prove
 that no configured or Tiny Swarm World marked node already exists before assigning
 a new installation identity. Existing nodes without a manifest require explicit
 W02 inventory/adoption; setup refuses rather than guessing or resetting them.
+
+Each installation-profile observation checks all projects, profiles and instances.
+It validates captured standard output against limits of 8 MiB per command and
+16 MiB per complete observation. Repeated observations share the operation's
+command and runtime limits. If an observation is incomplete, setup stops and
+retains any existing checkpoint for recovery.
+
 Fresh desired inventory initially leaves observed component versions unknown.
 After successful setup, including its existing Portainer authentication and endpoint
 checks, a new complete Swagger or Traefik bundle whose immutable desired pins match

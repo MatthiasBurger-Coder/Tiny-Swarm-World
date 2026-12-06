@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 import json
 import math
@@ -28,6 +28,13 @@ from tiny_swarm_world.domain.lifecycle.models import InstallationProfileBinding
 from tiny_swarm_world.domain.lifecycle.profile_lifecycle import ManagerCreateIntent, ProfileCapabilityMatrix
 
 _ERROR = 'Scoped Incus observation or effect is unknown; preserve the checkpoint for explicit recovery.'
+_COMMAND_OUTPUT_LIMIT = 8 * 1024 * 1024
+_TOTAL_OUTPUT_LIMIT = 16 * 1024 * 1024
+
+
+@dataclass
+class OutputBudget:
+    used: int = 0
 
 
 @dataclass
@@ -35,7 +42,7 @@ class Budget:
     remaining: float = 300.0
     busy: bool = False
     commands: int = 0
-    output: int = 0
+    output: OutputBudget = field(default_factory=OutputBudget)
     command_limit: int = 2048
 
 
@@ -47,6 +54,7 @@ class IncusProfileLifecycleRuntime:
         self.intent: ManagerCreateIntent | None = None
         self.endpoint_kind: str | None = None
         self.budget = Budget()
+        self._observation_output: OutputBudget | None = None
 
     def for_observation(self, intent: ManagerCreateIntent) -> 'IncusProfileLifecycleRuntime':
         private = copy(self)
@@ -93,17 +101,24 @@ class IncusProfileLifecycleRuntime:
         return observations.metadata(raw)
 
     async def inspect(self, intent: ManagerCreateIntent) -> ProfileObservation:
+        private = copy(self)
         if self.lease is None:
-            private = copy(self)
             private.capabilities = None
             if self.intent != intent:
                 private.budget = Budget()
             private.intent = ManagerCreateIntent.model_validate_json(intent.model_dump_json())
+        else:
+            self.lease.require_active()
+            if self.intent is not None and self.intent != intent:
+                raise LifecycleStateError(_ERROR)
+        # Bound each complete observation independently. The operation still
+        # pays for every command and its runtime, including failed observations.
+        private._observation_output = OutputBudget()
+        try:
             return await observations.inspect_runtime(private, intent)
-        self.lease.require_active()
-        if self.intent is not None and self.intent != intent:
-            raise LifecycleStateError(_ERROR)
-        return await observations.inspect_runtime(self, intent)
+        finally:
+            if self.lease is not None and private.endpoint_kind is not None:
+                self.endpoint_kind = private.endpoint_kind
 
     async def create_profile(self, intent: ManagerCreateIntent) -> None:
         binding = require_bound(self, intent)
@@ -158,10 +173,11 @@ async def _update_profile(self: IncusProfileLifecycleRuntime, intent: ManagerCre
         raise LifecycleStateError(_ERROR)
     payload = {'endpoint_kind': intent.endpoint_kind, 'path': uri, 'before': row, 'target': {'description': row['description'],
                'config': intent.markers(), 'devices': intent.devices()}}
-    if self.budget.commands + 3 > self.budget.command_limit or self.budget.output + 3 * 1024 * 1024 > 16 * 1024 * 1024:
+    cas_output = 3 * 1024 * 1024  # Bound both HTTP bodies and finite headers, including discarded metadata.
+    if self.budget.commands + 3 > self.budget.command_limit or self.budget.output.used + cas_output > _TOTAL_OUTPUT_LIMIT:
         raise LifecycleStateError(_ERROR)
     self.budget.commands += 2
-    self.budget.output += 3 * 1024 * 1024  # Bound both HTTP bodies and finite headers, including discarded metadata.
+    self.budget.output.used += cas_output
     result = await self._run_effect(intent, ('/usr/bin/env', '-i', 'LC_ALL=C', 'PATH=/usr/sbin:/usr/bin:/sbin:/bin',
         '/usr/bin/python3', '-I', '-B', '-c', PROFILE_CAS,
         json.dumps(payload, sort_keys=True, separators=(',', ':'))))
@@ -260,16 +276,16 @@ async def _dispatch_profile_command(self: IncusProfileLifecycleRuntime, args: tu
         budget.remaining -= duration
     if budget.remaining < 0:
         raise LifecycleStateError(_ERROR)
-    return _checked_stdout(result, budget)
+    return _checked_stdout(result, self._observation_output or budget.output)
 
 
-def _checked_stdout(result: LxcNodeCommandResult, budget: Budget) -> str:
+def _checked_stdout(result: LxcNodeCommandResult, budget: OutputBudget) -> str:
     if (type(result.returncode) is not int or result.returncode != 0 or result.timed_out is not False
             or result.failure_hint is not None or type(result.stdout) is not str
             or type(result.stderr) is not str or result.stderr):
         raise LifecycleStateError(_ERROR)
     count = len(result.stdout.encode('utf-8', 'strict'))
-    budget.output += count
-    if count > 8388608 or budget.output > 16777216:
+    budget.used += count
+    if count > _COMMAND_OUTPUT_LIMIT or budget.used > _TOTAL_OUTPUT_LIMIT:
         raise LifecycleStateError(_ERROR)
     return result.stdout
