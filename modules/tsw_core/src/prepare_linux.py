@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shlex
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -14,6 +13,9 @@ from tiny_swarm_world.application.ports.native_preparation import HostPackagePre
 from tiny_swarm_world.infrastructure.composition_native_preparation import (
     build_native_preparation_evidence_writer,
     build_native_preparation_service,
+    guided_preview,
+    report_pending,
+    report_standalone_next,
     record_python_preparation,
     package_preparation_observation,
     run_incus_preparation,
@@ -45,24 +47,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     if _checkpoint_blocked(evidence, plan):
         _prepare_remaining(read_only=True, service_profile=args.service_profile)
         return 2
-    if not (args.preflight or args.dry_run):
-        try:
-            path_identity = _validate_mutation_paths(is_wsl=plan.facts.is_wsl)
-        except (OSError, RuntimeError):
-            print("BLOCKED: Use an ordinary account, complete trusted release and owned Linux-native checkout/venv. Next: ./modules/tsw_native_linux/boostrap/prepare_linux.sh --dry-run", file=sys.stderr)
-            return 2
     if plan.failures:
         for failure in plan.failures:
             print(f"BLOCKED: {failure}", file=sys.stderr)
         print("No host packages were changed.", file=sys.stderr)
         return 1
+    read_only = args.preflight or args.dry_run
+    if not read_only or guided_preview():
+        try:
+            path_identity = _validate_mutation_paths(is_wsl=plan.facts.is_wsl)
+        except (OSError, RuntimeError):
+            print("BLOCKED: Use an ordinary account, complete trusted release and owned Linux-native checkout/venv. Next: ./modules/tsw_native_linux/boostrap/prepare_linux.sh --dry-run", file=sys.stderr)
+            return 2
     print(f"Ubuntu {plan.facts.version_id} x86_64 prerequisite preflight passed (WSL2={plan.facts.is_wsl}).")
     if not plan.missing_packages:
         print("Host packages are already prepared; no changes needed.")
-        return _prepare_remaining(read_only=args.preflight or args.dry_run,
-                                  service_profile=args.service_profile)
+        return _prepare_remaining(read_only=read_only, service_profile=args.service_profile)
     print("Missing host packages: " + ", ".join(plan.missing_packages))
-    if args.preflight or args.dry_run:
+    if read_only:
+        if guided_preview():
+            return report_pending("Host packages are missing. No host packages were changed.")
         print("No host packages were changed.")
         _prepare_python_dependencies(read_only=True)
         return 2
@@ -176,9 +180,9 @@ def _prepare_remaining(*, read_only: bool, service_profile: str) -> int:
         return result
     result = run_network_preparation(read_only=read_only, service_profile=service_profile)
     if result == 0:
-        command = f"cd -- {shlex.quote(str(Path.cwd()))} && ./modules/tsw_native_linux/boostrap/install.sh --service-profile {shlex.quote(service_profile)}"
         print("Linux preparation ready; services are not verified.")
-        print("Next: " + command)
+        report_standalone_next("./modules/tsw_native_linux/boostrap/install.sh", "--service-profile", service_profile,
+                               checkout=Path.cwd())
     return result
 
 
@@ -199,12 +203,11 @@ def _prepare_python_dependencies(*, read_only: bool, service_profile: str = "ser
         return 2
     if ready:
         print("Python dependencies are already prepared; services are not verified.")
-        print("Next: ./modules/tsw_native_linux/boostrap/prepare_linux.sh --preflight")
+        report_standalone_next("./modules/tsw_native_linux/boostrap/prepare_linux.sh", "--preflight")
         return 0
     print("Python dependencies are missing from the system interpreter and prepared venv.")
     if read_only:
-        print("BLOCKED: No Python environment was changed. Next: ./modules/tsw_native_linux/boostrap/prepare_linux.sh")
-        return 2
+        return report_pending("No Python environment was changed.")
     try:
         runtime = installer.detect_host_runtime(env)
         identity = _validate_mutation_paths(is_wsl=runtime.name == "wsl2")

@@ -5,7 +5,12 @@ import argparse
 import asyncio
 from collections.abc import Sequence
 from tiny_swarm_world.application.ports.incus_preparation import IncusPreparationFailure
-from tiny_swarm_world.infrastructure.composition_native_preparation import build_incus_preparation_service, request_incus_consent
+from tiny_swarm_world.infrastructure.composition_native_preparation import (
+    build_incus_preparation_service,
+    guided_preview,
+    report_pending,
+    request_incus_consent,
+)
 
 
 async def prepare(*, read_only: bool, service_profile: str) -> int:
@@ -48,7 +53,8 @@ def report_plan(plan, *, earlier_changes: bool, read_only: bool) -> int | None:
         print(f"Incus plan: {action.id}; properties={action.payload or action.name}; privilege={action.privilege}; timeout={action.timeout_seconds:g}s; retries=0; restart={action.restart}.")
     print("Preserve existing daemon configuration, pools, bridges, profiles and unrelated instances.")
     if read_only:
-        print("BLOCKED: Incus preparation actions are pending; no host/configuration/state/evidence changes. Next: ./modules/tsw_native_linux/boostrap/prepare_linux.sh")
+        if plan.actions:
+            return report_pending("Incus actions are pending. No changes were made.")
         return 2
     return None
 
@@ -59,7 +65,8 @@ async def request_consent() -> bool:
 
 def report_ready() -> None:
     print("READY: Current-user Incus version/info and declared storage/network/profiles verified. Services are not verified.")
-    print("Next: ./install.sh --preflight (aggregate/kernel/WSL handoff remains separately governed).")
+    if not guided_preview():
+        print("Next: ./install.sh --preflight (aggregate/kernel/WSL handoff remains separately governed).")
 
 
 def report_result(result, *, earlier_changes: bool) -> int | None:

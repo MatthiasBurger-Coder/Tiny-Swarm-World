@@ -6,7 +6,11 @@ import asyncio
 from collections.abc import Sequence
 
 from tiny_swarm_world.application.ports.network_preparation import NetworkPreparationFailure
-from tiny_swarm_world.infrastructure.composition_native_preparation import build_network_preparation_service, request_network_consent
+from tiny_swarm_world.infrastructure.composition_native_preparation import (
+    build_network_preparation_service,
+    report_pending,
+    request_network_consent,
+)
 
 
 async def prepare(*, read_only: bool, service_profile: str) -> int:
@@ -22,7 +26,8 @@ async def prepare(*, read_only: bool, service_profile: str) -> int:
         print("READY: Linux network prerequisites and applicable Windows bridge registration/configuration/agent observed. Endpoints and login UNVERIFIED; services_verified=false.")
         return 0
     if read_only:
-        print("BLOCKED: Network actions pending; no host/configuration/state/evidence changes. Next: ./modules/tsw_native_linux/boostrap/prepare_linux.sh")
+        if plan.actions:
+            return report_pending("Network actions are pending. No changes were made.")
         return 2
     approved = await request_network_consent()
     result = await service.apply(plan, approved=approved)

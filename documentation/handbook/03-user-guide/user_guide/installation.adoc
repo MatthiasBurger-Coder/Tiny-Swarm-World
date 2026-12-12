@@ -38,9 +38,11 @@ check that the tag ships `setup_linux.sh`. Keep the Git metadata for the install
 check. GitHub source ZIP and tar archives omit it. Release `0.5.0` predates the
 guided command.
 
-On a fresh host, dry-run can stop at a missing prerequisite. Guided apply
-can present preparation plans for missing packages and Python. Resolve
-unsupported host, capacity and ownership blockers before applying.
+Dry-run makes no changes. On a fresh host, it may report missing prerequisites
+such as Python. When setup can prepare them, the preview prints the guided
+apply command for the same profile. Use that command to review and approve
+preparation. Resolve unsupported host, capacity and ownership blockers before
+applying.
 
 The default `service-access` preset includes the Service Access page. To use
 the other compatibility preset, append `--profile default` to the preview and
@@ -57,12 +59,12 @@ are available for `service-access` and `default`.
 ./setup_linux.sh
 ----
 
-Setup runs package, Python, Incus and network preparation before previewing
-installation. Type exact `yes` only for changes you approve. Host preparation
-may require `sudo -v` in the terminal where you started setup. Installation
-validates sudo again in its recorded terminal and prompts there if required.
-Review the installation's separate live approval before continuing. Run setup
-as your ordinary user.
+Run setup as your ordinary user. Privileged stages use `sudo`. If needed, run
+`sudo -v` in the same terminal first. Setup runs package, Python, Incus and
+network preparation before previewing installation. Type exact `yes` only
+for changes you approve. Installation validates sudo again in its recorded
+terminal and prompts there if required. Review the installation's separate live
+approval before continuing.
 
 For a reported login refresh or reboot, complete the requested action and
 return to the same checkout with the same profile and overrides. For a

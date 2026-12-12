@@ -370,6 +370,25 @@ class NativePreparationCliTests(unittest.TestCase):
             bootstrap.assert_called_once_with(runtime.return_value, paths, os.environ)
             answer.assert_called_once()
 
+    def test_guided_preview_reports_pending_python_without_bootstrapping(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(os.environ, {"TSW_GUIDED_PREPARATION_PREVIEW": "1"}),
+            patch("tiny_swarm_world.infrastructure.composition_installation._paths_from_env", return_value=installer.InstallerPaths(
+                Path(directory) / "operator.env", Path(directory) / "install-venv",
+            )),
+            patch("tiny_swarm_world.infrastructure.composition_installation._python_imports_available", return_value=False),
+            patch("tiny_swarm_world.infrastructure.composition_installation.ensure_python_environment") as bootstrap,
+            patch("builtins.input") as answer,
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(_prepare_python_dependencies(read_only=True), 20)
+        self.assertIn("Python dependencies are missing", output.getvalue())
+        self.assertIn("No Python environment was changed.", output.getvalue())
+        self.assertNotIn("Next:", output.getvalue())
+        bootstrap.assert_not_called()
+        answer.assert_not_called()
+
     def test_skipped_python_bootstrap_never_reports_prepared_dependencies(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             paths = installer.InstallerPaths(
@@ -431,6 +450,23 @@ class NativePreparationCliTests(unittest.TestCase):
                 user_input.assert_not_called()
                 writer.return_value.write.assert_not_called()
                 self.assertEqual(writer.return_value.validate.call_count, 4)
+
+    def test_guided_preview_reports_pending_host_packages_without_writes(self) -> None:
+        packages = Mock(missing=Mock(return_value=("incus",)))
+        service = NativePreparationService(Mock(inspect=Mock(return_value=QUALIFIED)), packages)
+        with (
+            patch.dict(os.environ, {"TSW_GUIDED_PREPARATION_PREVIEW": "1"}),
+            patch("tiny_swarm_world.prepare_linux.build_native_preparation_service", return_value=service),
+            patch("tiny_swarm_world.prepare_linux.build_native_preparation_evidence_writer") as writer,
+            patch("builtins.input") as answer,
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(main(("--dry-run",)), 20)
+        self.assertIn("Host packages are missing", output.getvalue())
+        self.assertNotIn("Next:", output.getvalue())
+        writer.return_value.write.assert_not_called()
+        packages.install.assert_not_called()
+        answer.assert_not_called()
 
     def test_failure_prints_no_secret_or_apt_output(self) -> None:
         service = Mock()

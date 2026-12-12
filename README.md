@@ -28,13 +28,16 @@ and internet access. The default preset targets eight CPU threads, at least
 ```bash
 git clone https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World.git ~/Tiny-Swarm-World
 cd ~/Tiny-Swarm-World
-./setup_linux.sh
+./setup_linux.sh --dry-run
 ```
 
-The command defaults to `service-access`. Use `./setup_linux.sh --dry-run` to
-inspect the plan first. Read each plan before approving it. For a restart or
-interrupted run, follow the reported next command from the same checkout and
-profile. The [installation guide](documentation/handbook/03-user-guide/user_guide/installation.adoc#native-linux-quick-start)
+The preview defaults to `service-access` and makes no changes. For supported
+prerequisites that setup can prepare, follow the guided apply command shown
+by the preview. If the preview reports `PLAN_READY`, run `./setup_linux.sh`
+with the same profile. Run setup as your ordinary user. Privileged stages use
+`sudo`. If needed, run `sudo -v` in the same terminal first. Read each plan
+before approving it. For a restart or interrupted run, follow the reported
+next command from the same checkout and profile. The [installation guide](documentation/handbook/03-user-guide/user_guide/installation.adoc#native-linux-quick-start)
 covers capacity, profiles, elevation, service access and recovery.
 
 ## Start here

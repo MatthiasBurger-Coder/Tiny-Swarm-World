@@ -4,18 +4,22 @@ from __future__ import annotations
 
 from pathlib import Path
 from tiny_swarm_world.domain.native_preparation import preparation_target, qualification_failures
-import platform
 
 from tiny_swarm_world.application.services.native_preparation import (
     NativePreparationService,
 )
 from tiny_swarm_world.infrastructure.adapters.host.native_preparation import (
     NativePreparationInspector,
-    WslUbuntuPreparationInspector,
+    host_preparation_inspector,
 )
 from tiny_swarm_world.infrastructure.adapters.native_package_manager import (
     AptHostPackageManager,
     confirm_apt_candidates,
+)
+from tiny_swarm_world.infrastructure.adapters.native_preparation_preview import (
+    guided_preview as guided_preview,
+    report_pending as report_pending,
+    report_standalone_next as report_standalone_next,
 )
 from tiny_swarm_world.infrastructure.adapters.native_preparation_evidence import (
     NativePreparationEvidenceWriter,
@@ -27,9 +31,7 @@ def build_native_preparation_service(
     prerequisites_only: bool = False,
     allow_wsl: bool = False,
 ) -> NativePreparationService:
-    kernel = platform.release().casefold()
-    inspector_type = WslUbuntuPreparationInspector if "microsoft" in kernel or "wsl" in kernel else NativePreparationInspector
-    inspector = inspector_type(repository_root, service_profile=service_profile)
+    inspector = host_preparation_inspector(repository_root, service_profile=service_profile)
     return NativePreparationService(
         inspector,
         AptHostPackageManager(candidate_consent=confirm_apt_candidates if prerequisites_only else None,

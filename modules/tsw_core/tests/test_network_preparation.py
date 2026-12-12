@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import shlex
 import tempfile
 import shutil
@@ -304,6 +305,8 @@ class NetworkPreparationTests(unittest.IsolatedAsyncioTestCase):
                         proc_root=host.proc, target_snapshot=lambda: (host.source,), evidence=evidence)
             with host.patches(), patch("tiny_swarm_world.prepare_network.build_network_preparation_service", return_value=NetworkPreparationService(adapter)), patch("builtins.input", side_effect=EOFError):
                 self.assertEqual(await prepare(read_only=True, service_profile="service-access"), 2)
+                with patch.dict(os.environ, {"TSW_GUIDED_PREPARATION_PREVIEW": "1"}):
+                    self.assertEqual(await prepare(read_only=True, service_profile="service-access"), 20)
                 self.assertEqual(await prepare(read_only=False, service_profile="service-access"), 2)
                 self.assertEqual(host.calls, [])
                 evidence.write.assert_not_called()

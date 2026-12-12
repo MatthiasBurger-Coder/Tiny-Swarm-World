@@ -97,7 +97,7 @@ def qualification_failures(
             f"At least {minimum_disk // GIB} GiB of free disk space is required for {service_profile}."
         )
     if needs_privilege and not facts.can_install_packages:
-        failures.append("Root or active sudo APT permission is required; run sudo -v and retry.")
+        failures.append("Active sudo permission for APT is required. Run sudo -v in this terminal and retry.")
     if not facts.repository_writable:
         failures.append("The repository target must be writable by the operator.")
     if not prerequisites_only and not facts.kernel_ready:

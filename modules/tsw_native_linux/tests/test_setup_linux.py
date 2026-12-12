@@ -79,7 +79,7 @@ class SetupLinuxTests(unittest.TestCase):
             Path("setup_linux.sh"), BOOTSTRAP / "setup_linux.sh",
             core / "__init__.py", core / "src/__init__.py",
             adapters / "guided_setup.py", adapters / "guided_setup_state.py",
-            adapters / "bootstrap_state.py",
+            adapters / "bootstrap_state.py", adapters / "native_preparation_preview.py",
             core / "src/infrastructure/process/runner.py",
             core / "src/infrastructure/process/streaming.py",
         ):
@@ -123,11 +123,20 @@ esac
 [[ "$TSW_REPOSITORY_ROOT" == "$PWD" && "$TSW_INFRA_ROOT" == "$PWD/modules/tsw_core/infra" ]] || exit 99
 printf 'prepare %s\\n' "$*" >> "$CALLS"
 case "$1" in
-  --preflight|--dry-run) exit "${MOCK_PREPARE_PLAN_EXIT:-0}" ;;
+  --preflight|--dry-run)
+    if [[ "${MOCK_PYTHON_MISSING:-0}" == 1 ]]; then
+      [[ "${TSW_GUIDED_PREPARATION_PREVIEW:-}" == 1 ]] || exit 99
+      if [[ ! -e "$CALLS.python-ready" ]]; then
+        printf 'Python dependencies are missing. No Python environment was changed.\n'
+        exit 20
+      fi
+    fi
+    exit "${MOCK_PREPARE_PLAN_EXIT:-0}" ;;
 esac
 if [[ "${MOCK_PREPARE_CONSENT:-0}" == 1 ]]; then
   IFS= read -r answer && [[ "$answer" == yes ]] || exit 2
 fi
+if [[ "${MOCK_PYTHON_MISSING:-0}" == 1 ]]; then touch "$CALLS.python-ready"; fi
 exit "${MOCK_PREPARE_EXIT:-0}"
 """)
         self._stub("install.sh", """
@@ -231,6 +240,68 @@ esac
                 self.calls.unlink()
                 self.assertFalse(self.state.exists())
 
+    def test_missing_python_dry_run_guides_apply_with_separate_consent(self) -> None:
+        self._require_ordinary_user()
+        self.env.update(MOCK_PYTHON_MISSING="1", MOCK_PREPARE_CONSENT="1")
+        for _ in range(2):
+            preview = self._command("--dry-run", "--profile", "default", "--verbose")
+            self.assertEqual(preview.returncode, 2, preview.stderr)
+            self.assertIn("Python dependencies are missing", preview.stdout)
+            self.assertIn("Next: ./setup_linux.sh --profile default --verbose\n", preview.stderr)
+            self.assertIn("Privileged stages use sudo", preview.stderr)
+            self.assertNotIn("Next: ./modules/", preview.stdout + preview.stderr)
+            self.assertFalse(self.state.exists())
+            self.assertFalse(self.calls.with_suffix(".python-ready").exists())
+        self.assertEqual(self._observed(), ["prepare --dry-run --service-profile default"] * 2)
+
+        self.calls.unlink()
+        applied = self._guided(b"yes\nno\n", "--profile", "default", "--verbose")
+        self.assertEqual(applied.returncode, 2, applied.stderr)
+        self.assertIn(b"Installation consent missing", applied.stderr)
+        self.assertTrue(self.calls.with_suffix(".python-ready").exists())
+        self.assertEqual(self._observed(), [
+            "prepare --dry-run --service-profile default",
+            "prepare --service-profile default",
+            "install --dry-run --service-profile default --guided-plan",
+        ])
+
+    def test_missing_interpreter_preview_uses_guided_command(self) -> None:
+        self._require_ordinary_user()
+        self._stub("bin/python3", "exit 1")
+        self.env["MOCK_PYTHON_MISSING"] = "1"
+        result = self._command("--dry-run", "--profile", "default")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Next: ./setup_linux.sh --profile default\n", result.stderr)
+        self.assertEqual(self._observed(), ["prepare --dry-run --service-profile default"])
+        self.assertFalse(self.state.exists())
+
+    def test_blocked_preview_does_not_recommend_apply(self) -> None:
+        self._require_ordinary_user()
+        self.env["MOCK_PREPARE_PLAN_EXIT"] = "2"
+        result = self._command("--dry-run")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Next: ./setup_linux.sh --profile service-access --dry-run\n", result.stderr)
+        self.env.update(MOCK_PYTHON_MISSING="1", MOCK_DPKG_PARTIAL="1")
+        result = self._command("--dry-run")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("dpkg --audit", result.stderr)
+        self.assertFalse(self.state.exists())
+
+    def test_root_is_refused_before_preparation_in_preview_and_apply(self) -> None:
+        # Inject the effective UID in the shell fixture without using sudo.
+        script = self.checkout / BOOTSTRAP / "setup_linux.sh"
+        script.write_text(script.read_text().replace("EUID", "FIXTURE_EUID"))
+        self.env["FIXTURE_EUID"] = "0"
+        for args in ((), ("--dry-run",), ("--resume",)):
+            with self.subTest(args=args):
+                result = self._command(*args)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("Run setup as your ordinary user.", result.stderr)
+                self.assertIn("Privileged stages use sudo.", result.stderr)
+                self.assertIn("sudo -v", result.stderr)
+        self.assertEqual(self._observed(), [])
+        self.assertFalse(self.state.exists())
+
     def test_selective_dry_run_delegates_without_host_preparation(self) -> None:
         self._require_ordinary_user()
         result = self._command("--dry-run", "--profile", "minimal")
@@ -310,6 +381,12 @@ esac
         stopped = self._guided(b"yes\n")
         self.assertEqual(stopped.returncode, 3, stopped.stderr)
         self.assertIn(b"RESTART_REQUIRED", stopped.stderr)
+        self.env["MOCK_PYTHON_MISSING"] = "1"
+        pending = self._command("--dry-run")
+        self.assertEqual(pending.returncode, 2, pending.stderr)
+        self.assertIn("Next: ./setup_linux.sh --profile service-access --resume\n", pending.stderr)
+        del self.env["MOCK_PYTHON_MISSING"]
+
         self.env["MOCK_PREPARE_PLAN_EXIT"] = "0"
         self.calls.unlink()
 
