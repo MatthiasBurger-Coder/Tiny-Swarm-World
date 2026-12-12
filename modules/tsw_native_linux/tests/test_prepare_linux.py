@@ -23,6 +23,7 @@ from tiny_swarm_world.domain.native_preparation import (
     PROFILE_MINIMUM_FREE_DISK_BYTES,
     PROFILE_MINIMUM_MEMORY_BYTES,
 )
+from tiny_swarm_world.infrastructure.composition_native_preparation import build_native_preparation_service
 from tiny_swarm_world.prepare_linux import main, _prepare_python_dependencies, _prepare_remaining
 from tiny_swarm_world.infrastructure.adapters.native_preparation_evidence import (
     NativePreparationEvidenceWriter,
@@ -57,6 +58,22 @@ QUALIFIED = NativeHostFacts(
 
 
 class NativePreparationInspectorTests(unittest.TestCase):
+    def test_composed_preparation_selects_the_matching_host_inspector(self) -> None:
+        adapter = "tiny_swarm_world.infrastructure.adapters.host.native_preparation"
+        wsl_facts = replace(QUALIFIED, is_wsl=True, wsl2=True, systemd_ready=True)
+        for kernel, expected in (("6.8.0-linux", QUALIFIED), ("6.6-microsoft-standard-WSL2", wsl_facts)):
+            with (
+                self.subTest(kernel=kernel),
+                patch(f"{adapter}.platform.release", return_value=kernel),
+                patch(f"{adapter}.NativePreparationInspector.inspect", return_value=QUALIFIED),
+                patch(f"{adapter}.WslUbuntuPreparationInspector.inspect", return_value=wsl_facts),
+                patch("tiny_swarm_world.infrastructure.composition_native_preparation.AptHostPackageManager") as packages,
+            ):
+                packages.return_value.missing.return_value = ()
+                service = build_native_preparation_service(Path("/repo"), service_profile="default", allow_wsl=True)
+                self.assertEqual(service.plan().facts, expected)
+                self.assertEqual(service.service_profile, "default")
+
     def test_inspection_reports_actual_host_facts_without_mutation(self) -> None:
         with (
             patch("tiny_swarm_world.infrastructure.adapters.host.native_preparation._read") as read,
@@ -350,6 +367,16 @@ class NativePreparationCliTests(unittest.TestCase):
         self.assertIn("cd -- '/home/operator/TSW checkout' && ./modules/tsw_native_linux/boostrap/install.sh --service-profile default", output.getvalue())
         self.assertIn("services are not verified", output.getvalue())
 
+    def test_guided_preview_leaves_next_step_to_the_guided_caller(self) -> None:
+        with (
+            patch.dict(os.environ, {"TSW_GUIDED_PREPARATION_PREVIEW": "1"}),
+            patch("tiny_swarm_world.prepare_linux._prepare_python_dependencies", return_value=0),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(_prepare_remaining(read_only=True, service_profile="default"), 0)
+        self.assertIn("Linux preparation ready", output.getvalue())
+        self.assertNotIn("Next:", output.getvalue())
+
     def test_python_dependencies_are_prepared_only_after_separate_consent(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             paths = installer.InstallerPaths(
@@ -467,6 +494,21 @@ class NativePreparationCliTests(unittest.TestCase):
         writer.return_value.write.assert_not_called()
         packages.install.assert_not_called()
         answer.assert_not_called()
+
+    def test_guided_preview_blocks_an_unsafe_preparation_target(self) -> None:
+        packages = Mock(missing=Mock(return_value=("incus",)))
+        service = NativePreparationService(Mock(inspect=Mock(return_value=QUALIFIED)), packages)
+        with (
+            patch.dict(os.environ, {"TSW_GUIDED_PREPARATION_PREVIEW": "1"}),
+            patch("tiny_swarm_world.prepare_linux.build_native_preparation_service", return_value=service),
+            patch("tiny_swarm_world.prepare_linux.build_native_preparation_evidence_writer") as writer,
+            patch("tiny_swarm_world.prepare_linux._validate_mutation_paths", side_effect=OSError),
+            redirect_stderr(io.StringIO()) as stderr,
+        ):
+            self.assertEqual(main(("--dry-run",)), 2)
+        self.assertIn("owned Linux-native checkout/venv", stderr.getvalue())
+        writer.return_value.write.assert_not_called()
+        packages.install.assert_not_called()
 
     def test_failure_prints_no_secret_or_apt_output(self) -> None:
         service = Mock()

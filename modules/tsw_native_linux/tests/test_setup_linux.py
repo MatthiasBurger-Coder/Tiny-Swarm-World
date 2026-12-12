@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -8,10 +9,10 @@ import subprocess
 import tempfile
 import time
 import unittest
-from contextlib import chdir
+from contextlib import chdir, redirect_stderr
 from pathlib import Path
 from sys import executable
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -20,8 +21,6 @@ BOOTSTRAP = Path("modules/tsw_native_linux/boostrap")
 
 def _run_committed_install_preview() -> int:
     """Run real installer admission with fixture host and preflight inputs."""
-    from unittest.mock import Mock
-
     from tiny_swarm_world.application.ports.installation import HostRuntime
     from tiny_swarm_world.infrastructure.adapters.guided_setup_state import GuidedSetupState
     from tiny_swarm_world.infrastructure.adapters.installation import bootstrap
@@ -63,6 +62,44 @@ def _run_committed_install_preview() -> int:
         patch.object(JsonProfileLifecycleJournal, "load", read_journal),
     ):
         return bootstrap.main()
+
+
+class GuidedPreparationPreviewTests(unittest.TestCase):
+    def test_pending_preparation_routes_by_recovery_and_package_state(self) -> None:
+        from tiny_swarm_world.infrastructure.adapters import guided_setup
+
+        command = "./setup_linux.sh --profile default --verbose"
+        for prior, audit_output, next_mode, reason in (
+            (None, b"", "", "PREPARATION_REQUIRED"),
+            ({"stage": "prepare", "status": "succeeded"}, b"", "", "PREPARATION_REQUIRED"),
+            ({"stage": "prepare", "status": "partial"}, b"", " --resume", "PREPARATION_REQUIRED"),
+            ({"stage": "install", "status": "partial"}, b"", " --dry-run",
+             "Restore the reported host prerequisites before resuming installation."),
+            (None, b"Pending package configuration", " --dry-run", "Package state requires operator review with dpkg --audit."),
+        ):
+            with (
+                self.subTest(prior=prior, audit_output=audit_output),
+                patch.object(guided_setup, "GuidedSetupState", return_value=Mock(prior=Mock(return_value=prior))) as state,
+                patch.object(guided_setup.os, "geteuid", return_value=1000),
+                patch.object(guided_setup.signal, "signal"),
+                patch.object(guided_setup, "run_foreground_process", return_value=(20, "")) as run,
+                patch.object(guided_setup, "run_process", return_value=subprocess.CompletedProcess(
+                    ("dpkg", "--audit"), 0, audit_output, b"",
+                )) as audit,
+                redirect_stderr(io.StringIO()) as stderr,
+            ):
+                self.assertEqual(guided_setup.main("--dry-run", "default", verbose=True), 2)
+                diagnostic, next_command = stderr.getvalue().splitlines()[-1].split(" Next: ", 1)
+                self.assertIn(reason, diagnostic)
+                self.assertEqual(next_command, command + next_mode)
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0], (
+                    guided_setup.PREPARE, "--dry-run", "--service-profile", "default",
+                ))
+                self.assertEqual(run.call_args.kwargs["env"][guided_setup.GUIDED_PREVIEW_ENV], "1")
+                audit.assert_called_once()
+                state.return_value.acquire.assert_not_called()
+                state.return_value.checkpoint.assert_not_called()
 
 
 class SetupLinuxTests(unittest.TestCase):
