@@ -13,6 +13,12 @@ from tiny_swarm_world.domain.native_preparation import HOST_PORTS_BY_PROFILE, Na
 from tiny_swarm_world.infrastructure.process import ProcessLaunchError, ProcessTimeoutError, SubprocessProcessRunner
 
 
+def host_preparation_inspector(repository_root: Path, *, service_profile: str) -> NativePreparationInspector:
+    kernel = platform.release().casefold()
+    inspector_type = WslUbuntuPreparationInspector if "microsoft" in kernel or "wsl" in kernel else NativePreparationInspector
+    return inspector_type(repository_root, service_profile=service_profile)
+
+
 class NativePreparationInspector:
     def __init__(self, repository_root: Path, *, service_profile: str = "service-access") -> None:
         self.repository_root = repository_root

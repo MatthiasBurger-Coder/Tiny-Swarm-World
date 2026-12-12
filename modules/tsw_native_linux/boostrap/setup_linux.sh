@@ -9,7 +9,8 @@ usage() {
     'Default profile: service-access. Minimal and custom are available for read-only planning.' \
     'Custom requires comma-separated canonical service IDs. Requires Git, a trusted checkout and an ordinary user.' \
     'Preflight and preset dry-runs inspect readiness without writing configuration or evidence.' \
-    'Apply requires an interactive terminal and separate preparation and install consent.' \
+    'Apply requires an ordinary user in an interactive terminal and separate preparation and install consent.' \
+    'Privileged stages use sudo. If needed, run sudo -v in this terminal first.' \
     'Use --resume with the original checkout and profile after interruption or restart.'
 }
 
@@ -60,7 +61,7 @@ kernel="$(uname -r)" || blocked 'Cannot identify the Linux kernel.'
    -z "${WSL_DISTRO_NAME:-}${WSL_INTEROP:-}" ]] || blocked 'Native Ubuntu x86_64 is required.'
 proc_version="$(< /proc/version)" || blocked 'Cannot verify native Linux.'
 [[ -n "$proc_version" && "${proc_version,,}" != *microsoft* ]] || blocked 'Native Ubuntu is required.'
-(( EUID != 0 )) || blocked 'Run setup as an ordinary user. Individual preparation stages use sudo.'
+(( EUID != 0 )) || blocked 'Run setup as your ordinary user. Privileged stages use sudo. If needed, run sudo -v in this terminal first.'
 if [[ ( "$mode" == apply || "$mode" == --resume ) && ( ! -t 0 || ! -t 1 ) ]]; then
   blocked 'Run guided setup in an interactive terminal. Use --dry-run for a preview.'
 fi
@@ -96,8 +97,15 @@ if ! command -v python3 >/dev/null || ! python3 -c 'import sys; raise SystemExit
     blocked 'Restore the required Python interpreter before opening the guided recovery checkpoint.'
   interpreter="$state/evidence/native-preparation/interpreter.state"
   args=(--service-profile "$profile")
+  # The helper returns 20 only for a supported, pending guided preview.
+  next_mode=
   case "$mode" in
-    --preflight|--dry-run) exec "$prepare" "$mode" "${args[@]}" ;;
+    --preflight|--dry-run)
+      result=0
+      TSW_GUIDED_PREPARATION_PREVIEW=1 "$prepare" "$mode" "${args[@]}" || result=$?
+      (( result == 20 )) || exit "$result"
+      if [[ -f "$interpreter" ]]; then next_mode=" --resume"; fi
+      ;;
     --resume)
       [[ -f "$interpreter" ]] || blocked 'No interpreter recovery checkpoint to resume.'
       result=0
@@ -116,7 +124,13 @@ if ! command -v python3 >/dev/null || ! python3 -c 'import sys; raise SystemExit
   done
   audit="$(timeout 15 dpkg --audit 2>&1)" && [[ -z "$audit" ]] ||
     blocked 'Package state requires operator review with dpkg --audit.'
-  printf 'Preparation will request consent for each change. Run sudo -v in this terminal if needed.\n'
+  if [[ "$mode" == --dry-run || "$mode" == --preflight ]]; then
+    if "$verbose"; then next_mode+=" --verbose"; fi
+    printf 'Run setup as your ordinary user in an interactive terminal. Privileged stages use sudo. If needed, run sudo -v in this terminal first. Next: ./setup_linux.sh --profile %s%s\n' \
+      "$profile" "$next_mode" >&2
+    exit 2
+  fi
+  printf 'Preparation requests consent for each change. Privileged stages use sudo. If needed, run sudo -v in this terminal.\n'
   source ./modules/tsw_native_linux/boostrap/ubuntu_python_prerequisites.sh
   result=0
   tsw_python_prerequisites "${args[@]}" || result=$?

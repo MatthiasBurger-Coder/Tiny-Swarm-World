@@ -51,6 +51,13 @@ tsw_python_prerequisites() (
   ((${#missing[@]})) || { printf 'BLOCKED: Installed Python is unusable or older than 3.12. Inspect python3, then run ./modules/tsw_native_linux/boostrap/prepare_linux.sh --dry-run.\n' >&2; return 2; }
   printf 'Interpreter prerequisite plan: %s\n' "${missing[*]}"
   if ((read_only)); then
+    if [[ "${TSW_GUIDED_PREPARATION_PREVIEW:-}" == 1 ]]; then
+      tsw_minimum_capacity "$profile" "$kernel" || return 2
+      command -v timeout >/dev/null && command -v sudo >/dev/null || { printf 'BLOCKED: timeout and sudo are required.\n' >&2; return 2; }
+      tsw_evidence_guard "$state_directory" || { printf 'BLOCKED: Evidence storage is unsafe.\n' >&2; return 2; }
+      printf 'PREPARATION_REQUIRED: Python interpreter packages are missing. No changes were made.\n'
+      return 20
+    fi
     printf 'BLOCKED: Python bootstrap required. No changes made. Next: ./modules/tsw_native_linux/boostrap/prepare_linux.sh\n'
     return 2
   fi

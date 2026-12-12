@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from tiny_swarm_world.infrastructure.adapters.guided_setup_state import GuidedSetupState
+from tiny_swarm_world.infrastructure.adapters.native_preparation_preview import GUIDED_PREVIEW_ENV, PREPARATION_PENDING
 from tiny_swarm_world.infrastructure.process.streaming import ForegroundTerminationRequested, run_foreground_process
 from tiny_swarm_world.infrastructure.process.runner import run_process
 
@@ -94,10 +95,29 @@ class GuidedSetup:
         self.stop(outcome, detail, result, next_mode=next_mode)
 
 
+def preparation_preview(setup: GuidedSetup, mode: str = "--dry-run") -> int:
+    code, _ = setup.run(
+        "preflight", PREPARE, mode, *setup.profile_args, read_only=True,
+        env={**os.environ, GUIDED_PREVIEW_ENV: "1"},
+    )
+    return code
+
+
 def read_only(setup: GuidedSetup, mode: str, prior: dict[str, Any] | None) -> int:
     if prior and prior["status"] != "succeeded":
         setup.report_prior(prior)
-    code, _ = setup.run("preflight", PREPARE, mode, *setup.profile_args, read_only=True)
+    code = preparation_preview(setup, mode)
+    if code == PREPARATION_PENDING:
+        audit_packages(setup)
+        if prior and prior["status"] != "succeeded":
+            if prior["stage"] == "install":
+                setup.stop("BLOCKED", "Restore the reported host prerequisites before resuming installation.", 2)
+            next_mode = "--resume"
+        else:
+            next_mode = ""
+        setup.stop("PREPARATION_REQUIRED", "Run setup as your ordinary user in an interactive terminal. "
+                   "Privileged stages use sudo. If needed, run sudo -v in this terminal first.", 2,
+                   next_mode=next_mode)
     if code:
         setup.child_exit(code, mutating=False)
     code, _ = setup.run("plan", INSTALL, mode, *setup.profile_args, read_only=True)
@@ -109,17 +129,17 @@ def read_only(setup: GuidedSetup, mode: str, prior: dict[str, Any] | None) -> in
 
 
 def prepare(setup: GuidedSetup, prior: dict[str, Any] | None) -> None:
-    code, _ = setup.run("preflight", PREPARE, "--dry-run", *setup.profile_args, read_only=True)
+    code = preparation_preview(setup)
     if code == 0:
         print("Host preparation is ready. No preparation changes needed.")
         return
-    if code != 2 or (prior and prior["stage"] == "install" and prior["status"] != "succeeded"):
+    if code not in {2, PREPARATION_PENDING} or (prior and prior["stage"] == "install" and prior["status"] != "succeeded"):
         setup.child_exit(code, mutating=False)
     audit_packages(setup)
     if not setup.state.unchanged_target():
         setup.stop("BLOCKED", "Checkout or target changed during inventory.", 2)
     setup.state.checkpoint("prepare", "started")
-    print("Preparation will request consent for each change. Run sudo -v in this terminal if needed.")
+    print("Preparation requests consent for each change. Privileged stages use sudo. If needed, run sudo -v in this terminal.")
     code, _ = setup.run("prepare", PREPARE, *setup.profile_args)
     if code:
         setup.child_exit(code, mutating=True)
@@ -190,7 +210,7 @@ def apply(setup: GuidedSetup, resume: bool) -> int:
           end="", flush=True, file=sys.stderr)
     if sys.stdin.readline().removesuffix("\n") != "yes":
         setup.stop("BLOCKED", "Installation consent missing.", 2)
-    code, _ = setup.run("preflight", PREPARE, "--dry-run", *setup.profile_args, read_only=True)
+    code = preparation_preview(setup)
     if code:
         setup.child_exit(code, mutating=False)
     if not setup.state.unchanged_target():

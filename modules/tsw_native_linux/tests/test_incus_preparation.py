@@ -5,6 +5,7 @@ import asyncio
 import copy
 import io
 import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -362,6 +363,8 @@ class IncusAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         output = io.StringIO()
         with patch("tiny_swarm_world.prepare_incus.build_incus_preparation_service", return_value=self.service), patch("builtins.input") as prompt, redirect_stdout(output):
             self.assertEqual(await prepare(read_only=True, service_profile="default"), 2)
+            with patch.dict(os.environ, {"TSW_GUIDED_PREPARATION_PREVIEW": "1"}):
+                self.assertEqual(await prepare(read_only=True, service_profile="default"), 20)
         self.assertIn("incusbr0", output.getvalue())
         self.assertIn("10.231.51.1/24", output.getvalue())
         self.assertIn("retries=0", output.getvalue())

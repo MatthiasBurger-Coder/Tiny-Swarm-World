@@ -259,6 +259,14 @@ class MissingInterpreterShellTests(unittest.TestCase):
             self.assertEqual(result.returncode, expected, result.stderr)
             self.assertEqual((commands, changed), ("", set()))
 
+    def test_guided_interpreter_preview_reports_pending_without_writes(self):
+        with patch.dict(os.environ, {"TSW_GUIDED_PREPARATION_PREVIEW": "1"}):
+            result, commands, changed = self.run_boundary(("--dry-run", "--service-profile", "default"))
+        self.assertEqual(result.returncode, 20, result.stderr)
+        self.assertIn("Python interpreter packages are missing", result.stdout)
+        self.assertNotIn("Next:", result.stdout)
+        self.assertEqual((commands, changed), ("", set()))
+
     def test_ac4_package_failure_and_declined_consent_stop_handoff(self):
         failed, commands, _ = self.run_boundary(apt_fails=True)
         self.assertEqual(failed.returncode, 4)
