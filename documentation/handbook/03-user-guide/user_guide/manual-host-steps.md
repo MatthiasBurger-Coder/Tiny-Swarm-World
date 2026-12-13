@@ -68,6 +68,37 @@ A successful preparation check alone does not establish installer readiness.
    Preparation does not stop, remove or migrate LXD. An installed inactive
    executable alone does not establish an active runtime.
 
+## Resume after a Python package source failure
+
+`Python package source transport failed` indicates a failed index request or
+artifact download. Check connectivity, TLS trust and access to your configured
+mirror. Set up any required mirror credentials through your approved pip
+authentication mechanism before rerunning, because bootstrap pip runs without
+interactive prompts. `The configured Python package sources did not provide a
+compatible locked distribution` means pip found no matching distribution and reported no
+transport failure. Check that the mirror has the pinned version and a compatible
+artifact for your Python and platform. A hash failure requires checking the
+trusted release and the source artifact before retrying.
+
+After correcting the mirror, rerun `./setup_linux.sh --resume` for guided setup
+or rerun `./modules/tsw_native_linux/boostrap/prepare_linux.sh` for standalone
+preparation. Keep the same profile, checkout, venv and protected checkpoint.
+Preparation checks the completed host prerequisites and retries the Python
+step when needed. Both lockfiles still require SHA-256 verification.
+
+If you explicitly trust an alternative index, select it for that command only.
+For example, if direct PyPI use is allowed in your environment:
+
+```bash
+TSW_BOOTSTRAP_PYTHON_INDEX=https://pypi.org/simple/ ./setup_linux.sh --resume
+```
+
+The same variable works for standalone preparation. The override uses a single
+HTTPS index for bootstrap pip and ignores the regular pip configuration,
+including extra indexes and find-links. Persistent pip configuration stays in
+place for later commands. Omit the variable to retry with the configured
+sources. The bootstrap never switches sources automatically.
+
 ## Findings from preparation diagnostics
 
 Network preparation recognizes that `ss` can render an owned dual-stack Incus

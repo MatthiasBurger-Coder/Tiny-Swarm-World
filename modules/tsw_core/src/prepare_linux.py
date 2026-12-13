@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from tiny_swarm_world.application.ports.native_preparation import HostPackagePreparationFailure
+from tiny_swarm_world.infrastructure.composition_installation import PythonPackageError
 
 from tiny_swarm_world.infrastructure.composition_native_preparation import (
     build_native_preparation_evidence_writer,
@@ -239,12 +240,20 @@ def _prepare_python_dependencies(*, read_only: bool, service_profile: str = "ser
         _record_python_failure("interrupted", python_evidence)
         print("PARTIAL: Python preparation interrupted. Next: ./modules/tsw_native_linux/boostrap/prepare_linux.sh --dry-run", file=sys.stderr)
         return 130
-    except (installer.InstallerError, OSError, RuntimeError):
+    except (OSError, RuntimeError) as error:
         _record_python_failure("failed", python_evidence)
-        print("ERROR: Python preparation failed; inspect the local venv and rerun ./modules/tsw_native_linux/boostrap/prepare_linux.sh.", file=sys.stderr)
+        _report_python_failure(error)
         return 1
     print("Local Python dependencies are prepared; Incus/network readiness and services are not verified.")
     return 0
+
+
+def _report_python_failure(error: BaseException) -> None:
+    message = str(error) if isinstance(error, PythonPackageError) else (
+        "Python preparation failed; inspect the local venv and rerun "
+        "./modules/tsw_native_linux/boostrap/prepare_linux.sh."
+    )
+    print(f"ERROR: {message}", file=sys.stderr)
 
 
 def _validate_mutation_paths(*, is_wsl: bool) -> tuple[str, ...]:

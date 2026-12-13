@@ -6,6 +6,10 @@ from tiny_swarm_world.infrastructure.process.runner import run_process
 from tiny_swarm_world.infrastructure.process.streaming import (
     run_bounded_process as _run_bounded_process,
 )
+from tiny_swarm_world.infrastructure.adapters.installation.python_packages import (
+    install_locked_packages,
+    pip_environment,
+)
 import shlex
 import subprocess
 import shutil
@@ -62,6 +66,7 @@ def ensure_python_environment(
     from tiny_swarm_world.infrastructure.adapters.installation.prerequisites import validate_assets
 
     validate_assets(Path.cwd())
+    pip_env = pip_environment(env)
     completed = _run_installer_subprocess(
         [python_bin, "-m", "venv", paths.native_linux_venv.as_posix()],
         env=env,
@@ -72,25 +77,14 @@ def ensure_python_environment(
             f"Could not create native Linux virtual environment at {paths.native_linux_venv.as_posix()}. "
             "Install python3-venv and rerun install.sh."
         )
+    install_locked_packages(venv_python, pip_env, timeout=_installer_subprocess_timeout_seconds(pip_env))
     _run_installer_subprocess(
-        [
-            venv_python.as_posix(),
-            "-m",
-            "pip",
-            "install",
-            "--require-hashes",
-            "-r",
-            "requirements.lock",
-            "-r",
-            "requirements.build.lock",
-        ],
-        env=dict(env),
+        [venv_python.as_posix(), "-m", "pip", "install", "--no-index", "--disable-pip-version-check",
+         "--no-deps", "--no-build-isolation", "-e", "."],
+        env=pip_env,
         check=True,
-    )
-    _run_installer_subprocess(
-        [venv_python.as_posix(), "-m", "pip", "install", "--no-deps", "--no-build-isolation", "-e", "."],
-        env=dict(env),
-        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     if not _python_imports_available(venv_python.as_posix(), env):
         raise InstallerError(
