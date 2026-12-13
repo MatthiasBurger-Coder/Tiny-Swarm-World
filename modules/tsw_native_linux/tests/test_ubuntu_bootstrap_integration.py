@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -17,7 +18,11 @@ from unittest.mock import Mock, patch
 from modules.tsw_native_linux.tests.test_prepare_linux import QUALIFIED
 from tiny_swarm_world.application.services.native_preparation import NativePreparationService
 from tiny_swarm_world.application.ports.installation import HostRuntime, InstallerError
-from tiny_swarm_world.infrastructure.adapters.installation import process
+from tiny_swarm_world.infrastructure.adapters.installation import process, python_packages
+from tiny_swarm_world.infrastructure.adapters.installation.python_packages import (
+    INDEX_OVERRIDE,
+    PythonPackageError,
+)
 from tiny_swarm_world.infrastructure.adapters.native_package_manager import AptHostPackageManager
 from tiny_swarm_world.prepare_linux import main, _prepare_python_dependencies
 
@@ -33,7 +38,7 @@ class UbuntuJoinedBootstrapTests(unittest.TestCase):
         self.network_boundary = network.start()
         self.addCleanup(network.stop)
 
-    def test_ac1_real_package_and_locked_runtime_owners_fresh_then_rerun(self):
+    def test_locked_download_failure_resumes_from_preparation_checkpoint(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             copy_core_source(ROOT, root)
@@ -43,6 +48,7 @@ class UbuntuJoinedBootstrapTests(unittest.TestCase):
             installed: set[str] = set()
             package_commands = []
             python_commands = []
+            pip_environments = []
             runtime_ready = False
 
             def package_run(command, **kwargs):
@@ -61,9 +67,17 @@ class UbuntuJoinedBootstrapTests(unittest.TestCase):
                 python_commands.append(command)
                 if command[1:3] == ["-m", "venv"]:
                     target = Path(command[3])
-                    (target / "bin").mkdir(parents=True)
+                    (target / "bin").mkdir(parents=True, exist_ok=True)
                     (target / "bin/python").touch()
                     (target / "pyvenv.cfg").write_text("home = /usr/bin\n")
+                if "--require-hashes" in command:
+                    pip_environments.append(kwargs["env"])
+                    if len(pip_environments) == 1:
+                        return subprocess.CompletedProcess(command, 1, (
+                            "Could not fetch URL https://user:fixture-password@mirror.invalid/simple/requests/: "
+                            "connection error: [Errno 104] Connection reset by peer - skipping\n"
+                            "ERROR: No matching distribution found for requests==2.34.2"
+                        ))
                 if "--no-build-isolation" in command:
                     runtime_ready = True
                 return subprocess.CompletedProcess(command, 0)
@@ -76,33 +90,100 @@ class UbuntuJoinedBootstrapTests(unittest.TestCase):
             os.chdir(root)
             try:
                 with (
-                    patch.dict(os.environ, {"TSW_NATIVE_LINUX_VENV": str(root / "venv"), "XDG_STATE_HOME": str(root / "state")}),
+                    patch.dict(os.environ, {
+                        "TSW_NATIVE_LINUX_VENV": str(root / "venv"),
+                        "XDG_STATE_HOME": str(root / "state"),
+                        "PIP_INDEX_URL": "https://mirror.invalid/simple/",
+                        "PIP_EXTRA_INDEX_URL": "https://extra.invalid/simple/",
+                        "PIP_FIND_LINKS": "/unused",
+                        "PIP_TRUSTED_HOST": "mirror.invalid",
+                        "PIP_QUIET": "1",
+                    }),
                     patch("tiny_swarm_world.prepare_linux.build_native_preparation_service", return_value=service),
-                    patch("tiny_swarm_world.prepare_linux.build_native_preparation_evidence_writer") as evidence,
+                    patch("tiny_swarm_world.infrastructure.adapters.host.native_preparation._os_release", return_value={"VERSION_ID": "24.04"}),
                     patch("tiny_swarm_world.infrastructure.composition_installation.detect_host_runtime", return_value=HostRuntime("native_linux", "fixture")),
                     patch("tiny_swarm_world.infrastructure.composition_installation._python_imports_available", side_effect=lambda *args: runtime_ready),
                     patch.object(process, "_python_imports_available", side_effect=lambda *args: runtime_ready),
                     patch.object(process, "_run_installer_subprocess", side_effect=python_run),
+                    patch.object(python_packages, "run_process", side_effect=python_run),
                     patch("builtins.input", return_value="yes"),
                     redirect_stdout(io.StringIO()),
+                    redirect_stderr(io.StringIO()) as errors,
                 ):
-                    evidence.return_value.write.return_value = root / "redacted-evidence"
-                    self.assertEqual(main(()), 0)
+                    self.assertEqual(main(()), 1)
+                    self.assertIn("Python package source transport failed", errors.getvalue())
+                    self.assertNotIn("fixture-password", errors.getvalue())
+                    self.incus_boundary.assert_not_called()
+                    self.network_boundary.assert_not_called()
+                    state = root / "state/tiny-swarm-world/bootstrap"
+                    checkpoint = state / "python.state.json"
+                    saved_python = json.loads(checkpoint.read_text())
+                    self.assertEqual(saved_python["record"]["status"], "failed")
+                    self.assertNotIn("fixture-password", checkpoint.read_text())
+                    saved_packages = (state / "packages.state.json").read_bytes()
                     initial_package_mutations = sum("apt-get" in command for command in package_commands)
+                    with patch.dict(os.environ, {INDEX_OVERRIDE: "https://approved.invalid/simple/"}):
+                        self.assertEqual(main(()), 0)
+                    self.assertEqual((state / "packages.state.json").read_bytes(), saved_packages)
+                    self.assertEqual(json.loads(checkpoint.read_text())["record"]["status"], "succeeded")
                     initial_python_commands = len(python_commands)
                     self.assertEqual(main(()), 0)
                     self.assertEqual(sum("apt-get" in command for command in package_commands), initial_package_mutations)
                     self.assertEqual(len(python_commands), initial_python_commands)
             finally:
                 os.chdir(previous)
-            self.assertEqual(len(python_commands), 3)
+            self.assertEqual(len(python_commands), 5)
             self.assertIn("--require-hashes", python_commands[1])
             self.assertIn("requirements.build.lock", python_commands[1])
-            self.assertIn("--no-deps", python_commands[2])
-            self.assertIn("--no-build-isolation", python_commands[2])
+            self.assertEqual(python_commands[1], python_commands[3])
+            self.assertEqual(pip_environments[0]["PIP_INDEX_URL"], "https://mirror.invalid/simple/")
+            self.assertEqual(pip_environments[0]["PIP_QUIET"], "0")
+            self.assertEqual(
+                {key: value for key, value in pip_environments[1].items() if key.startswith("PIP_")},
+                {"PIP_CONFIG_FILE": os.devnull, "PIP_INDEX_URL": "https://approved.invalid/simple/", "PIP_QUIET": "0"},
+            )
+            self.assertIn("--no-deps", python_commands[4])
+            self.assertIn("--no-build-isolation", python_commands[4])
             self.assertTrue((root / "venv/pyvenv.cfg").is_file())
             self.assertTrue(all(item.endswith("=1.2.3") for command in package_commands if "install" in command
                                 for item in command[command.index("--") + 1:]))
+
+    def test_locked_pip_failures_have_distinct_redacted_diagnostics(self):
+        missing = "ERROR: No matching distribution found for fixture==1.0"
+        private_url = "https://fixture-secret@mirror.invalid/simple/fixture/"
+        cases = (
+            (f"Could not fetch URL {private_url}: 404 Client Error: Not Found - skipping\n{missing}",
+             "did not provide a compatible locked distribution"),
+            (f"Could not fetch URL {private_url}: 503 Server Error: Unavailable - skipping\n{missing}",
+             "source transport failed"),
+            (f"ERROR: HTTP error 403 while getting {private_url}", "source transport failed"),
+            ("error: incomplete-download\nFailed to download after 6 attempts", "source transport failed"),
+            ("pip._vendor.requests.exceptions.ReadTimeout: fixture-secret", "source transport failed"),
+            ("ERROR: THESE PACKAGES DO NOT MATCH THE HASHES FROM THE REQUIREMENTS FILE.\n"
+             f"    {private_url}", "hash verification failed"),
+        )
+        for output, diagnostic in cases:
+            with self.subTest(diagnostic=diagnostic), patch.object(
+                python_packages, "run_process", return_value=subprocess.CompletedProcess([], 1, output)
+            ) as run:
+                with self.assertRaisesRegex(PythonPackageError, diagnostic) as error:
+                    python_packages.install_locked_packages(Path("venv/bin/python"), {}, timeout=10)
+                self.assertNotIn("fixture-secret", str(error.exception))
+                run.assert_called_once()
+
+    def test_rejects_unsafe_explicit_index_before_running_pip(self):
+        for index in ("", "http://mirror.invalid/simple/", "https://user:secret@mirror.invalid/",
+                      "https://mirror.invalid/?token=secret", "https://mirror.invalid:bad/"):
+            with (
+                self.subTest(index=index),
+                patch.object(process, "_python_imports_available", return_value=False),
+                patch.object(process, "_run_installer_subprocess") as run,
+            ):
+                paths = process.InstallerPaths(Path("unused"), Path("unused-venv"))
+                with self.assertRaisesRegex(PythonPackageError, "requires a trusted HTTPS index"):
+                    process.ensure_python_environment(HostRuntime("native_linux", "fixture"), paths,
+                                                      {INDEX_OVERRIDE: index})
+                run.assert_not_called()
 
     def test_ac4_probe_timeout_is_actionable_and_does_not_prompt_or_bootstrap(self):
         with (

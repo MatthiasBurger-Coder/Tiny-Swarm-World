@@ -20,6 +20,9 @@ from tiny_swarm_world.infrastructure.adapters.installation.credentials import (
 from tiny_swarm_world.infrastructure.adapters.installation.process import (
     PhaseRunnerAdapter,
 )
+from tiny_swarm_world.infrastructure.adapters.installation.python_packages import (
+    PythonPackageError as PythonPackageError,
+)
 
 from tiny_swarm_world.infrastructure.adapters.installation.evidence import (
     InstallationEvidenceAdapter,
