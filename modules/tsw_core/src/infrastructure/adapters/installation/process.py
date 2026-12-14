@@ -63,9 +63,9 @@ def ensure_python_environment(
                 "Native Linux Python dependency bootstrap did not make required modules importable."
             )
         return venv_python.as_posix()
-    from tiny_swarm_world.infrastructure.adapters.installation.prerequisites import validate_assets
+    from tiny_swarm_world.infrastructure.adapters.installation.prerequisites import prepare_virtualenv_target
 
-    validate_assets(Path.cwd())
+    prepare_virtualenv_target(Path.cwd(), paths.native_linux_venv)
     pip_env = pip_environment(env)
     completed = _run_installer_subprocess(
         [python_bin, "-m", "venv", paths.native_linux_venv.as_posix()],

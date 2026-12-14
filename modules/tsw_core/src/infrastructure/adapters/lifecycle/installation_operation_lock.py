@@ -14,6 +14,7 @@ from tiny_swarm_world.application.ports.lifecycle.installation_profile import In
 from tiny_swarm_world.domain.host_environment import HostEnvironmentKind
 from tiny_swarm_world.domain.project_filesystem import ProjectFilesystemKind
 from tiny_swarm_world.infrastructure.adapters.host.project_filesystem_inspector import ProjectFilesystemInspector
+from tiny_swarm_world.infrastructure.adapters.repositories.protected_state import open_private_lock, open_state_directory
 
 
 _ERROR = 'Installation operation ownership is unsafe, unavailable or already held; preserve state and retry after inspection.'
@@ -87,31 +88,10 @@ class JsonInstallationOperationLock:
         inspection = ProjectFilesystemInspector().inspect(str(self.root), HostEnvironmentKind.WSL2)
         if inspection.kind is not ProjectFilesystemKind.WSL_LINUX:
             raise OSError('unsupported operation filesystem')
-        fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            for index, part in enumerate((*self.root.parts[1:], '.tiny-swarm-world', 'installation')):
-                private = index >= len(self.root.parts) - 1
-                try:
-                    child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-                except FileNotFoundError:
-                    if not create or not private:
-                        raise
-                    os.mkdir(part, 0o700, dir_fd=fd)
-                    os.fsync(fd)
-                    child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-                os.close(fd)
-                fd = child
-                info = os.fstat(fd)
-                if private:
-                    _private(info, True)
-                elif (info.st_uid not in {0, os.geteuid()}
-                      or info.st_mode & 0o022 and not (info.st_uid == 0 and info.st_mode & stat.S_ISVTX)):
-                    raise OSError('unsafe operation ancestor')
-            result, fd = fd, -1
-            return result
-        finally:
-            if fd >= 0:
-                os.close(fd)
+        path = self.path.parent
+        return open_state_directory(
+            path, private_from=len(self.root.parts), create_from=len(self.root.parts) if create else len(path.parts),
+        )
 
     @contextmanager
     def exclusive(self, operation: str, *, lease: InstallationLease | None = None) -> Iterator[InstallationLease]:
@@ -129,7 +109,7 @@ class JsonInstallationOperationLock:
         admitted: _Lease | None = None
         try:
             directory = self._directory(create=True)
-            descriptor = os.open('operation.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=directory)
+            descriptor = open_private_lock(directory, 'operation.lock')
             _private(os.fstat(descriptor), False)
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             os.fsync(descriptor)

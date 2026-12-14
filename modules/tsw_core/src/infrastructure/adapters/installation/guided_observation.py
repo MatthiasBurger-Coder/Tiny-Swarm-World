@@ -82,6 +82,18 @@ def guided_observation(nonce: str, effective: Mapping[str, str], cwd: Path, outp
     return fingerprint, committed if committed is not None else scoped_recovery
 
 
+def require_guided_paths(options: InstallerOptions, cwd: Path) -> None:
+    if options.guided_plan_nonce is None:
+        return
+    from tiny_swarm_world.infrastructure.adapters.guided_setup_state import inspect_installation_state
+    from tiny_swarm_world.infrastructure.adapters.repositories.protected_state import ProtectedStateError
+
+    try:
+        inspect_installation_state(cwd)
+    except ProtectedStateError as error:
+        raise GuidedPlanRefused(str(error)) from None
+
+
 def verified_guided_observation(
     options: InstallerOptions, nonce: str, effective: Mapping[str, str], cwd: Path, output: str,
 ) -> GuidedObservation:
@@ -124,7 +136,9 @@ def without_binding(environment: Mapping[str, str]) -> dict[str, str]:
 
 
 def require_interactive_apply(options: InstallerOptions, *, interactive: bool) -> None:
-    if options.expected_guided_plan is not None and (options.headless or not interactive):
+    if options.guided_plan_nonce is not None and options.headless:
+        raise GuidedPlanRefused("Disable installer headless mode and review a fresh guided preview.")
+    if options.expected_guided_plan is not None and not interactive:
         raise GuidedPlanRefused("Use interactive installer approval for guided setup.")
 
 

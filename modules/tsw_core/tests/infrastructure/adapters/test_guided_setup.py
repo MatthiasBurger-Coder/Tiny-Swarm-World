@@ -51,15 +51,37 @@ class GuidedSetupDecisionTests(unittest.TestCase):
 
     def test_read_only_inventory_reports_previous_install_and_never_acquires_lease(self):
         self.state.prior.return_value = PARTIAL
-        self.assertEqual(self.invoke("--dry-run", (READY, READY), interactive=False), 0)
+        self.assertEqual(self.invoke("--dry-run", (READY, PLAN), interactive=False), 0)
         self.state.acquire.assert_not_called()
         self.state.checkpoint.assert_not_called()
-        self.package_audit.assert_not_called()
+        self.package_audit.assert_called_once()
         self.assertIn("Previous install stage", self.stderr.getvalue())
         self.assertIn("PLAN_READY", self.stdout.getvalue())
+        self.assertIn("--resume", self.stdout.getvalue())
+        self.assertNotIn(PLAN_DIGEST, self.stdout.getvalue())
+        installer = self.children.call_args
+        self.assertEqual(installer.args[0][-2:], ("--guided-plan", "--guided-resume"))
+        self.assertRegex(installer.kwargs["env"][guided_setup.PLAN_ENV], "^[0-9a-f]{64}$")
+        self.assertEqual(installer.kwargs["env"][guided_setup.EXPECTED_ENV], "")
         self.assertEqual([child.args[0][0] for child in self.children.call_args_list],
                          [guided_setup.PREPARE, guided_setup.INSTALL])
         self.assertTrue(all(child.kwargs["timeout_seconds"] == 240 for child in self.children.call_args_list))
+
+    def test_dry_run_reports_plan_ready_only_after_guided_admission(self):
+        refused = (guided_setup.GUIDED_PLAN_REFUSED, "")
+        self.assertEqual(self.invoke("--dry-run", (READY, refused), interactive=False), 2)
+        self.assertNotIn("PLAN_READY", self.stdout.getvalue())
+        self.state.acquire.assert_not_called()
+        self.state.checkpoint.assert_not_called()
+
+    def test_read_only_recovery_blocks_on_pending_package_audit(self):
+        self.state.prior.return_value = PARTIAL
+        self.package_audit.return_value = subprocess.CompletedProcess([], 0, b"pending", b"")
+        self.assertEqual(self.invoke("--dry-run", (READY,), interactive=False), 2)
+        self.assertIn("dpkg --audit", self.stderr.getvalue())
+        self.assertNotIn("PLAN_READY", self.stdout.getvalue())
+        self.children.assert_called_once()
+        self.state.acquire.assert_not_called()
 
     def test_invalid_mode_and_noninteractive_apply_stop_before_inventory(self):
         self.assertEqual(self.invoke("--unsupported"), 2)

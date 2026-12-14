@@ -3,14 +3,15 @@ import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
-from tiny_swarm_world.infrastructure.adapters.repositories.managed_state_directory import prepare_managed_state_root
+import stat
 import tempfile
+from pathlib import Path
 
 from pydantic import ValidationError
 
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError, ManifestSnapshot
 from tiny_swarm_world.domain.lifecycle.models import InstallationManifest
+from tiny_swarm_world.infrastructure.adapters.repositories.protected_state import open_private_lock, open_state_directory
 
 
 def decode_manifest(content: bytes) -> InstallationManifest:
@@ -65,11 +66,16 @@ class JsonManifestRepository:
         content = manifest.model_dump_json(indent=2).encode() + b"\n"
         decode_manifest(content)
         try:
-            prepare_managed_state_root(self.path)
-            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            lock_path = self.path.with_suffix(".lock")
-            descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            directory = self._open_parent()
+            try:
+                descriptor = open_private_lock(directory, self.path.with_suffix(".lock").name)
+            finally:
+                os.close(directory)
             with os.fdopen(descriptor, "a") as lock:
+                info = os.fstat(lock.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                        or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+                    raise OSError("Unsafe manifest lock.")
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 current = self.load()
                 if current.token != expected_token:
@@ -82,6 +88,14 @@ class JsonManifestRepository:
             raise LifecycleStateError(
                 "Manifest write interrupted or durability uncertain; inspect final state before retrying."
             ) from None
+
+    def _open_parent(self) -> int:
+        parent = self.path.parent.absolute()
+        if ".tiny-swarm-world" in parent.parts:
+            index = parent.parts.index(".tiny-swarm-world")
+            return open_state_directory(parent, private_from=index, create_from=index)
+        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
 
     def _replace(self, content: bytes) -> None:
         temporary: Path | None = None

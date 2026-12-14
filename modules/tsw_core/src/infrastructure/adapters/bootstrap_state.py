@@ -14,6 +14,9 @@ import stat
 from typing import Any, Iterator
 import uuid
 
+from tiny_swarm_world.infrastructure.adapters.repositories.protected_state import open_private_lock, open_state_directory
+
+
 LIMIT = 262144
 
 
@@ -52,29 +55,15 @@ def _private(metadata: os.stat_result, *, directory: bool) -> None:
 @contextmanager
 def directory(root: Path, *, create: bool) -> Iterator[int | None]:
     """Traverse retained no-follow descriptors; do not repair unsafe existing paths."""
-    if not root.is_absolute() or ".." in root.parts:
-        raise OSError("Bootstrap state root must be an absolute safe path.")
-    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    depth = len(root.parts)
     try:
-        for part in root.parts[1:]:
-            try:
-                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            except FileNotFoundError:
-                if not create:
-                    yield None
-                    return
-                os.mkdir(part, 0o700, dir_fd=fd)
-                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            os.close(fd)
-            fd = child
-            info = os.fstat(fd)
-            # Trusted system ancestors (including sticky /tmp for local tests) are
-            # permitted; all project storage components are strictly private.
-            if info.st_uid not in {0, os.geteuid()} or (
-                info.st_mode & 0o022 and not (info.st_uid == 0 and info.st_mode & stat.S_ISVTX)
-            ):
-                raise OSError("Bootstrap state ancestor is unsafe.")
-        _private(os.fstat(fd), directory=True)
+        fd = open_state_directory(root, private_from=depth - 1, create_from=1 if create else depth)
+    except FileNotFoundError:
+        if create:
+            raise
+        yield None
+        return
+    try:
         yield fd
     finally:
         os.close(fd)
@@ -166,7 +155,7 @@ class BootstrapState:
 
     def _acquire(self, fd: int) -> int:
         if self._lock is None:
-            lock = os.open("checkpoint.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=fd)
+            lock = open_private_lock(fd, "checkpoint.lock")
             try:
                 _private(os.fstat(lock), directory=False)
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -202,6 +191,7 @@ class BootstrapState:
         descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=fd)
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                os.fchmod(stream.fileno(), 0o600)
                 json.dump(payload, stream, sort_keys=True)
                 stream.write("\n")
                 stream.flush()

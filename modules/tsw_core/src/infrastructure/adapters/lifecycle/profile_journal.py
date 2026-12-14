@@ -75,7 +75,7 @@ def read_checkpoint(root: Path, filename: str = 'profile-operation.json') -> byt
         return None
     try:
         try:
-            descriptor = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory)
+            descriptor = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
         except FileNotFoundError:
             return None
         try:

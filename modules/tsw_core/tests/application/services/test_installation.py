@@ -162,6 +162,23 @@ class TestInstallationService(unittest.TestCase):
         self.evidence.directory.assert_not_called()
         self.process.phase.assert_not_called()
 
+    def test_guided_dry_run_checks_terminal_recorder_before_state_writes(self):
+        self.configuration.validate_read_only.return_value = ("a" * 64, False)
+        self.process.recorder_available.return_value = False
+        with self.assertRaisesRegex(GuidedPlanRefused, "terminal recorder"):
+            self.run_install(native_reconcile=True, confirm_reset=False, guided_plan_nonce="b" * 64,
+                             dry_run=True, headless=False)
+        self.configuration.snapshot.assert_not_called()
+        self.evidence.directory.assert_not_called()
+
+    def test_guided_dry_run_refuses_unsafe_evidence_before_state_writes(self):
+        self.configuration.validate_read_only.return_value = ("a" * 64, False)
+        self.evidence.validate_guided_directory.side_effect = GuidedPlanRefused("/fixture/evidence")
+        with self.assertRaisesRegex(GuidedPlanRefused, "/fixture/evidence"):
+            self.run_install(native_reconcile=True, confirm_reset=False, guided_plan_nonce="b" * 64, dry_run=True)
+        self.configuration.snapshot.assert_not_called()
+        self.evidence.directory.assert_not_called()
+
     def test_guided_resume_delegates_scoped_recovery_only_when_retained(self):
         self.configuration.validate_read_only.return_value = ("a" * 64, True)
         self.assertEqual(self.run_install(

@@ -1,4 +1,5 @@
 """Independent first writers retain canonical private root authority."""
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -45,6 +46,23 @@ class ManagedStateFirstWriterTests(unittest.TestCase):
                 self.assertEqual((root / '.tiny-swarm-world').stat().st_mode & 0o777, 0o700)
                 with JsonInstallationOperationLock(root).exclusive('setup') as lease:
                     lease.require_active()
+
+    def test_restrictive_umask_keeps_new_manifest_and_operation_state_private(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            previous = os.umask(0o777)
+            try:
+                self.write(root, "manifest")
+                lock = JsonInstallationOperationLock(root)
+                with lock.exclusive("setup") as lease:
+                    lease.require_active()
+            finally:
+                os.umask(previous)
+            state = root / ".tiny-swarm-world"
+            self.assertEqual(state.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(lock.path.parent.stat().st_mode & 0o777, 0o700)
+            for name in ("manifest.json", "manifest.lock", "operation.lock"):
+                self.assertEqual((lock.path.parent / name).stat().st_mode & 0o777, 0o600)
 
     def test_existing_unsafe_root_is_not_repaired_by_any_first_writer(self):
         errors = {'observed': OSError, 'verification': RepositoryStorageError, 'routing': RepositoryStorageError,

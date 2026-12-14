@@ -117,6 +117,7 @@ class SetupLinuxTests(unittest.TestCase):
             core / "__init__.py", core / "src/__init__.py",
             adapters / "guided_setup.py", adapters / "guided_setup_state.py",
             adapters / "bootstrap_state.py", adapters / "native_preparation_preview.py",
+            adapters / "repositories/protected_state.py",
             core / "src/infrastructure/process/runner.py",
             core / "src/infrastructure/process/streaming.py",
         ):
@@ -272,10 +273,73 @@ esac
                 self.assertIn(outcome, result.stdout)
                 self.assertEqual(self._observed(), [
                     f"prepare {mode} --service-profile default",
-                    f"install {mode} --service-profile default",
+                    f"install {mode} --service-profile default"
+                    + (" --guided-plan" if mode == "--dry-run" else ""),
                 ])
                 self.calls.unlink()
                 self.assertFalse(self.state.exists())
+
+    def test_dry_run_blocks_unsafe_checkout_and_local_state_then_retries_read_only(self) -> None:
+        self._require_ordinary_user()
+        local_state = self.checkout / ".tiny-swarm-world"
+        local_state.mkdir()
+        for path, unsafe, safe, diagnostic in (
+            (self.checkout, 0o775, 0o755, "remove group and other write access"),
+            (local_state, 0o755, 0o700, "set its mode to 0700"),
+        ):
+            with self.subTest(path=path):
+                path.chmod(unsafe)
+                result = self._command("--profile", "default", "--verbose", "--dry-run")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(str(path), result.stderr)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertIn("Next: ./setup_linux.sh --profile default --verbose --dry-run", result.stderr)
+                self.assertNotIn("PLAN_READY", result.stdout)
+                applied = self._guided(b"yes\n", "--profile", "default")
+                self.assertEqual(applied.returncode, 2, applied.stderr)
+                self.assertIn(os.fsencode(path), applied.stderr)
+                self.assertNotIn(b"Type yes", applied.stderr)
+                self.assertEqual(self._observed(), [])
+                self.assertEqual(path.stat().st_mode & 0o777, unsafe)
+                self.assertFalse(self.state.exists())
+                path.chmod(safe)
+        result = self._command("--profile", "default", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PLAN_READY", result.stdout)
+        self.assertEqual(self._observed(), [
+            "prepare --dry-run --service-profile default",
+            "install --dry-run --service-profile default --guided-plan",
+        ])
+        self.assertEqual(list(local_state.iterdir()), [])
+        self.assertFalse(self.state.exists())
+
+    def test_missing_interpreter_still_checks_checkout_before_preparation(self) -> None:
+        self._require_ordinary_user()
+        self._stub("bin/python3", "exit 1\n")
+        self.checkout.chmod(0o775)
+        result = self._command("--dry-run")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(str(self.checkout).replace(" ", "\\ "), result.stderr)
+        self.assertIn("remove group and other write access", result.stderr)
+        self.assertEqual(self._observed(), [])
+
+    def test_dry_run_refuses_unsafe_journal_link_without_touching_target(self) -> None:
+        self._require_ordinary_user()
+        state = self.checkout / ".tiny-swarm-world"
+        state.mkdir(mode=0o700)
+        installation = state / "installation"
+        installation.mkdir(mode=0o700)
+        protected = self.checkout / "existing-journal"
+        protected.write_bytes(b"retain this evidence")
+        protected.chmod(0o600)
+        journal = installation / "profile-operation.json"
+        journal.symlink_to(protected)
+        result = self._command("--dry-run")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(str(journal), result.stderr)
+        self.assertTrue(journal.is_symlink())
+        self.assertEqual(protected.read_bytes(), b"retain this evidence")
+        self.assertEqual(self._observed(), [])
 
     def test_missing_python_dry_run_guides_apply_with_separate_consent(self) -> None:
         self._require_ordinary_user()
@@ -532,6 +596,17 @@ esac
         self.assertEqual((initial["stage"], initial["status"]), ("install", "started"))
         original = self.record.read_bytes()
 
+        journal_before = journal.path.read_bytes()
+        manifest_before = manifests.path.read_bytes()
+        preview = self._command("--dry-run")
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertIn("PLAN_READY", preview.stdout)
+        self.assertIn("Next: ./setup_linux.sh --profile service-access --resume", preview.stdout)
+        self.assertEqual(self.record.read_bytes(), original)
+        self.assertEqual(journal.path.read_bytes(), journal_before)
+        self.assertEqual(manifests.path.read_bytes(), manifest_before)
+        self.calls.unlink()
+
         # A fully committed installation has no outstanding mutation to approve.
         resumed = self._guided(b"no\n", "--profile", "service-access", "--verbose", "--resume")
         observed = self._observed()
@@ -635,6 +710,7 @@ esac
         self.assertEqual(stopped.returncode, 1, stopped.stderr)
         self.assertIn(b"install: (child exit 17)", stopped.stderr)
         previous = self.record.read_bytes()
+        self.env["MOCK_SCOPED"] = "1"
         self.assertEqual(self._command("--dry-run").returncode, 0)
         self.assertEqual(self.record.read_bytes(), previous)
         self.calls.unlink()
@@ -658,8 +734,11 @@ esac
         self._require_ordinary_user()
         self._stub("bin/python3", "exit 1\n")
         checkpoint = self.state / "tiny-swarm-world/bootstrap/incus.state.json"
-        checkpoint.parent.mkdir(parents=True)
+        self.state.mkdir(mode=0o700)
+        checkpoint.parent.parent.mkdir(mode=0o700)
+        checkpoint.parent.mkdir(mode=0o700)
         checkpoint.write_text("foreign checkpoint")
+        checkpoint.chmod(0o600)
         result = self._guided(b"yes\n")
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn(b"Restore Python before validating", result.stderr)
