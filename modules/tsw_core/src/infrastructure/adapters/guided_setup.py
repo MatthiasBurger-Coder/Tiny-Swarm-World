@@ -14,6 +14,7 @@ from typing import Any, NoReturn
 
 from tiny_swarm_world.infrastructure.adapters.guided_setup_state import GuidedSetupState
 from tiny_swarm_world.infrastructure.adapters.native_preparation_preview import GUIDED_PREVIEW_ENV, PREPARATION_PENDING
+from tiny_swarm_world.infrastructure.adapters.repositories.protected_state import ProtectedStateError
 from tiny_swarm_world.infrastructure.process.streaming import ForegroundTerminationRequested, run_foreground_process
 from tiny_swarm_world.infrastructure.process.runner import run_process
 
@@ -104,13 +105,14 @@ def preparation_preview(setup: GuidedSetup, mode: str = "--dry-run") -> int:
 
 
 def read_only(setup: GuidedSetup, mode: str, prior: dict[str, Any] | None) -> int:
-    if prior and prior["status"] != "succeeded":
-        setup.report_prior(prior)
+    pending = prior if prior is not None and prior["status"] != "succeeded" else None
+    if pending:
+        setup.report_prior(pending)
     code = preparation_preview(setup, mode)
     if code == PREPARATION_PENDING:
         audit_packages(setup)
-        if prior and prior["status"] != "succeeded":
-            if prior["stage"] == "install":
+        if pending:
+            if pending["stage"] == "install":
                 setup.stop("BLOCKED", "Restore the reported host prerequisites before resuming installation.", 2)
             next_mode = "--resume"
         else:
@@ -120,11 +122,19 @@ def read_only(setup: GuidedSetup, mode: str, prior: dict[str, Any] | None) -> in
                    next_mode=next_mode)
     if code:
         setup.child_exit(code, mutating=False)
-    code, _ = setup.run("plan", INSTALL, mode, *setup.profile_args, read_only=True)
-    if code:
-        setup.child_exit(code, mutating=False)
-    outcome = "PLAN_READY" if mode == "--dry-run" else "READY"
-    print(f"{outcome}: Host preparation and installer checks passed. Service access is unverified.")
+    if mode == "--dry-run":
+        if pending:
+            audit_packages(setup)
+        recovery_args = install_recovery_args(prior)
+        preview(setup, os.urandom(32).hex(), recovery_args)
+        print("PLAN_READY: Host preparation and guided installer admission passed. Service access is unverified.")
+        if pending:
+            print(f"Next: {setup.command} --resume")
+    else:
+        code, _ = setup.run("plan", INSTALL, mode, *setup.profile_args, read_only=True)
+        if code:
+            setup.child_exit(code, mutating=False)
+        print("READY: Host preparation and installer checks passed. Service access is unverified.")
     return 0
 
 
@@ -144,6 +154,10 @@ def prepare(setup: GuidedSetup, prior: dict[str, Any] | None) -> None:
     if code:
         setup.child_exit(code, mutating=True)
     setup.state.checkpoint("prepare", "succeeded", 0)
+
+
+def install_recovery_args(prior: dict[str, Any] | None) -> tuple[str, ...]:
+    return ("--guided-resume",) if prior and prior["stage"] == "install" and prior["status"] != "succeeded" else ()
 
 
 def preview(setup: GuidedSetup, nonce: str, recovery_args: tuple[str, ...]) -> str | None:
@@ -197,8 +211,7 @@ def apply(setup: GuidedSetup, resume: bool) -> int:
         audit_packages(setup)
     prepare(setup, prior)
     nonce = os.urandom(32).hex()
-    interrupted_install = prior and prior["stage"] == "install" and prior["status"] != "succeeded"
-    recovery_args = ("--guided-resume",) if resume and interrupted_install else ()
+    recovery_args = install_recovery_args(prior) if resume else ()
     plan = preview(setup, nonce, recovery_args)
     if plan is None:
         if not setup.state.unchanged_target() or setup.state.prior() != prior:
@@ -266,6 +279,10 @@ def main(mode: str, profile: str, verbose: bool) -> int:
     except KeyboardInterrupt:
         print("INTERRUPTED: Preserve the protected checkpoint. Review the same setup command with --dry-run.", file=sys.stderr)
         return 130
+    except ProtectedStateError as error:
+        command = shlex.join(("./setup_linux.sh", "--profile", profile, *(("--verbose",) if verbose else ()), "--dry-run"))
+        print(f"BLOCKED: {error} Next: {command}", file=sys.stderr)
+        return 2
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         stage = setup.stage if setup else "preflight"
         partial = stage in {"prepare", "install"}

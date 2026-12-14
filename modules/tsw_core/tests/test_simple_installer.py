@@ -67,6 +67,47 @@ class TestSimpleInstallerSecretBootstrap(unittest.TestCase):
             self.assertNotEqual(drifted[0], owned[0])
             self.assertEqual(list(root.iterdir()), [])
 
+    def test_guided_admission_checks_installer_evidence_paths_without_creating_them(self):
+        from tiny_swarm_world.application.ports.installation import GuidedPlanRefused
+        from tiny_swarm_world.infrastructure.adapters.installation.evidence import InstallationEvidenceAdapter
+
+        evidence = InstallationEvidenceAdapter()
+        runtime = installer.HostRuntime("native_linux", "test")
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = Path(directory)
+            default = cwd / "tiny-swarm-world/evidence/installation-tests"
+            override = cwd / "operator-evidence"
+            default.parent.parent.mkdir(mode=0o700)
+            default.parent.mkdir(mode=0o700)
+            for env, path in (({"XDG_STATE_HOME": directory}, default), ({"TSW_LIVE_EVIDENCE_ROOT": "operator-evidence"}, override)):
+                with self.subTest(path=path):
+                    evidence.validate_guided_directory(env, cwd, runtime)
+                    self.assertFalse(path.exists())
+                    path.mkdir(mode=0o755)
+                    path.chmod(0o755)
+                    with self.assertRaises(GuidedPlanRefused) as refused:
+                        evidence.validate_guided_directory(env, cwd, runtime)
+                    self.assertIn(str(path), str(refused.exception))
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o755)
+                    path.chmod(0o700)
+                    evidence.validate_guided_directory(env, cwd, runtime)
+                    self.assertFalse((path / runtime.name).exists())
+
+    def test_guided_admission_requires_writable_existing_evidence_parent(self):
+        from tiny_swarm_world.application.ports.installation import GuidedPlanRefused
+        from tiny_swarm_world.infrastructure.adapters.installation.evidence import InstallationEvidenceAdapter
+
+        runtime = installer.HostRuntime("native_linux", "test")
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = Path(directory)
+            env = {"TSW_LIVE_EVIDENCE_ROOT": "missing/evidence"}
+            with patch("tiny_swarm_world.infrastructure.adapters.installation.evidence.os.access", return_value=False) as access:
+                with self.assertRaises(GuidedPlanRefused) as refused:
+                    InstallationEvidenceAdapter().validate_guided_directory(env, cwd, runtime)
+            access.assert_called_once_with(cwd, os.W_OK | os.X_OK, effective_ids=True)
+            self.assertIn(str(cwd), str(refused.exception))
+            self.assertEqual(list(cwd.iterdir()), [])
+
     def test_guided_report_omits_configured_endpoint_and_account_values(self):
         runtime = installer.HostRuntime("native_linux", "test")
         env = {"TSW_PORTAINER_URL": "http://user:secret@localhost:10001",

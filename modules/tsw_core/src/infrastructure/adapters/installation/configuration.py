@@ -363,4 +363,7 @@ class ConfigurationPreparationAdapter:
         cwd: Path,
         host_runtime: HostRuntime,
     ) -> GuidedObservation | None:
+        from tiny_swarm_world.infrastructure.adapters.installation.guided_observation import require_guided_paths
+
+        require_guided_paths(options, cwd)
         return _validate_native_installation_read_only(options, env, cwd, host_runtime)

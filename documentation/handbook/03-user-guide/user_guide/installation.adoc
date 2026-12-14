@@ -44,6 +44,17 @@ apply command for the same profile. Use that command to review and approve
 preparation. Resolve unsupported host, capacity and ownership blockers before
 applying.
 
+`PLAN_READY` means the dry-run passed the same read-only installation
+admission used by guided apply, including inventory and protected lifecycle
+records. It leaves recovery state in place. If setup reports unsafe rights,
+review the path it prints. Use a checkout owned by your account and remove
+group and other write access from it and any affected trusted parent. An
+existing `.tiny-swarm-world` directory and its protected installation
+directory require mode `0700`. Preserve existing records and have unexpected
+owners or links reviewed. After correcting the reported path, rerun the
+printed dry-run command. Follow the preview's `--resume` command when it
+identifies retained recovery work.
+
 The default `service-access` preset includes the Service Access page. To use
 the other compatibility preset, append `--profile default` to the preview and
 apply commands. With Python dependencies prepared, `--dry-run --profile minimal`

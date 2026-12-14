@@ -59,6 +59,18 @@ class ProtectedCheckpointTests(unittest.TestCase):
             self.assertNotIn("stdout", path.read_text())
         self.assertEqual(self.state.parent.stat().st_mode & 0o777, 0o700)
 
+    def test_restrictive_umask_keeps_new_bootstrap_state_and_evidence_private(self):
+        previous = os.umask(0o777)
+        try:
+            evidence = self.write("interrupted", exit_code=130)
+        finally:
+            os.umask(previous)
+        for directory in (self.state.parent, self.state.parent.parent, evidence.parent, evidence.parent.parent):
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+        for path in (self.state, self.state.with_name("checkpoint.lock"), evidence):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.writer.validate(platform_release="24.04")
+
     def test_ac2_corrupt_stale_and_foreign_state_are_preserved_and_block_write(self):
         self.write("failed")
         valid = self.state.read_text()

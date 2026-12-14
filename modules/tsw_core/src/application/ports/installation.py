@@ -243,6 +243,10 @@ class PhaseRunner(Protocol):
 class InstallationEvidence(Protocol):
     def git_probe(self, cwd: Path, path: str) -> _GitProbeResult: ...
 
+    def validate_guided_directory(
+        self, env: Mapping[str, str], cwd: Path, host_runtime: HostRuntime
+    ) -> None: ...
+
     def directory(
         self,
         env: Mapping[str, str],

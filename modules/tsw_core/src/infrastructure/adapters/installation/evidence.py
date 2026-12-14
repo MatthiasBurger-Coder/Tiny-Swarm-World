@@ -3,6 +3,7 @@
 from __future__ import annotations
 from tiny_swarm_world.infrastructure.process.runner import run_process
 import json
+import os
 import subprocess
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -16,6 +17,7 @@ from tiny_swarm_world.application.services.credential_resolution import (
 )
 from tiny_swarm_world.application.ports.installation import (
     DEFAULT_INSTALLER_PROBE_TIMEOUT_SECONDS,
+    GuidedPlanRefused,
     HostRuntime,
     WindowsWslBridgeGuardResult,
     _EvidenceProbeSnapshot,
@@ -24,14 +26,7 @@ from tiny_swarm_world.application.ports.installation import (
 )
 
 
-def _installation_evidence_directory(
-    env: Mapping[str, str],
-    *,
-    cwd: Path,
-    host_runtime: HostRuntime,
-    run_id: str,
-) -> Path:
-    """Create installer evidence on the protected runtime filesystem."""
+def _installation_evidence_root(env: Mapping[str, str], cwd: Path) -> Path:
     configured_root = env.get("TSW_LIVE_EVIDENCE_ROOT", "").strip()
     if configured_root:
         root = Path(configured_root).expanduser()
@@ -43,9 +38,18 @@ def _installation_evidence_directory(
             else Path.home() / ".local" / "state"
         )
         root = state_root / "tiny-swarm-world" / "evidence" / "installation-tests"
-    if not root.is_absolute():
-        root = cwd / root
+    return root if root.is_absolute() else cwd / root
 
+
+def _installation_evidence_directory(
+    env: Mapping[str, str],
+    *,
+    cwd: Path,
+    host_runtime: HostRuntime,
+    run_id: str,
+) -> Path:
+    """Create installer evidence on the protected runtime filesystem."""
+    root = _installation_evidence_root(env, cwd)
     # The source checkout may stay on /mnt/*, but mutable installer evidence
     # must live on the verified Linux-native filesystem. Setup preflight
     # validates the same configured root before platform mutation begins.
@@ -230,6 +234,26 @@ def _utc_timestamp() -> str:
 class InstallationEvidenceAdapter:
     def git_probe(self, cwd: Path, path: str) -> _GitProbeResult:
         return _probe_git_ignore(cwd, path)
+
+    def validate_guided_directory(self, env: Mapping[str, str], cwd: Path, host_runtime: HostRuntime) -> None:
+        from tiny_swarm_world.infrastructure.adapters.repositories.protected_state import inspect_state_directory
+        from tiny_swarm_world.infrastructure.adapters.secure_runtime_paths import assess_evidence_directory
+
+        root = _installation_evidence_root(env, cwd)
+        host_root = root / host_runtime.name
+        try:
+            inspect_state_directory(host_root, private_from=len(root.parts) - 1)
+        except OSError as error:
+            raise GuidedPlanRefused(str(error)) from None
+        for path in (root, host_root):
+            if not assess_evidence_directory(path).allowed:
+                raise GuidedPlanRefused(
+                    f"{str(path)!r}: Use owner-private installer evidence on Linux. "
+                    "Review the owner, group and permissions of this path and its existing parent."
+                )
+        parent = next(path for path in (host_root, *host_root.parents) if path.is_dir())
+        if not os.access(parent, os.W_OK | os.X_OK, effective_ids=True):
+            raise GuidedPlanRefused(f"{str(parent)!r}: Restore write and search access for the installer evidence directory.")
 
     def directory(
         self,

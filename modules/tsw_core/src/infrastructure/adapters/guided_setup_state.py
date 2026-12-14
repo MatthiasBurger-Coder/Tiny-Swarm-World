@@ -10,6 +10,7 @@ import platform
 from typing import Any
 
 from tiny_swarm_world.infrastructure.adapters.bootstrap_state import BootstrapState
+from tiny_swarm_world.infrastructure.adapters.repositories.protected_state import inspect_state_directory
 from tiny_swarm_world.infrastructure.process.runner import run_process
 
 
@@ -58,14 +59,38 @@ def _identity(profile: str) -> dict[str, str]:
     }
 
 
+def inspect_installation_state(checkout: Path) -> None:
+    inspect_state_directory(checkout, private_from=len(checkout.parts), require_writable_owner=True)
+    inspect_state_directory(
+        checkout / ".tiny-swarm-world/installation", private_from=len(checkout.parts),
+        files=("manifest.json", "manifest.lock", "operation.lock", "profile-operation.json", "profile-change.json"),
+    )
+
+
 class GuidedSetupState(BootstrapState):
     def __init__(self, state_home: Path, profile: str) -> None:
         self.project = state_home / "tiny-swarm-world"
         super().__init__(self.project / "guided-setup")
         self.profile = profile
+        self._inspect_paths()
         self.identity = _identity(profile)
 
+    def _inspect_paths(self) -> None:
+        inspect_installation_state(Path.cwd())
+        inspect_state_directory(
+            self.root, private_from=len(self.project.parts) - 1, files=("checkpoint.lock", "setup.state.json"),
+        )
+        inspect_state_directory(
+            self.project / "bootstrap", private_from=len(self.project.parts) - 1,
+            files=("checkpoint.lock", "packages.state.json", "python.state.json", "incus.state.json", "network.state.json"),
+        )
+        inspect_state_directory(
+            self.project / "evidence/native-preparation", private_from=len(self.project.parts) - 1,
+            files=("interpreter.state",),
+        )
+
     def unchanged_target(self) -> bool:
+        self._inspect_paths()
         return _identity(self.profile) == self.identity
 
     def restore(self, record: dict[str, Any]) -> None:

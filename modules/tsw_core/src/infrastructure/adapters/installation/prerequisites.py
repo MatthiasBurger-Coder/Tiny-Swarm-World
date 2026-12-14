@@ -1,4 +1,4 @@
-"""Read-only asset and user-path validation before prerequisite mutation."""
+"""Asset and user-path validation for prerequisite preparation."""
 
 from __future__ import annotations
 
@@ -17,6 +17,16 @@ def validate_assets(root: Path) -> None:
     # Validate the hash-locked grammar before creating a venv or invoking pip.
     for name in ("requirements.lock", "requirements.build.lock"):
         _validate_lock(root / name)
+
+
+def prepare_virtualenv_target(root: Path, venv: Path) -> None:
+    from tiny_swarm_world.infrastructure.adapters.repositories.managed_state_directory import prepare_managed_state_root
+
+    validate_assets(root)
+    try:
+        prepare_managed_state_root(venv)
+    except OSError as error:
+        raise InstallerError("The virtual environment requires a safe owner-private state root.") from error
 
 
 def _validate_lock(path: Path) -> None:

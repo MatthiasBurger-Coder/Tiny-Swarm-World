@@ -4,36 +4,13 @@ from pathlib import Path
 import stat
 from io import TextIOWrapper
 
+from tiny_swarm_world.infrastructure.adapters.repositories.protected_state import open_state_directory
 from tiny_swarm_world.infrastructure.project_paths import default_project_paths
 
 
 def _directory(path: Path, *, create_from: int, private_leaf: bool) -> int:
-    descriptor = os.open('/', os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        for index, part in enumerate(path.parts[1:], start=1):
-            try:
-                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
-            except FileNotFoundError:
-                if index < create_from:
-                    raise
-                os.mkdir(part, 0o700, dir_fd=descriptor)
-                os.fsync(descriptor)
-                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
-            os.close(descriptor)
-            descriptor = child
-            info = os.fstat(descriptor)
-            private = part == '.tiny-swarm-world' or (private_leaf and index == len(path.parts) - 1)
-            if private:
-                if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
-                    raise OSError('Existing managed state authority is unsafe; preserve it for explicit review.')
-            elif (info.st_uid not in {0, os.geteuid()}
-                    or info.st_mode & 0o022 and not (info.st_uid == 0 and info.st_mode & stat.S_ISVTX)):
-                raise OSError('State directory ancestor is unsafe.')
-        result, descriptor = descriptor, -1
-        return result
-    finally:
-        if descriptor >= 0:
-            os.close(descriptor)
+    private_from = len(path.parts) - 1 if private_leaf else len(path.parts)
+    return open_state_directory(path, create_from=create_from, private_from=private_from, private_components=(".tiny-swarm-world",))
 
 
 def managed_state_root_for_repository(root: Path | None) -> Path:

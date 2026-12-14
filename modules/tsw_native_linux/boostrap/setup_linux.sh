@@ -19,6 +19,34 @@ blocked() {
   exit 2
 }
 
+# This guard is used only while the dependency-light shell owns preparation.
+check_interpreter_setup_path() {
+  local path="$1" private_root="$2" parent name mode uid quoted
+  [[ "$path" == /* && "$path/" != */../* ]] || blocked 'Use an absolute setup state path without parent traversal.'
+  private_root="$(realpath -ms -- "$private_root")" || blocked "Cannot identify the protected path. Next: $retry"
+  parent=
+  path="${path#/}/"
+  while [[ -n "$path" ]]; do
+    name="${path%%/*}"
+    path="${path#*/}"
+    [[ -n "$name" && "$name" != . ]] || continue
+    parent+="/$name"
+    printf -v quoted '%q' "$parent"
+    if [[ -L "$parent" ]]; then
+      blocked "$quoted: Inspect the link and use a real directory. Next: $retry"
+    fi
+    if [[ ! -e "$parent" ]]; then return; fi
+    [[ -d "$parent" ]] && read -r uid mode < <(stat -c '%u %a' -- "$parent") ||
+      blocked "$quoted: Inspect directory access. Next: $retry"
+    if [[ "$parent" == "$private_root" || "$parent" == "$private_root/"* ]]; then
+      [[ "$uid" == "$EUID" && "$mode" == 700 ]] ||
+        blocked "$quoted: Review ownership and set verified operator-owned state to mode 0700. Next: $retry"
+    elif (( uid != 0 && uid != EUID || (8#$mode & 0022) && !(uid == 0 && (8#$mode & 01000)) )); then
+      blocked "$quoted: Review ownership and remove group and other write access. Next: $retry"
+    fi
+  done
+}
+
 mode=apply
 profile=
 services=
@@ -89,10 +117,20 @@ if [[ "$profile" == minimal || "$profile" == custom ]]; then
 fi
 
 profile="${profile:-service-access}"
+umask 077
 export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.
 if ! command -v python3 >/dev/null || ! python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 12))' >/dev/null 2>&1; then
   # The dependency-light interpreter stage owns its own checkpoint and consent.
   state="${XDG_STATE_HOME:-$HOME/.local/state}/tiny-swarm-world"
+  retry="./setup_linux.sh --profile $profile"
+  if "$verbose"; then retry+=" --verbose"; fi
+  retry+=" --dry-run"
+  [[ -O "$PWD" && -w "$PWD" && -x "$PWD" ]] ||
+    blocked "Use an operator-owned writable checkout at $(printf '%q' "$PWD"). Next: $retry"
+  check_interpreter_setup_path "$PWD/.tiny-swarm-world/installation" "$PWD/.tiny-swarm-world"
+  check_interpreter_setup_path "$state/evidence/native-preparation" "$state"
+  check_interpreter_setup_path "$state/bootstrap" "$state"
+  check_interpreter_setup_path "$state/guided-setup" "$state"
   [[ ! -e "$state/guided-setup" && ! -L "$state/guided-setup" ]] ||
     blocked 'Restore the required Python interpreter before opening the guided recovery checkpoint.'
   interpreter="$state/evidence/native-preparation/interpreter.state"
