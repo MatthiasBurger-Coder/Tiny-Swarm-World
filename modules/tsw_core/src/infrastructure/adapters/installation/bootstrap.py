@@ -13,6 +13,10 @@ from tiny_swarm_world.infrastructure.adapters.installation import (
     guided_observation as guided,
     process,
 )
+from tiny_swarm_world.infrastructure.adapters.installation.prerequisites import (
+    validate_ubuntu_openssl,
+    validate_user_paths,
+)
 from tiny_swarm_world.infrastructure.composition_installation import (
     build_installation_service,
 )
@@ -41,12 +45,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         _ensure_native_python(True, entrypoint_args, is_wsl=runtime.name == "wsl2")
         profile = "default" if args.profile == "classic" else args.service_profile
         if args.guided_status:
-            if runtime.name != "native_linux":
-                raise SimpleInstallerError("Guided status requires native Linux.")
-            from tiny_swarm_world.infrastructure.adapters.installation import guided_report
-
-            _print_guided_credential_reference(os.environ)
-            return 0 if guided_report.report_service_access(profile, os.environ) else 1
+            return _guided_status(profile, runtime, offer_browser_trust=args.offer_browser_trust)
+        if runtime.name == "native_linux":
+            validate_ubuntu_openssl()
         env = _prepare_bootstrap_environment(guided.without_binding(os.environ), Path.cwd())
         options = values.InstallerOptions(
             service_profile=profile,
@@ -75,6 +76,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (values.InstallerError, SimpleInstallerError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
+
+
+def _guided_status(profile: str, runtime: values.HostRuntime, *, offer_browser_trust: bool) -> int:
+    if runtime.name != "native_linux":
+        raise SimpleInstallerError("Guided status requires native Linux.")
+    from tiny_swarm_world.infrastructure.adapters.installation import guided_report
+
+    _print_guided_credential_reference(os.environ)
+    return 0 if guided_report.report_service_access(
+        profile, os.environ, offer_browser_import=offer_browser_trust,
+    ) else 1
 
 
 def _authorize_install_runtime(args: argparse.Namespace) -> values.HostRuntime:
@@ -123,6 +135,7 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     read_only.add_argument("--selection-plan", choices=("minimal", "custom"), help=argparse.SUPPRESS)
     read_only.add_argument("--guided-status", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--services", help=argparse.SUPPRESS)
+    parser.add_argument("--offer-browser-trust", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--guided-report", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--guided-plan", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--guided-resume", action="store_true", help=argparse.SUPPRESS)
@@ -158,7 +171,9 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         parser.error("The guided report requires a reconciliation run.")
     if args.guided_status and any((args.confirm_reset, args.non_interactive_live_approval,
                                   args.guided_report, args.guided_plan, args.guided_resume)):
-        parser.error("Guided status only observes an existing installation.")
+        parser.error("Guided status requires an existing installation and cannot deploy it.")
+    if args.offer_browser_trust and not args.guided_status:
+        parser.error("Browser trust requires guided status after installation.")
     guided.parse_guided_binding(parser, args)
     return args
 
@@ -202,8 +217,6 @@ def _ensure_native_python(native: bool, entrypoint_args: tuple[str, ...], *, is_
             / "python"
         )
         if is_wsl and python_bin.is_file():
-            from tiny_swarm_world.infrastructure.adapters.installation.prerequisites import validate_user_paths
-
             validate_user_paths(Path.cwd(), python_bin.parent.parent, is_wsl=True)
         if not python_bin.is_file() or not process._python_imports_available(
             python_bin.as_posix(), os.environ

@@ -122,8 +122,10 @@ class GuidedSetupDecisionTests(unittest.TestCase):
         self.assertEqual(install.kwargs["lease"], (99,))
         self.assertIsNone(install.kwargs["timeout_seconds"])
         self.assertEqual(install.kwargs["env"][guided_setup.EXPECTED_ENV], PLAN_DIGEST)
-        self.assertEqual(report.args[0], (guided_setup.INSTALL, "--guided-status", "--service-profile", "service-access"))
-        self.assertEqual(report.kwargs["timeout_seconds"], 240)
+        self.assertEqual(report.args[0], (
+            guided_setup.INSTALL, "--guided-status", "--service-profile", "service-access", "--offer-browser-trust",
+        ))
+        self.assertIsNone(report.kwargs["timeout_seconds"])
 
     def test_work_stops_when_consent_is_denied_or_inventory_changes(self):
         self.assertEqual(self.invoke("apply", (READY, PLAN), answer="no\n"), 2)

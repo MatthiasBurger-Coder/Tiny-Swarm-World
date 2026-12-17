@@ -434,7 +434,7 @@ esac
         inventory = "prepare --dry-run --service-profile service-access"
         preview = "install --dry-run --service-profile service-access --guided-plan"
         install = "install --service-profile service-access --guided-report --guided-plan"
-        report = "install --guided-status --service-profile service-access"
+        report = "install --guided-status --service-profile service-access --offer-browser-trust"
 
         declined = self._guided(b"no\n")
         self.assertEqual(declined.returncode, 2, declined.stderr)
@@ -528,7 +528,7 @@ esac
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assertEqual(self._observed()[-2:], [
             "install --service-profile service-access --guided-report --guided-plan --guided-resume",
-            "install --guided-status --service-profile service-access",
+            "install --guided-status --service-profile service-access --offer-browser-trust",
         ])
 
     def test_tsw_494_reg_01_resume_after_committed_install_interruption(self) -> None:

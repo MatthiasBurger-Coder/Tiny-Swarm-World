@@ -80,6 +80,11 @@ typing your password. Setup records terminal output and disables input echo
 during authentication. Press Ctrl+C to cancel. The sudo check has a two-minute
 limit and precedes the separate live deployment approval.
 
+The native installer checks Ubuntu OpenSSL 3.x at `/usr/bin/openssl` before
+deployment and uses that executable for ingress TLS. If the check fails,
+inspect `/usr/bin/openssl version` and restore Ubuntu's `openssl` package
+before retrying.
+
 For a reported login refresh or reboot, complete the requested action and
 return to the same checkout with the same profile and overrides. For a
 restart or interruption, use the reported next command. When the message
@@ -105,17 +110,28 @@ Fresh scoped Incus setup binds service ingress to the IPv4 loopback address
 `127.0.0.1`. Open the service URLs in a browser on the installation host. The
 IPv4 wildcard can open an IPv6 socket as well.
 
-`INSTALLATION_COMPLETE` confirms installer completion. The report then shows
-HTTP observations for published URLs and health targets in the committed selection.
-Browser access and authenticated use require their own checks. With the
-`service-access` preset, open
-https://service-access.tsw.local and follow the links for your installed
-services. For example, Portainer is configured at https://portainer.tsw.local.
-Check DNS resolution and browser CA trust on the machine opening the URL,
-then sign in and confirm the service responds. The
-link:{user-guide-prefix}usage.adoc#open-the-services[service list]
-and link:{user-guide-prefix}manual-host-steps.md[CA trust instructions]
-cover the other routes and browser setup.
+`INSTALLATION_COMPLETE` confirms installer completion. The report shows the
+host's TLS verification and HTTP responses for published URLs and health
+targets. It also checks published ingress URLs using only the selected CA and
+verifies the certificate and hostname. An HTTP redirect or authentication
+challenge confirms an HTTPS response, while login remains unverified.
+
+When the selected CA validates an ingress URL, setup can offer to import the
+public CA into the current user's Chrome/Chromium NSS database. Check the
+displayed SHA-256 fingerprint and confirm that the displayed path belongs to
+your browser. Close the browser and type exact `yes` to import. Press Enter to
+skip. A repeat with the same certificate and trust confirms the existing entry.
+If the certificate or trust differs, setup preserves the entry and reports the
+conflict. System-wide CA trust is a separate manual action.
+
+If the CA is missing or invalid, check the managed `ca.crt` and `ca-bundle.pem`
+or the external `TSW_TRAEFIK_CA_CERT_PATH`. If `certutil` or the database is
+unavailable, use the
+link:{user-guide-prefix}manual-host-steps.md#chrome-and-chromium-trust-on-native-ubuntu[manual CA import and removal steps].
+Restart Chrome/Chromium and verify HTTPS before signing in. With the
+`service-access` preset, open https://service-access.tsw.local and use the links
+for your installed services. See the
+link:{user-guide-prefix}usage.adoc#open-the-services[service list] for other URLs.
 
 Use the protected credential source reported by the installer. Explicit
 `TSW_*` credential values take precedence over the optional file selected by

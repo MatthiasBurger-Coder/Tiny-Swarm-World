@@ -143,13 +143,14 @@ class TestSimpleInstallerSecretBootstrap(unittest.TestCase):
             ("--guided-status", "--confirm-reset"),
             ("--guided-status", "--guided-report"),
             ("--guided-status", "--guided-plan"),
+            ("--offer-browser-trust", "--dry-run"),
         )
         for command in commands:
             with self.subTest(command=command), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exit:
                 main(command)
             self.assertEqual(exit.exception.code, 2)
 
-    def test_guided_status_does_not_run_installer_or_load_credentials(self):
+    def test_guided_status_does_not_run_installer_or_resolve_credentials(self):
         runtime = installer.HostRuntime("native_linux", "test")
         with (
             patch("tiny_swarm_world.infrastructure.adapters.installation.host.detect_host_runtime", return_value=runtime),
@@ -160,7 +161,23 @@ class TestSimpleInstallerSecretBootstrap(unittest.TestCase):
             redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(main(("--guided-status", "--service-profile", "default")), 0)
-        report.assert_called_once_with("default", os.environ)
+        report.assert_called_once_with("default", os.environ, offer_browser_import=False)
+        credentials.assert_not_called()
+        build.assert_not_called()
+
+    def test_native_installer_stops_early_when_ubuntu_openssl_is_unsupported(self):
+        target = "tiny_swarm_world.infrastructure.adapters.installation.bootstrap"
+        runtime = installer.HostRuntime("native_linux", "test")
+        with (
+            patch(f"{target}.host.detect_host_runtime", return_value=runtime),
+            patch(f"{target}._ensure_native_python"),
+            patch(f"{target}.validate_ubuntu_openssl", side_effect=installer.InstallerError("TLS preflight failed")),
+            patch(f"{target}._prepare_bootstrap_environment") as credentials,
+            patch(f"{target}.build_installation_service") as build,
+            redirect_stderr(io.StringIO()) as output,
+        ):
+            self.assertEqual(main(("--dry-run",)), 1)
+        self.assertIn("TLS preflight failed", output.getvalue())
         credentials.assert_not_called()
         build.assert_not_called()
 

@@ -1,22 +1,29 @@
 from __future__ import annotations
 
 import hashlib
+import ssl
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
+from tiny_swarm_world.application.ports.installation import InstallerError
 from tiny_swarm_world.domain.ingress import TlsAuthorityMode
 from tiny_swarm_world.infrastructure.adapters.ingress.local_tls_contract_resolver import (
     LocalTlsContractResolver,
     TlsContractConfigurationError,
+    read_selected_public_ca,
 )
+from tiny_swarm_world.infrastructure.adapters.ingress.tls_state import UBUNTU_OPENSSL
+from tiny_swarm_world.infrastructure.adapters.installation.guided_report import _ca_context
+from tiny_swarm_world.infrastructure.adapters.installation.prerequisites import validate_ubuntu_openssl
 from tiny_swarm_world.infrastructure.process import ProcessExecutionError, SubprocessProcessRunner
 
 
 class TestLocalTlsContractResolver(unittest.TestCase):
     def test_managed_ca_signs_leaf_and_is_reused_byte_for_byte(self):
-        if subprocess.run(("openssl", "version"), capture_output=True).returncode != 0:
+        if subprocess.run((UBUNTU_OPENSSL, "version"), capture_output=True).returncode != 0:
             self.skipTest("openssl unavailable")
         with tempfile.TemporaryDirectory() as temporary:
             state = Path(temporary) / "state"
@@ -35,6 +42,37 @@ class TestLocalTlsContractResolver(unittest.TestCase):
             self.assertEqual(first.leaf_private_key.stat().st_mode & 0o777, 0o600)
             self.assertEqual(first.ca_private_key.stat().st_mode & 0o777, 0o600)
 
+    def test_preflight_pins_ubuntu_openssl_and_rejects_an_unsupported_version(self) -> None:
+        target = (
+            "tiny_swarm_world.infrastructure.adapters.installation.prerequisites.SubprocessProcessRunner"
+        )
+        with patch(target) as runner:
+            version = runner.return_value.run_text
+            version.return_value = Mock(stdout="OpenSSL 3.5.5")
+            validate_ubuntu_openssl()
+            version.assert_called_once_with(("/usr/bin/openssl", "version"), check=True, timeout=5)
+            version.return_value = Mock(stdout="OpenSSL 4.0.0")
+            with self.assertRaisesRegex(InstallerError, "restore Ubuntu's openssl package"):
+                validate_ubuntu_openssl()
+
+    def test_managed_public_ca_supplies_the_only_strict_https_trust_anchor(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary)
+            contract = self._resolver(state).resolve()
+            environment = {"TSW_LOCAL_TLS_STATE_ROOT": str(state)}
+            assert contract.ca_private_key is not None
+            contract.ca_private_key.unlink()
+            path, pem = read_selected_public_ca(environment)
+            self.assertEqual(path, contract.ca_certificate)
+            context, der = _ca_context(pem)
+            self.assertTrue(context.check_hostname)
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+            self.assertTrue(context.verify_flags & ssl.VERIFY_X509_STRICT)
+            self.assertEqual(context.get_ca_certs(binary_form=True), [der])
+            contract.trust_bundle.write_text("different", encoding="ascii")
+            with self.assertRaisesRegex(TlsContractConfigurationError, "differs from selected CA"):
+                read_selected_public_ca(environment)
+
     def test_complete_external_material_has_precedence_without_state_mutation(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -50,6 +88,9 @@ class TestLocalTlsContractResolver(unittest.TestCase):
 
             self.assertEqual(contract.mode, TlsAuthorityMode.EXTERNAL)
             self.assertEqual(contract.trust_bundle, managed.ca_certificate)
+            self.assertEqual(read_selected_public_ca(environment), (
+                managed.ca_certificate, managed.ca_certificate.read_text(encoding="ascii"),
+            ))
             self.assertFalse(target.exists())
 
     def test_incomplete_external_material_fails_before_managed_state_mutation(self):

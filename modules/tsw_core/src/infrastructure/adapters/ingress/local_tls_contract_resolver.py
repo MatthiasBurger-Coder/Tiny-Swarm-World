@@ -13,6 +13,7 @@ from tiny_swarm_world.domain.ingress.tls_contract import (
     ResolvedTlsContract,
     TlsAuthorityMode,
 )
+from tiny_swarm_world.infrastructure.adapters.ingress.tls_state import UBUNTU_OPENSSL, canonical_tls_state_root
 from tiny_swarm_world.infrastructure.process import (
     ProcessRunner,
     ProcessRunnerError,
@@ -38,6 +39,50 @@ class TlsContractConfigurationError(RuntimeError):
     pass
 
 
+def _external_paths(environment: Mapping[str, str]) -> dict[str, Path] | None:
+    configured = {key: environment.get(key, "").strip() for key in _EXTERNAL_PATH_KEYS}
+    optional_ca_key = environment.get(_OPTIONAL_CA_KEY, "").strip()
+    if not any(configured.values()) and not optional_ca_key:
+        return None
+    missing = [key for key, value in configured.items() if not value]
+    if missing:
+        raise TlsContractConfigurationError(
+            "Incomplete external TLS configuration: " + ", ".join(sorted(missing))
+        )
+    paths = {
+        "ca_certificate": Path(configured["TSW_TRAEFIK_CA_CERT_PATH"]).expanduser().absolute(),
+        "leaf_certificate": Path(configured["TSW_TRAEFIK_TLS_CERT_PATH"]).expanduser().absolute(),
+        "leaf_private_key": Path(configured["TSW_TRAEFIK_TLS_KEY_PATH"]).expanduser().absolute(),
+    }
+    paths["trust_bundle"] = paths["ca_certificate"]
+    if optional_ca_key:
+        paths["ca_private_key"] = Path(optional_ca_key).expanduser().absolute()
+    return paths
+
+
+def _validate_trust_alias(environment: Mapping[str, str], trust_bundle: Path) -> None:
+    alias = environment.get("TSW_LIVE_TLS_CA_BUNDLE", "").strip()
+    if alias and Path(alias).expanduser().resolve() != trust_bundle.resolve():
+        raise TlsContractConfigurationError("TLS trust-bundle alias conflicts with canonical contract")
+
+
+def read_selected_public_ca(environment: Mapping[str, str]) -> tuple[Path, str]:
+    """Observe the canonical public CA without opening private keys or generating state."""
+    paths = _external_paths(environment)
+    if paths is None:
+        root = canonical_tls_state_root(environment)
+        paths = {name: root / _MANAGED_FILENAMES[name] for name in ("ca_certificate", "trust_bundle")}
+    certificate, bundle = paths["ca_certificate"], paths["trust_bundle"]
+    _validate_trust_alias(environment, bundle)
+    for path in (certificate, bundle):
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise TlsContractConfigurationError("Selected public CA or trust bundle is not a regular file.")
+    pem = certificate.read_bytes()
+    if bundle != certificate and bundle.read_bytes() != pem:
+        raise TlsContractConfigurationError("Canonical trust bundle differs from selected CA.")
+    return certificate, pem.decode("ascii")
+
+
 class LocalTlsContractResolver:
     """Resolve external PKI or a persistent, locally managed CA and leaf."""
 
@@ -49,7 +94,7 @@ class LocalTlsContractResolver:
         private_key_secret_name: str,
         environment: Mapping[str, str] | None = None,
         ingress_dns_names: Sequence[str] = ("tsw.local", "*.tsw.local", "localhost"),
-        openssl: str = "openssl",
+        openssl: str = UBUNTU_OPENSSL,
         process_runner: ProcessRunner | None = None,
     ) -> None:
         self._state_root = state_root.expanduser().resolve()
@@ -61,12 +106,12 @@ class LocalTlsContractResolver:
         self._process_runner = process_runner or SubprocessProcessRunner()
 
     def resolve(self) -> ResolvedTlsContract:
-        external = self._external_paths()
+        external = _external_paths(self._environment)
         if external is not None:
             return self._validated_contract(TlsAuthorityMode.EXTERNAL, external)
 
         paths = {name: self._state_root / filename for name, filename in _MANAGED_FILENAMES.items()}
-        self._validate_trust_alias(paths["trust_bundle"])
+        _validate_trust_alias(self._environment, paths["trust_bundle"])
         self._state_root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._state_root.chmod(0o700)
         if any(path.exists() for path in paths.values()):
@@ -77,26 +122,6 @@ class LocalTlsContractResolver:
         else:
             self._generate_managed(paths)
         return self._validated_contract(TlsAuthorityMode.MANAGED, paths)
-
-    def _external_paths(self) -> dict[str, Path] | None:
-        configured = {key: self._environment.get(key, "").strip() for key in _EXTERNAL_PATH_KEYS}
-        optional_ca_key = self._environment.get(_OPTIONAL_CA_KEY, "").strip()
-        if not any(configured.values()) and not optional_ca_key:
-            return None
-        missing = [key for key, value in configured.items() if not value]
-        if missing:
-            raise TlsContractConfigurationError(
-                "Incomplete external TLS configuration: " + ", ".join(sorted(missing))
-            )
-        paths = {
-            "ca_certificate": Path(configured["TSW_TRAEFIK_CA_CERT_PATH"]).expanduser().absolute(),
-            "leaf_certificate": Path(configured["TSW_TRAEFIK_TLS_CERT_PATH"]).expanduser().absolute(),
-            "leaf_private_key": Path(configured["TSW_TRAEFIK_TLS_KEY_PATH"]).expanduser().absolute(),
-        }
-        paths["trust_bundle"] = paths["ca_certificate"]
-        if optional_ca_key:
-            paths["ca_private_key"] = Path(optional_ca_key).expanduser().absolute()
-        return paths
 
     def _generate_managed(self, paths: dict[str, Path]) -> None:
         with tempfile.TemporaryDirectory(dir=self._state_root, prefix=".tls-") as temporary:
@@ -167,7 +192,7 @@ class LocalTlsContractResolver:
                 snapshot_path.chmod(0o600)
                 snapshot_paths[name] = snapshot_path
             self._validate_snapshot(snapshot_paths)
-        self._validate_trust_alias(paths["trust_bundle"])
+        _validate_trust_alias(self._environment, paths["trust_bundle"])
         fingerprint = hashlib.sha256(
             snapshots["ca_certificate"] + snapshots["leaf_certificate"]
         ).hexdigest()
@@ -228,13 +253,8 @@ class LocalTlsContractResolver:
     def _certificate_public_key(self, path: Path) -> str:
         return self._run((self._openssl, "x509", "-pubkey", "-noout", "-in", str(path))).stdout
 
-    def _validate_trust_alias(self, trust_bundle: Path) -> None:
-        alias = self._environment.get("TSW_LIVE_TLS_CA_BUNDLE", "").strip()
-        if alias and Path(alias).expanduser().resolve() != trust_bundle.resolve():
-            raise TlsContractConfigurationError("TLS trust-bundle alias conflicts with canonical contract")
-
     def _run(self, command: tuple[str, ...]):
         try:
             return self._process_runner.run_text(command, check=True)
         except ProcessRunnerError as error:
-            raise TlsContractConfigurationError("TLS material validation failed") from error
+            raise TlsContractConfigurationError(f"TLS material validation failed in OpenSSL {command[1]}.") from error
