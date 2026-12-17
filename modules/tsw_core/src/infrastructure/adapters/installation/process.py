@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 from tiny_swarm_world.application.ports.installation import RESET_CONFIRMATION
+from tiny_swarm_world.infrastructure.adapters.guided_setup_protocol import GuidedAuthenticationExit
 from tiny_swarm_world.infrastructure.process.runner import run_process
-from tiny_swarm_world.infrastructure.process.streaming import (
-    run_bounded_process as _run_bounded_process,
-)
+from tiny_swarm_world.infrastructure.adapters.installation.phase_process import phase_timeout, run_phase_process
 from tiny_swarm_world.infrastructure.adapters.installation.python_packages import (
     install_locked_packages,
     pip_environment,
@@ -185,32 +184,6 @@ def _workflow_command(python_bin: str, workflow: str, args: str) -> str:
     return f"PYTHONPATH=. {shlex.quote(python_bin)} -m tiny_swarm_world {workflow} {args}"
 
 
-# The recorder owns the terminal and its sudo timestamp. Refresh only an
-# already authorized timestamp, and stop the refresh with the recorded command.
-_RECORDED_SUDO = """/usr/bin/sudo -v || exit "$?"
-(
-    timer_pid=
-    trap 'if [ -n "$timer_pid" ]; then kill "$timer_pid" 2>/dev/null; wait "$timer_pid" 2>/dev/null; fi; exit 0' HUP INT TERM
-    while :; do
-        /usr/bin/sleep 30 &
-        timer_pid=$!
-        wait "$timer_pid" || exit 0
-        timer_pid=
-        /usr/bin/sudo -n -v >/dev/null 2>&1 || exit 0
-    done
-) </dev/null &
-refresh_pid=$!
-trap 'kill "$refresh_pid" 2>/dev/null; wait "$refresh_pid" 2>/dev/null' EXIT
-"""
-
-
-def _recorded_phase_command(command: str, log_file: Path, options: InstallerOptions) -> list[str]:
-    if options.expected_guided_plan is None:
-        return ["script", "-q", "-e", "-c", command, log_file.as_posix()]
-    # util-linux script otherwise selects the operator's login shell.
-    return ["/usr/bin/env", "SHELL=/bin/sh", "script", "-q", "-e", "-c", _RECORDED_SUDO + command, log_file.as_posix()]
-
-
 def _run_phase(
     name: str,
     command: str,
@@ -260,33 +233,20 @@ def _run_phase(
         effective_command = (
             f"sg {env['TSW_INSTALL_COMMAND_GROUP']} -c {shlex.quote(command)}"
         )
-    try:
-        timeout_seconds = float(env.get("TSW_INSTALL_PHASE_TIMEOUT_SECONDS", "3600"))
-    except ValueError as exc:
-        raise InstallerError(
-            "TSW_INSTALL_PHASE_TIMEOUT_SECONDS must be a number."
-        ) from exc
-    if timeout_seconds <= 0:
-        raise InstallerError("TSW_INSTALL_PHASE_TIMEOUT_SECONDS must be positive.")
-    timed_out = False
-    interrupted = False
-    if options.headless:
-        with log_file.open("w", encoding="utf-8") as output:
-            exit_code, timed_out, interrupted = _run_bounded_process(
-                ["bash", "-lc", effective_command],
-                cwd=cwd,
-                env=env,
-                timeout_seconds=timeout_seconds,
-                stdout=output,
-            )
-    else:
-        exit_code, timed_out, interrupted = _run_bounded_process(
-            _recorded_phase_command(effective_command, log_file, options),
-            cwd=cwd,
-            env=env,
-            timeout_seconds=timeout_seconds,
-            stdin=None,
-        )
+    timeout_seconds = phase_timeout(env)
+    result = run_phase_process(effective_command, log_file, options, env, cwd, timeout_seconds)
+    if isinstance(result, GuidedAuthenticationExit):
+        status = {
+            GuidedAuthenticationExit.TIMED_OUT: "TIMED_OUT",
+            GuidedAuthenticationExit.INTERRUPTED: "INTERRUPTED",
+        }.get(result, "FAILED")
+        reporter.report(_phase_event(
+            "STEP_TIMED_OUT" if status == "TIMED_OUT" else "STEP_FAILED",
+            status, name, reason=result.reason + " Deployment did not start.",
+            evidence_path=log_file, sequence=sequence, total=total,
+        ))
+        return result
+    exit_code, timed_out, interrupted = result
     if timed_out or interrupted:
         status = "TIMED_OUT" if timed_out else "INTERRUPTED"
         event_type = "STEP_TIMED_OUT" if timed_out else "STEP_FAILED"

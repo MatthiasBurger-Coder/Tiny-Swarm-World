@@ -116,6 +116,7 @@ class SetupLinuxTests(unittest.TestCase):
             Path("setup_linux.sh"), BOOTSTRAP / "setup_linux.sh",
             core / "__init__.py", core / "src/__init__.py",
             adapters / "guided_setup.py", adapters / "guided_setup_state.py",
+            adapters / "guided_setup_protocol.py",
             adapters / "bootstrap_state.py", adapters / "native_preparation_preview.py",
             adapters / "repositories/protected_state.py",
             core / "src/infrastructure/process/runner.py",

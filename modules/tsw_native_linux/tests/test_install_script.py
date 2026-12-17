@@ -347,10 +347,16 @@ class TestInstallScript(unittest.TestCase):
                 "TSW_INSTALL_TEST_HOST_RUNTIME": "native_linux",
             },
         ) as fixture:
+            _write_executable(fixture.fake_bin / "lxd", "#!/bin/sh\nexit 99\n")
+            _write_executable(
+                fixture.fake_bin / "systemctl",
+                '#!/bin/sh\ntest "$*" = "is-active --quiet lxd.service"\n',
+            )
             result = fixture.run()
 
             self.assertEqual(result.returncode, 1)
             self.assertIn("Native host preflight failed", result.stderr)
+            self.assertIn("LXD runtime is active", result.stderr)
             self.assertFalse((fixture.root / ".tiny-swarm-world" / "install-venv").exists())
             self.assertEqual(fixture.recorded_commands(), [])
 

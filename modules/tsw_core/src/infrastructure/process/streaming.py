@@ -65,6 +65,7 @@ def run_foreground_process(
     capture: bool,
     lease: tuple[int, ...],
     env: Mapping[str, str] | None = None,
+    preserve_interrupt_exits: frozenset[int] = frozenset(),
 ) -> tuple[int, str]:
     """Keep interactive children in the terminal group and retain their lease."""
     if timeout_seconds is not None:
@@ -84,17 +85,22 @@ def run_foreground_process(
         if not isinstance(error, ForegroundTerminationRequested):
             try:
                 child.communicate(timeout=7)
-                return 130, ""
+                return _interrupted_exit(child, preserve_interrupt_exits), ""
             except subprocess.TimeoutExpired:
                 pass
         _finish_foreground_child(child)
-        return 130, ""
+        return _interrupted_exit(child, preserve_interrupt_exits), ""
     except subprocess.TimeoutExpired:
         _finish_foreground_child(child)
         return 124, ""
     finally:
         if child.stdout is not None:
             child.stdout.close()
+
+
+def _interrupted_exit(child: subprocess.Popen[str], preserve: frozenset[int]) -> int:
+    code = child.returncode
+    return code if code is not None and code in preserve else 130
 
 
 def _finish_foreground_child(child: subprocess.Popen[str]) -> None:
