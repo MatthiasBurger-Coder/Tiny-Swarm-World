@@ -73,9 +73,12 @@ are available for `service-access` and `default`.
 Run setup as your ordinary user. Privileged stages use `sudo`. If needed, run
 `sudo -v` in the same terminal first. Setup runs package, Python, Incus and
 network preparation before previewing installation. Type exact `yes` only
-for changes you approve. Installation validates sudo again in its recorded
-terminal and prompts there if required. Review the installation's separate live
-approval before continuing.
+for changes you approve. Before the installation opens its recorded terminal,
+setup announces the separate sudo check. The new terminal may prompt even
+after preparation accepted sudo. Wait for the sudo prompt there before
+typing your password. Setup records terminal output and disables input echo
+during authentication. Press Ctrl+C to cancel. The sudo check has a two-minute
+limit and precedes the separate live deployment approval.
 
 For a reported login refresh or reboot, complete the requested action and
 return to the same checkout with the same profile and overrides. For a
@@ -89,9 +92,12 @@ requests explicit resume, inspect the plan first and add `--resume`:
 ----
 
 Use `default` in both commands if that was your original profile. Resume
-rechecks the host, checkout and retained state. A pending install requires
-fresh consent. If the scoped install already completed and its recorded
-resources still match, resume can record completion without redeploying.
+rechecks the host, checkout and retained state. If sudo fails, times out or is
+cancelled and setup reports that deployment did not start, use the same
+`--resume` command to review a fresh plan and give consent again. If deployment
+had already started, resume uses the original scoped recovery journal. If the
+scoped install already completed and its recorded resources still match,
+resume can record completion without redeploying.
 
 === Open services and find credentials
 

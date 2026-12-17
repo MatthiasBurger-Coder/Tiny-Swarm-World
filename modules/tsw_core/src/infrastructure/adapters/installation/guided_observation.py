@@ -13,7 +13,9 @@ import re
 from typing import TYPE_CHECKING
 
 from tiny_swarm_world.application.ports.installation import CommittedGuidedInstallation, GuidedObservation, GuidedPlanRefused, InstallerOptions
-from tiny_swarm_world.infrastructure.adapters.guided_setup import EXPECTED_ENV, GUIDED_PLAN_REFUSED, PLAN_ENV
+from tiny_swarm_world.infrastructure.adapters.guided_setup_protocol import (
+    EXPECTED_ENV, GUIDED_PLAN_REFUSED, PLAN_ENV, GuidedAuthenticationExit,
+)
 
 if TYPE_CHECKING:
     from tiny_swarm_world.application.ports.lifecycle import ManifestSnapshot
@@ -143,5 +145,8 @@ def require_interactive_apply(options: InstallerOptions, *, interactive: bool) -
 
 
 def installer_exit(code: int, *, guided: bool) -> int:
-    # Reserve the code for a known pre-mutation refusal from this adapter.
-    return 1 if guided and code == GUIDED_PLAN_REFUSED else code
+    # Reserve pre-deployment exits for trusted adapter outcomes.
+    reserved = (GUIDED_PLAN_REFUSED, *GuidedAuthenticationExit)
+    if guided and code in reserved and not isinstance(code, GuidedAuthenticationExit):
+        return 1
+    return code

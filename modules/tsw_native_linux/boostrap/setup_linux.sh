@@ -11,6 +11,7 @@ usage() {
     'Preflight and preset dry-runs inspect readiness without writing configuration or evidence.' \
     'Apply requires an ordinary user in an interactive terminal and separate preparation and install consent.' \
     'Privileged stages use sudo. If needed, run sudo -v in this terminal first.' \
+    'Installation may prompt for sudo again in its recorded terminal before deployment.' \
     'Use --resume with the original checkout and profile after interruption or restart.'
 }
 

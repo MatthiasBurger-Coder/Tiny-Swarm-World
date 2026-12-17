@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 import shlex
 import signal
 import subprocess
@@ -12,6 +11,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NoReturn
 
+from tiny_swarm_world.infrastructure.adapters.guided_setup_protocol import (
+    EXPECTED_ENV, GUIDED_PLAN_REFUSED, INSTALL, PLAN_ENV, GuidedAuthenticationExit, preview,
+)
 from tiny_swarm_world.infrastructure.adapters.guided_setup_state import GuidedSetupState
 from tiny_swarm_world.infrastructure.adapters.native_preparation_preview import GUIDED_PREVIEW_ENV, PREPARATION_PENDING
 from tiny_swarm_world.infrastructure.adapters.repositories.protected_state import ProtectedStateError
@@ -19,12 +21,6 @@ from tiny_swarm_world.infrastructure.process.streaming import ForegroundTerminat
 from tiny_swarm_world.infrastructure.process.runner import run_process
 
 PREPARE = "./modules/tsw_native_linux/boostrap/prepare_linux.sh"
-INSTALL = "./install.sh"
-PLAN_PREFIX = "Guided plan fingerprint: "
-GUIDED_COMMITTED_PREFIX = "Guided committed installation: "
-GUIDED_PLAN_REFUSED = 65
-PLAN_ENV = "TSW_GUIDED_PLAN_NONCE"
-EXPECTED_ENV = "TSW_GUIDED_PLAN_EXPECTED"
 READ_ONLY_TIMEOUT_SECONDS = 240
 
 
@@ -61,6 +57,7 @@ class GuidedSetup:
         return run_foreground_process(
             args, capture=capture, timeout_seconds=READ_ONLY_TIMEOUT_SECONDS if read_only else None,
             lease=self.lease, env=env,
+            preserve_interrupt_exits=frozenset(GuidedAuthenticationExit) if stage == "install" else frozenset(),
         )
 
     def report_prior(self, prior: dict[str, Any]) -> None:
@@ -128,7 +125,7 @@ def read_only(setup: GuidedSetup, mode: str, prior: dict[str, Any] | None) -> in
         recovery_args = install_recovery_args(prior)
         preview(setup, os.urandom(32).hex(), recovery_args)
         print("PLAN_READY: Host preparation and guided installer admission passed. Service access is unverified.")
-        if pending:
+        if pending or (prior and prior["stage"] == "prepare"):
             print(f"Next: {setup.command} --resume")
     else:
         code, _ = setup.run("plan", INSTALL, mode, *setup.profile_args, read_only=True)
@@ -160,28 +157,6 @@ def install_recovery_args(prior: dict[str, Any] | None) -> tuple[str, ...]:
     return ("--guided-resume",) if prior and prior["stage"] == "install" and prior["status"] != "succeeded" else ()
 
 
-def preview(setup: GuidedSetup, nonce: str, recovery_args: tuple[str, ...]) -> str | None:
-    code, output = setup.run(
-        "plan", INSTALL, "--dry-run", *setup.profile_args, "--guided-plan", *recovery_args,
-        capture=True, read_only=True, env={**os.environ, PLAN_ENV: nonce, EXPECTED_ENV: ""},
-    )
-    lines = output.splitlines()
-    for line in lines:
-        if not line.startswith((PLAN_PREFIX, GUIDED_COMMITTED_PREFIX)):
-            print(line)
-    if code:
-        setup.child_exit(code, mutating=False)
-    stamps = [line.removeprefix(PLAN_PREFIX) for line in lines if line.startswith(PLAN_PREFIX)]
-    committed = [line.removeprefix(GUIDED_COMMITTED_PREFIX) for line in lines if line.startswith(GUIDED_COMMITTED_PREFIX)]
-    if committed:
-        if recovery_args and not stamps and len(committed) == 1 and re.fullmatch(r"[0-9a-f]{64}", committed[0]):
-            return None
-        setup.stop("BLOCKED", "Invalid committed installation observation.", 2)
-    if len(stamps) != 1 or not re.fullmatch(r"[0-9a-f]{64}", stamps[0]):
-        setup.stop("BLOCKED", "Installation observation is unavailable.", 2)
-    return stamps[0]
-
-
 def report_completion(setup: GuidedSetup, message: str) -> int:
     record = setup.state.root / "setup.state.json"
     print(f"Host preparation: complete.\nINSTALLATION_COMPLETE: {message}\n"
@@ -203,9 +178,9 @@ def apply(setup: GuidedSetup, resume: bool) -> int:
         setup.stop("BLOCKED", "No setup recovery record found.", 2)
     setup.lease = (setup.state.acquire(),)
     prior = setup.state.prior()
-    if prior and (prior["status"] != "succeeded" or prior["stage"] == "prepare"):
+    if prior and prior["status"] != "succeeded":
         setup.report_prior(prior)
-        if not resume and prior["status"] != "succeeded":
+        if not resume:
             setup.stop("BLOCKED", "Explicit recovery is required.", 2, next_mode="--resume")
     if resume:
         audit_packages(setup)
@@ -228,20 +203,35 @@ def apply(setup: GuidedSetup, resume: bool) -> int:
         setup.child_exit(code, mutating=False)
     if not setup.state.unchanged_target():
         setup.stop("BLOCKED", "Checkout or target changed after consent.", 2)
+    return install(setup, nonce, plan, recovery_args)
+
+
+def install(setup: GuidedSetup, nonce: str, plan: str, recovery_args: tuple[str, ...]) -> int:
     setup.stage = "install"
+    prior = setup.state.prior()
     setup.state.checkpoint("install", "started")
     print(f"Protected guided recovery record: {str(setup.state.root / 'setup.state.json')!r}", flush=True)
+    print("Installation checks sudo again in the recorded terminal before asking for live deployment approval.",
+          flush=True)
     code, _ = setup.run(
         "install", INSTALL, *setup.profile_args, "--guided-report",
         "--guided-plan", *recovery_args,
         env={**os.environ, PLAN_ENV: nonce, EXPECTED_ENV: plan},
     )
-    if code == GUIDED_PLAN_REFUSED:
+    if code == GUIDED_PLAN_REFUSED or code in tuple(GuidedAuthenticationExit):
         if prior is None:
             setup.state.checkpoint("prepare", "succeeded", 0)
         else:
             setup.state.restore(prior)
-        setup.child_exit(code, mutating=False)
+        if code == GUIDED_PLAN_REFUSED:
+            setup.child_exit(code, mutating=False)
+        authentication = GuidedAuthenticationExit(code)
+        outcome, result = {
+            GuidedAuthenticationExit.TIMED_OUT: ("TIMEOUT", 124),
+            GuidedAuthenticationExit.INTERRUPTED: ("INTERRUPTED", 130),
+        }.get(authentication, ("BLOCKED", 2))
+        setup.stop(outcome, authentication.reason + " This attempt did not start deployment.",
+                   result, next_mode="--resume")
     if code:
         setup.child_exit(code, mutating=True)
     setup.state.checkpoint("install", "succeeded", 0)

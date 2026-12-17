@@ -10,13 +10,16 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
+from tiny_swarm_world.infrastructure.adapters.guided_setup_protocol import (
+    GUIDED_COMMITTED_PREFIX, PLAN_PREFIX, GuidedAuthenticationExit,
+)
 from tiny_swarm_world.infrastructure.adapters import guided_setup
 from tiny_swarm_world.infrastructure.process import streaming
 
 
 PLAN_DIGEST = "a" * 64
-PLAN = (0, f"Observed plan\n{guided_setup.PLAN_PREFIX}{PLAN_DIGEST}")
-COMMITTED = (0, f"{guided_setup.GUIDED_COMMITTED_PREFIX}{PLAN_DIGEST}")
+PLAN = (0, f"Observed plan\n{PLAN_PREFIX}{PLAN_DIGEST}")
+COMMITTED = (0, f"{GUIDED_COMMITTED_PREFIX}{PLAN_DIGEST}")
 READY = (0, "")
 PARTIAL = {"stage": "install", "status": "interrupted"}
 
@@ -131,7 +134,7 @@ class GuidedSetupDecisionTests(unittest.TestCase):
         self.state.checkpoint.assert_not_called()
 
     def test_malformed_or_unexpected_markers_stop_before_install(self):
-        for preview in ((0, "no plan"), (0, f"{guided_setup.PLAN_PREFIX}short"), COMMITTED):
+        for preview in ((0, "no plan"), (0, f"{PLAN_PREFIX}short"), COMMITTED):
             with self.subTest(preview=preview):
                 self.assertEqual(self.invoke("apply", (READY, preview)), 2)
         self.assertIn("Invalid committed installation observation", self.stderr.getvalue())
@@ -176,6 +179,43 @@ class GuidedSetupDecisionTests(unittest.TestCase):
         self.assertEqual(self.invoke("--resume", (READY, PLAN, READY, result)), 2)
         self.state.restore.assert_called_once_with(PARTIAL)
 
+    def test_sudo_abort_before_dispatch_resumes_with_a_fresh_plan(self):
+        def checkpoint(stage, status, code=None):
+            self.state.prior.return_value = {"stage": stage, "status": status, "exit_code": code}
+
+        self.state.checkpoint.side_effect = checkpoint
+        for outcome, wrapper_exit in (
+            (GuidedAuthenticationExit.FAILED, 2),
+            (GuidedAuthenticationExit.TIMED_OUT, 124),
+            (GuidedAuthenticationExit.INTERRUPTED, 130),
+        ):
+            with self.subTest(outcome=outcome):
+                self.state.prior.return_value = None
+                self.assertEqual(self.invoke("apply", (READY, PLAN, READY, (outcome.value, ""))), wrapper_exit)
+                self.assertEqual(self.state.prior.return_value["stage"], "prepare")
+                self.assertEqual(self.state.prior.return_value["status"], "succeeded")
+                self.assertIn(outcome.reason, self.stderr.getvalue())
+                self.assertIn("This attempt did not start deployment.", self.stderr.getvalue())
+                self.assertTrue(self.stderr.getvalue().endswith("--resume\n"))
+                self.assertEqual(self.invoke("--dry-run", (READY, PLAN)), 0)
+                self.assertTrue(self.stdout.getvalue().endswith("--resume\n"))
+                self.assertEqual(self.invoke("--resume", (READY, PLAN, READY, READY, READY)), 0)
+                preview, install = self.children.call_args_list[-4], self.children.call_args_list[-2]
+                self.assertNotIn("--guided-resume", preview.args[0])
+                self.assertNotIn("--guided-resume", install.args[0])
+                self.assertIn("recorded terminal before", self.stdout.getvalue())
+                self.assertNotIn("PARTIAL", self.stderr.getvalue())
+
+    def test_dispatched_interruption_retains_lifecycle_journal_recovery(self):
+        self.assertEqual(self.invoke("apply", (READY, PLAN, READY, (130, ""))), 130)
+        self.state.checkpoint.assert_called_with("install", "interrupted", 130)
+        self.state.prior.return_value = PARTIAL
+        aborted = (GuidedAuthenticationExit.TIMED_OUT.value, "")
+        self.assertEqual(self.invoke("--resume", (READY, PLAN, READY, aborted)), 124)
+        self.state.restore.assert_called_once_with(PARTIAL)
+        self.assertIn("--guided-resume", self.children.call_args_list[-3].args[0])
+        self.assertIn("--guided-resume", self.children.call_args.args[0])
+
     def test_child_outcomes_retain_uncertain_checkpoints(self):
         for code, expected, status in ((3, 3, "restart_required"), (143, 130, "interrupted"),
                                        (124, 124, "partial"), (1, 1, "partial")):
@@ -218,6 +258,16 @@ class ForegroundCleanupTests(unittest.TestCase):
         child.send_signal.assert_called_once_with(signal.SIGINT)
         child.kill.assert_called_once()
         child.wait.assert_called_once_with(timeout=5)
+
+    def test_foreground_interrupt_preserves_confirmed_predeployment_exit(self):
+        child = Mock(returncode=GuidedAuthenticationExit.INTERRUPTED.value,
+                     **{"communicate.side_effect": (KeyboardInterrupt(), ("", None))})
+        with patch.object(streaming.subprocess, "Popen", return_value=child):
+            result = streaming.run_foreground_process(
+                ("fixture",), timeout_seconds=None, capture=False, lease=(),
+                preserve_interrupt_exits=frozenset(GuidedAuthenticationExit),
+            )
+        self.assertEqual(result, (GuidedAuthenticationExit.INTERRUPTED.value, ""))
 
     def test_foreground_timeout_and_requested_termination_remain_distinct(self):
         for event, expected in ((subprocess.TimeoutExpired("fixture", 1), 124),

@@ -1,10 +1,13 @@
 import io
 import os
+import pty
+import select
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -12,7 +15,10 @@ from contextlib import ExitStack, nullcontext
 from unittest.mock import Mock, patch
 
 from tiny_swarm_world import installer
-from tiny_swarm_world.infrastructure.adapters.installation import host, configuration, credentials, process, evidence, presentation
+from tiny_swarm_world.infrastructure.adapters.guided_setup_protocol import GuidedAuthenticationExit
+from tiny_swarm_world.infrastructure.adapters.installation.guided_observation import installer_exit
+from tiny_swarm_world.infrastructure.process.streaming import BoundedProcessResult
+from tiny_swarm_world.infrastructure.adapters.installation import host, configuration, credentials, process, evidence, phase_process, presentation
 
 
 class TestInstaller(unittest.TestCase):
@@ -843,7 +849,7 @@ class TestInstaller(unittest.TestCase):
         env = {"TSW_INSTALL_COMMAND_GROUP": "lxd"}
         with tempfile.TemporaryDirectory() as temporary_dir:
             root = Path(temporary_dir)
-            with patch.object(process, "_run_bounded_process", return_value=(0, False, False)) as bounded_process:
+            with patch.object(phase_process, "_run_bounded_process", return_value=(0, False, False)) as bounded_process:
                 result = process._run_phase(
                     "setup", "echo ready", root / "phase.log",
                     installer.InstallerOptions(
@@ -1102,7 +1108,7 @@ class TestInstaller(unittest.TestCase):
             with (
                 self.subTest(process_result=process_result),
                 tempfile.TemporaryDirectory() as directory,
-                patch.object(process, "_run_bounded_process", return_value=process_result) as run_process,
+                patch.object(phase_process, "_run_bounded_process", return_value=process_result) as run_process,
                 redirect_stdout(io.StringIO()),
             ):
                 reporter = Mock()
@@ -1120,53 +1126,108 @@ class TestInstaller(unittest.TestCase):
             records = root / "records"
             sudo.write_text(
                 '#!/bin/sh\nprintf "%s\\n" "$*" >> "$SUDO_RECORDS"\n'
-                'if [ "$*" = "-v" ]; then exit "${SUDO_INITIAL_EXIT:-0}"; fi\n'
                 'test "$*" = "-n -v"\n'
             )
             sudo.chmod(0o700)
-            command = process._RECORDED_SUDO.replace("/usr/bin/sudo", str(sudo)).replace(
+            command = phase_process._RECORDED_SUDO_REFRESH.replace("/usr/bin/sudo", str(sudo)).replace(
                 "/usr/bin/sleep 30", "/usr/bin/sleep 0.02"
-            ) + 'until /usr/bin/grep -qx -- "-n -v" "$SUDO_RECORDS"; do /usr/bin/sleep 0.02; done; exit 37'
-            child_env = {**os.environ, "SUDO_RECORDS": str(records), "SUDO_INITIAL_EXIT": "0"}
-            completed = subprocess.run(["/bin/sh", "-c", command], env=child_env, timeout=5)
+            ) + 'until [ -f "$SUDO_RECORDS" ] && /usr/bin/grep -qx -- "-n -v" "$SUDO_RECORDS"; do /usr/bin/sleep 0.02; done; exit 37'
+            completed = subprocess.run(
+                ["/bin/sh", "-c", command], env={**os.environ, "SUDO_RECORDS": str(records)}, timeout=5,
+            )
             self.assertEqual(completed.returncode, 37)
-            calls = records.read_text().splitlines()
-            self.assertEqual(calls[0], "-v")
-            self.assertTrue(calls[1:])
-            self.assertEqual(set(calls[1:]), {"-n -v"})
-            records.unlink()
-            refused = subprocess.run(["/bin/sh", "-c", command], timeout=5,
-                                     env={**child_env, "SUDO_INITIAL_EXIT": "23"})
-            self.assertEqual(refused.returncode, 23)
-            self.assertEqual(records.read_text().splitlines(), ["-v"])
+            self.assertTrue(records.read_text().splitlines())
+            self.assertEqual(set(records.read_text().splitlines()), {"-n -v"})
 
-    def test_guided_install_authenticates_inside_the_recorded_terminal(self):
-        for expected_plan, expected_command in (
-            (None, "echo setup"),
-            ("a" * 64, process._RECORDED_SUDO + "echo setup"),
+    def test_guided_recording_keeps_sudo_input_out_of_output_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / "phase.log"
+            sudo = root / "fake-sudo"
+            sudo.write_text(
+                '#!/bin/sh\ntest "$*" = "-v" || exit 3\n'
+                'printf "Fixture sudo prompt: "\nIFS= read -r password\n'
+                'test "$password" = "fixture-secret"\n'
+            )
+            sudo.chmod(0o700)
+            auth = phase_process._RECORDED_AUTH.replace("/usr/bin/sudo", shlex.quote(str(sudo)))
+            refresh = phase_process._RECORDED_SUDO_REFRESH.replace("/usr/bin/sudo", shlex.quote(str(sudo)))
+            master, slave = pty.openpty()
+            try:
+                def run_recorder(command, **kwargs):
+                    with subprocess.Popen(
+                        command, stdin=slave, stdout=subprocess.PIPE, start_new_session=True,
+                        cwd=kwargs["cwd"], env=kwargs["env"],
+                    ) as child:
+                        try:
+                            assert child.stdout is not None
+                            output = b""
+                            deadline = time.monotonic() + 5
+                            while b"Fixture sudo prompt:" not in output:
+                                remaining = deadline - time.monotonic()
+                                if remaining <= 0 or not select.select([child.stdout], [], [], remaining)[0]:
+                                    self.fail("Recorder did not display the authentication prompt")
+                                chunk = os.read(child.stdout.fileno(), 4096)
+                                self.assertTrue(chunk, "Recorder exited before authentication")
+                                output += chunk
+                            os.write(master, b"fixture-secret\n")
+                            child.communicate(timeout=5)
+                            return BoundedProcessResult(child.returncode)
+                        finally:
+                            if child.poll() is None:
+                                child.kill()
+
+                with (
+                    patch.object(phase_process, "_RECORDED_AUTH", auth),
+                    patch.object(phase_process, "_RECORDED_SUDO_REFRESH", refresh),
+                    patch.object(phase_process, "_run_bounded_process", side_effect=run_recorder) as bounded,
+                    redirect_stdout(io.StringIO()) as notice,
+                ):
+                    result = phase_process._run_guided_recording(
+                        'case "$(/usr/bin/stty -a)" in *" -echo "*) exit 4;; esac\n'
+                        'printf "setup dispatched\\n"', log, root, {**os.environ, "SHELL": "/invalid"}, 10,
+                    )
+            finally:
+                os.close(master)
+                os.close(slave)
+            self.assertEqual(result, BoundedProcessResult(0))
+            self.assertIn("Wait for its sudo prompt", notice.getvalue())
+            self.assertIn("setup dispatched", log.read_text())
+            self.assertNotIn("fixture-secret", log.read_text())
+            launch = bounded.call_args.args[0]
+            self.assertEqual(launch[:9],
+                             ["/usr/bin/env", "SHELL=/bin/sh", "script", "-q", "-e",
+                              "--echo", "never", "--log-out", str(log)])
+            self.assertIsNone(bounded.call_args.kwargs["stdin"])
+
+    def test_recorder_claim_distinguishes_authentication_from_dispatched_setup(self):
+        for result, outcome in (
+            (BoundedProcessResult(66), GuidedAuthenticationExit.FAILED),
+            (BoundedProcessResult(67), GuidedAuthenticationExit.TIMED_OUT),
+            (BoundedProcessResult(-15, timed_out=True), GuidedAuthenticationExit.TIMED_OUT),
+            (BoundedProcessResult(-2, interrupted=True), GuidedAuthenticationExit.INTERRUPTED),
+            (BoundedProcessResult(1), GuidedAuthenticationExit.RECORDER_FAILED),
         ):
-            with (
-                self.subTest(guided=expected_plan is not None),
-                tempfile.TemporaryDirectory() as directory,
-                patch.object(process, "_run_bounded_process", return_value=(1, False, False)) as run_process,
-                redirect_stdout(io.StringIO()),
-            ):
+            with self.subTest(result=result), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                log_file = root / "phase.log"
-                options = installer.InstallerOptions(
-                    service_profile="service-access", confirm_reset=False,
-                    non_interactive_live_approval=False, headless=False,
-                    allow_wsl_windows_filesystem=False, expected_guided_plan=expected_plan,
-                )
-                code = process._run_phase(
-                    "live setup", "echo setup", log_file, options, {"SHELL": "/usr/bin/fish"}, root, Mock()
-                )
-                self.assertEqual(code, 1)
-                shell_override = ["/usr/bin/env", "SHELL=/bin/sh"] if expected_plan else []
-                self.assertEqual(run_process.call_args.args[0],
-                                 [*shell_override, "script", "-q", "-e", "-c", expected_command, str(log_file)])
-                self.assertEqual(run_process.call_args.kwargs["env"]["SHELL"], "/usr/bin/fish")
-                self.assertIsNone(run_process.call_args.kwargs["stdin"])
+                log = root / "setup.log"
+                gate = log.with_suffix(".launch-claim")
+                with patch.object(phase_process, "_run_bounded_process", return_value=result), redirect_stdout(io.StringIO()):
+                    self.assertIs(phase_process._run_guided_recording("unused", log, root, {}, 10), outcome)
+                    self.assertEqual(installer_exit(outcome, guided=True), int(outcome))
+                    with self.assertRaises(FileExistsError):
+                        gate.mkdir()
+                gate.rmdir()
+
+                def dispatch(*args, **kwargs):
+                    gate.mkdir()
+                    return result
+
+                with patch.object(phase_process, "_run_bounded_process", side_effect=dispatch), redirect_stdout(io.StringIO()):
+                    self.assertIs(phase_process._run_guided_recording("unused", log, root, {}, 10), result)
+        for outcome in GuidedAuthenticationExit:
+            self.assertEqual(installer_exit(int(outcome), guided=True), 1)
+            self.assertEqual(installer_exit(int(outcome), guided=False), int(outcome))
 
     def test_run_phase_emits_distinct_timeout_and_terminates_process(self):
         class Reporter:
