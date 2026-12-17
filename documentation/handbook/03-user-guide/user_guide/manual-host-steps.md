@@ -155,7 +155,7 @@ commands inspect the selected public certificate without changing a trust store:
 tsw_tls_root="${TSW_LOCAL_TLS_STATE_ROOT:-${XDG_STATE_HOME:-$HOME/.local/state}/tiny-swarm-world/tls/traefik}"
 tsw_ca_cert="${TSW_TRAEFIK_CA_CERT_PATH:-$tsw_tls_root/ca.crt}"
 test -f "$tsw_ca_cert"
-openssl x509 -in "$tsw_ca_cert" -noout -subject -issuer -dates -fingerprint -sha256
+/usr/bin/openssl x509 -in "$tsw_ca_cert" -noout -subject -issuer -dates -fingerprint -sha256
 curl --cacert "$tsw_ca_cert" -sS -o /dev/null -w '%{http_code}\n' https://service-access.tsw.local/
 ```
 
@@ -197,6 +197,61 @@ sudo cmp --silent -- "$tsw_ca_cert" "$tsw_system_ca" &&
 Do not remove another application's CA or the private installation TLS state.
 These commands modify the current Ubuntu host or WSL distribution's trust store;
 they do not modify Windows browser trust.
+
+## Chrome and Chromium trust on native Ubuntu
+
+If Chrome or Chromium reports `ERR_CERT_AUTHORITY_INVALID`, locate the selected
+public CA, check its SHA-256 fingerprint and verify an HTTPS route with the CA
+as described above. Browser trust affects only the browser's user store.
+
+If `certutil` or an existing NSS database is unavailable, open
+`chrome://settings/certificates` in the browser you use. Open its certificate
+manager and inspect the authorities. Compare the fingerprint of any existing
+Tiny Swarm World CA with the selected public certificate. If the intended
+certificate is absent, import only the verified public CA as an authority for
+identifying websites. Preserve entries with a different certificate. For a
+sandboxed browser, use its own certificate manager.
+
+With Ubuntu's `libnss3-tools` installed, you can instead use `certutil` against
+the browser's existing NSS database. Current Chromium uses the legacy directory
+if it exists. Otherwise it uses the browser process's `XDG_DATA_HOME`, which
+defaults to `$HOME/.local/share`. Verify the path for the browser before using it.
+
+```bash
+tsw_nss_db="$HOME/.pki/nssdb"
+if [ ! -d "$tsw_nss_db" ]; then
+    tsw_nss_db="${XDG_DATA_HOME:-$HOME/.local/share}/pki/nssdb"
+fi
+tsw_nss_name='Tiny Swarm World local ingress CA'
+test -f "$tsw_nss_db/cert9.db" && test -f "$tsw_nss_db/key4.db" &&
+    /usr/bin/certutil -d "sql:$tsw_nss_db" -L
+```
+
+Continue only if the listing succeeds and the nickname is absent. Close the
+browser before running the import. If the nickname already exists, skip the
+import and compare the stored certificate fingerprint and trust instead.
+
+```bash
+/usr/bin/certutil -d "sql:$tsw_nss_db" -A -n "$tsw_nss_name" -t 'C,,' -i "$tsw_ca_cert"
+```
+
+Check that the listing shows `C,,` for the intended entry and compare the two
+SHA-256 fingerprints. If they differ, leave the entry in place for review.
+
+```bash
+/usr/bin/certutil -d "sql:$tsw_nss_db" -L
+/usr/bin/certutil -d "sql:$tsw_nss_db" -L -n "$tsw_nss_name" -a |
+    /usr/bin/openssl x509 -noout -fingerprint -sha256
+/usr/bin/openssl x509 -in "$tsw_ca_cert" -noout -fingerprint -sha256
+```
+
+Restart the browser and verify the HTTPS URL before entering credentials.
+For rollback, compare the entry fingerprint again and remove only the matching
+CA in the browser's certificate manager. If you imported with `certutil`, use
+`/usr/bin/certutil -d "sql:$tsw_nss_db" -D -n "$tsw_nss_name"` after confirming
+the fingerprint. See the
+[Chromium Linux certificate documentation](https://chromium.googlesource.com/chromium/src/+/main/docs/linux/cert_management.md)
+and [NSS database path selection](https://chromium.googlesource.com/chromium/src/crypto/+/cd0cd74231854ee6c56ae566ffd4d32bf994b8cc).
 
 ## Windows and browser trust
 

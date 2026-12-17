@@ -33,11 +33,7 @@ def _prepare_bootstrap_environment(
     source_env: Mapping[str, str],
     cwd: Path,
 ) -> dict[str, str]:
-    operator_file_values = _load_operator_install_file(source_env, cwd)
-    override_values = _load_explicit_bootstrap_override(source_env, cwd)
-    env = dict(operator_file_values)
-    env.update(override_values)
-    env.update(source_env)
+    env = load_bootstrap_inputs(source_env, cwd)
 
     required_entries = credentials._required_installer_secret_entries(
         cwd / values.DEFAULT_SECRET_MANIFEST_PATH,
@@ -57,6 +53,14 @@ def _prepare_bootstrap_environment(
     # values remain in `env`; CRED-03 defines their full precedence.
     env[CREDENTIAL_SOURCE_MAP_ENVIRONMENT] = resolutions.source_metadata()
     return env
+
+
+def load_bootstrap_inputs(source_env: Mapping[str, str], cwd: Path) -> dict[str, str]:
+    return {
+        **_load_operator_install_file(source_env, cwd),
+        **_load_explicit_bootstrap_override(source_env, cwd),
+        **source_env,
+    }
 
 
 def _load_operator_install_file(

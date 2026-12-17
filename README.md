@@ -37,8 +37,11 @@ by the preview. If the preview reports `PLAN_READY`, run `./setup_linux.sh`
 with the same profile. Run setup as your ordinary user. Privileged stages use
 `sudo`. If needed, run `sudo -v` in the same terminal first. Read each plan
 before approving it. For a restart or interrupted run, follow the reported
-next command from the same checkout and profile. The [installation guide](documentation/handbook/03-user-guide/user_guide/installation.adoc#native-linux-quick-start)
-covers capacity, profiles, elevation, service access and recovery.
+next command from the same checkout and profile. At completion, review the TLS
+and HTTPS results, then confirm the optional Chrome/Chromium CA import for your
+browser's NSS database. Open the dashboard over HTTPS before signing in. The
+[installation guide](documentation/handbook/03-user-guide/user_guide/installation.adoc#native-linux-quick-start)
+covers preparation, browser trust and recovery.
 
 ## Start here
 

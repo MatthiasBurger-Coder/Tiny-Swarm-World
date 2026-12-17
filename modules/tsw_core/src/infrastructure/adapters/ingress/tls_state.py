@@ -4,6 +4,8 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
+UBUNTU_OPENSSL = "/usr/bin/openssl"
+
 
 def canonical_tls_state_root(environment: Mapping[str, str] | None = None) -> Path:
     values = os.environ if environment is None else environment

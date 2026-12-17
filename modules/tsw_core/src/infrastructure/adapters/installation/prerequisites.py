@@ -7,6 +7,21 @@ import re
 from pathlib import Path
 
 from tiny_swarm_world.application.ports.installation import InstallerError
+from tiny_swarm_world.infrastructure.adapters.ingress.tls_state import UBUNTU_OPENSSL
+from tiny_swarm_world.infrastructure.process import ProcessRunnerError, SubprocessProcessRunner
+
+
+def validate_ubuntu_openssl() -> None:
+    try:
+        version = SubprocessProcessRunner().run_text((UBUNTU_OPENSSL, "version"), check=True, timeout=5).stdout
+        if re.match(r"OpenSSL 3\.\d+\.\d+(?:\s|$)", version):
+            return
+    except ProcessRunnerError:
+        pass
+    raise InstallerError(
+        "TLS preflight requires Ubuntu OpenSSL 3.x at /usr/bin/openssl. "
+        "Check /usr/bin/openssl version and restore Ubuntu's openssl package before retrying."
+    )
 
 
 def validate_assets(root: Path) -> None:

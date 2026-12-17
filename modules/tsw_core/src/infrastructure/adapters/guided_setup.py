@@ -162,7 +162,7 @@ def report_completion(setup: GuidedSetup, message: str) -> int:
     print(f"Host preparation: complete.\nINSTALLATION_COMPLETE: {message}\n"
           f"Protected guided recovery record: {str(record)!r}", flush=True)
     try:
-        code, _ = setup.run("report", INSTALL, "--guided-status", *setup.profile_args, read_only=True)
+        code, _ = setup.run("report", INSTALL, "--guided-status", *setup.profile_args, "--offer-browser-trust")
     except (OSError, subprocess.SubprocessError):
         code = 1
     if code:
