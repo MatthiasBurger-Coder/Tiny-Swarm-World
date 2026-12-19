@@ -1,5 +1,7 @@
 # Tiny Swarm World
 
+[![Watch the 60-second Tiny Shop demo in English](https://raw.githubusercontent.com/MatthiasBurger-Coder/Tiny-Swarm-World/72c2a8e316a901498bd0fb21c52551ce72d44d86/media/preview.jpg)](https://cdn.jsdelivr.net/gh/MatthiasBurger-Coder/Tiny-Swarm-World@18dd12b6cc40195234eb9a348e9bde50f3bb3a20/media/tiny-shop.mp4)
+
 The [Product Handbook](documentation/README.adoc) is the master documentation
 index for product foundations, architecture, usage, operations, development,
 quality, security, audits and release evidence. Read the
