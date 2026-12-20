@@ -7,6 +7,13 @@
       "server_version": "6.0.5",
       "fixture_source_revision": "c976ed379f73b6fc4f29226f1516d8e7c9f781cd",
       "fixture_sha256": "b7876225a7d516633e801abae4d3582272aca5ad86245e482572d2fca0cec4bf"
+    },
+    {
+      "client_version": "7.8",
+      "server_version": "7.8",
+      "fixture_source_revision": "b4eab50a76c3d44ef416f20a43e3b408a80950c8",
+      "fixture_sha256": "e47958d35dce872985778a4a1017a21a508dadbb4b0a6b5214a370afb5394878",
+      "host": "native-linux"
     }
   ]
 }

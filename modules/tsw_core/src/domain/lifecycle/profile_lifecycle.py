@@ -12,7 +12,8 @@ from tiny_swarm_world.domain.lifecycle.models import (
 )
 
 SHA256 = Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]
-INCUS_VERSION = Annotated[str, Field(pattern=r'^[0-9]+\.[0-9]+\.[0-9]+$')]
+INCUS_VERSION_PATTERN = r'[0-9]+\.[0-9]+(?:\.[0-9]+)?'
+INCUS_VERSION = Annotated[str, Field(pattern=rf'^{INCUS_VERSION_PATTERN}$')]
 INSTALLATION_MARKER = 'user.tiny_swarm_world.installation_id'
 OPERATION_MARKER = 'user.tiny_swarm_world.operation_id'
 PROFILE_CAPABILITY: Literal['installation-scoped-incus-manager-profile'] = 'installation-scoped-incus-manager-profile'
@@ -23,6 +24,7 @@ class ProfileCapabilityEntry(Contract):
     server_version: INCUS_VERSION
     fixture_source_revision: Revision
     fixture_sha256: SHA256
+    host: Literal['native-linux'] | None = None
 
 
 class ProfileCapabilityMatrix(Contract):
