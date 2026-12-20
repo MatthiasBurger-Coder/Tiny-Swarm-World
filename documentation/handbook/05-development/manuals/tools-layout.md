@@ -32,8 +32,10 @@ modules/
 - Live acceptance: `modules/tsw_core/tests/e2e/classic/run_classic_acceptance.py`;
   requires explicit live consent and is excluded from ordinary discovery.
 
-Windows preparation, bridge, release-proof and resource-projection tools were
-removed with the Windows module. This checkout has no Windows setup entry point.
+The [Windows bootstrap module](../../../../modules/tsw_windows_wsl/README.md)
+tracks WSL2 work in this monorepo. The former Windows preparation, bridge,
+release-proof and resource-projection tools remain removed. This checkout has
+no Windows setup entry point.
 Existing WSL runtime adapters and isolated fixtures remain in core. Historical
 ADRs, audits and qualification snapshots describe their recorded revisions;
 their paths and hashes do not establish current tool availability.
