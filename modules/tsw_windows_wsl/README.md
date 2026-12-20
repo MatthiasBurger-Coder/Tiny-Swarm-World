@@ -5,8 +5,8 @@ Windows bootstrap for Tiny Swarm World. Prepare a dedicated WSL2 Ubuntu environm
 ## Status
 
 This module contains the original project brief. The PowerShell entry point and
-Windows bridge are planned. No executable installer was present in the
-[source revision](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World-WSL/commit/c794e7fa335da0a54622efb270b4762bd0aa9039).
+Windows bridge are planned. The original Tiny-Swarm-World-WSL commit
+`c794e7fa335da0a54622efb270b4762bd0aa9039` contained only a README.
 For the current manual prerequisites and limits, see the
 [WSL2 installation guide](../../documentation/handbook/03-user-guide/user_guide/installation.adoc#wsl2-installation).
 
