@@ -468,7 +468,7 @@ async def owned_runtime_read(runtime, intent, expected_uuid):
     if state != 'running' or uuid != expected_uuid or not effective:
         raise LifecycleStateError(_ERROR)
     runtime_state = await runtime.query('/1.0/instances/swarm-manager/state?project=default')
-    return row, state_pid(runtime_state)
+    return row, state_pid(runtime_state, server_version=intent.profile.incus_version)
 
 
 async def listener_proof(runtime, pid, daemon_pid, manager_pid):
@@ -570,6 +570,15 @@ def integer_fields(value, fields):
         raise LifecycleStateError(_ERROR)
 
 
+def state_disk(value, *, server_version):
+    # Incus 7.8 reports unknown usage as -1 for a pool without quota accounting.
+    if (server_version == '7.8' and isinstance(value, dict)
+            and type(value.get('usage')) is int and value['usage'] == -1):
+        integer_fields({key: item for key, item in value.items() if key != 'usage'}, {'total'})
+        return
+    integer_fields(value, {'usage', 'total'})
+
+
 def state_network(value):
     fields = {'addresses', 'counters', 'hwaddr', 'host_name', 'mtu', 'state', 'type'}
     counters = {'bytes_received', 'bytes_sent', 'packets_received', 'packets_sent', 'errors_received',
@@ -590,17 +599,20 @@ def state_network(value):
                 text(item)
 
 
-def state_pid(row):
+def state_pid(row, *, server_version):
     fields = {'status', 'status_code', 'disk', 'memory', 'network', 'pid', 'processes', 'cpu', 'started_at', 'os_info'}
+    if server_version == '7.8':
+        fields.add('tpm')
     if (not isinstance(row, dict) or set(row) != fields or row['status'] != 'Running'
             or type(row['status_code']) is not int or row['status_code'] != 103
             or type(row['pid']) is not int or row['pid'] <= 0
-            or type(row['processes']) is not int or row['processes'] < 0):
+            or type(row['processes']) is not int or row['processes'] < 0
+            or row.get('tpm') is not None):
         raise LifecycleStateError(_ERROR)
     text(row['started_at'])
     integer_fields(row['memory'], {'usage', 'usage_peak', 'total', 'swap_usage', 'swap_usage_peak'})
     integer_fields(row['cpu'], {'usage', 'allocated_time'})
-    for key, validator in (('disk', lambda entry: integer_fields(entry, {'usage', 'total'})), ('network', state_network)):
+    for key, validator in (('disk', lambda entry: state_disk(entry, server_version=server_version)), ('network', state_network)):
         if row[key] is not None:
             if not isinstance(row[key], dict):
                 raise LifecycleStateError(_ERROR)

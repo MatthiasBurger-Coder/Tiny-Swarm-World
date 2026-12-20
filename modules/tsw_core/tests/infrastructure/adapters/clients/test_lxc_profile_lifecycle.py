@@ -79,6 +79,21 @@ class ProfileAdapterTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(LifecycleStateError):
             dto.server_admission(root, '7.8')
 
+    def test_incus_78_accepts_running_container_state_without_a_tpm(self):
+        state = dict(status='Running', status_code=103, disk=None, network=None, pid=42, processes=1,
+                     memory=dict(usage=1, usage_peak=1, total=1, swap_usage=0, swap_usage_peak=0),
+                     cpu=dict(allocated_time=1, usage=1), started_at='', os_info=None)
+        self.assertEqual(dto.state_pid(state, server_version='6.0.5'), 42)
+        self.assertEqual(dto.state_pid({**state, 'tpm': None}, server_version='7.8'), 42)
+        unknown_usage = {'root': {'usage': -1, 'total': 20}}
+        self.assertEqual(dto.state_pid({**state, 'tpm': None, 'disk': unknown_usage}, server_version='7.8'), 42)
+        with self.assertRaises(LifecycleStateError):
+            dto.state_pid({**state, 'disk': unknown_usage}, server_version='6.0.5')
+        with self.assertRaises(LifecycleStateError):
+            dto.state_pid({**state, 'tpm': None, 'disk': {'root': {'usage': -2, 'total': 20}}}, server_version='7.8')
+        with self.assertRaises(LifecycleStateError):
+            dto.state_pid({**state, 'tpm': {}}, server_version='7.8')
+
     async def test_fresh_profile_refuses_wildcard_before_incus_observation(self):
         runtime = AsyncMock()
         with self.assertRaisesRegex(LifecycleStateError, '127.0.0.1'):
