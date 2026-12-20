@@ -183,6 +183,139 @@ their own consent and recovery rules.
 See link:{user-guide-prefix}troubleshooting.adoc#first-response[troubleshooting]
 for stage-specific recovery.
 
+[[wsl2-installation]]
+== Install in WSL2
+
+Use Ubuntu 24.04 or 26.04 x86_64 in WSL2 with systemd as PID 1. Use an ordinary
+sudo-capable account and a trusted Git checkout on the distribution's Linux
+filesystem, such as `~/Tiny-Swarm-World`. Keep the checkout, Python environment
+and evidence on Linux-native storage. The `service-access` preflight checks for
+16 GiB RAM, eight CPU threads and 150 GiB free disk space. The selected services
+can require more capacity.
+
+The Linux preparation entry point checks Incus and delegates Windows routing
+through an operator-supplied binding. The prepared-host checks described here
+cover individual stages. A fresh WSL2 deployment and Windows browser login
+remain unverified for this checkout.
+
+=== Supply the Windows bridge binding
+
+Obtain a trusted `host-bindings.json` with a Windows bridge script, its
+configuration and its companion service script. The preparation source check
+requires the manifest and all of its bound assets to be regular files under
+the checkout. Keep them in an ignored directory such as
+`.tiny-swarm-world/wsl-host-binding/`. Use the same absolute manifest path
+throughout preparation and installation:
+
+[source,bash]
+----
+export TSW_HOST_BINDINGS_PATH="$PWD/.tiny-swarm-world/wsl-host-binding/host-bindings.json"
+----
+
+An existing Windows bridge service may still need an update to match the
+current port registry and binding. Review any Windows bridge action reported
+by Linux preparation. It requires Windows administrator access. The bridge
+owns its Windows port forwards, firewall rules and host entries. If it reports
+a collision, identify the owner and back up any rules before a targeted change.
+
+The bridge used for the observed prepared-host checks came from the Git
+revision immediately before its removal. If you choose to review those
+historical files as an external binding, the following commands extract the
+four inputs from the trusted repository history. They do not execute the
+scripts:
+
+[source,bash]
+----
+set -o pipefail
+binding_dir="$PWD/.tiny-swarm-world/wsl-host-binding"
+mkdir -p -m 700 "$(dirname "$binding_dir")"
+mkdir -m 700 "$binding_dir"
+git archive f57d30553475b1ab415429359e0e712ea7a0950a -- \
+  host-bindings.json \
+  modules/tsw_windows_wsl/bootstrap/tws-wsl-bridge.ps1 \
+  modules/tsw_windows_wsl/bootstrap/tws-wsl-bridge-service.ps1 \
+  modules/tsw_windows_wsl/bootstrap/tws-wsl-bridge.config.json |
+  tar -xf - -C "$binding_dir"
+export TSW_HOST_BINDINGS_PATH="$binding_dir/host-bindings.json"
+----
+
+Run this from the checkout root and use a new binding directory. A shallow or
+release-only clone may lack that revision. Review the historical bridge
+configuration, particularly its Windows listener addresses, before approving
+any host changes. This external bundle does not reintroduce a supported Windows
+installer.
+
+=== Prepare Incus and review the Linux network plan
+
+[source,bash]
+----
+./modules/tsw_native_linux/boostrap/prepare_linux.sh --dry-run
+sudo -v && ./modules/tsw_native_linux/boostrap/prepare_linux.sh
+----
+
+Run both commands from the same interactive WSL terminal and review each
+approval. Preparation can install missing Python and Incus prerequisites.
+Package and daemon checks on an existing host used Incus 7.8 from the signed
+Zabbly stable channel. This version is an observed configuration and imposes
+no minimum Incus version. Preserve existing instances, profiles and pools
+when reconciling.
+
+If the system interpreter reports `No module named 'tiny_swarm_world'` and no
+prepared environment is available, install the checkout into its local
+environment. This requires Python 3.12 or newer and the Ubuntu `python3-venv`
+package:
+
+[source,bash]
+----
+python3 -m venv .tiny-swarm-world/install-venv
+source .tiny-swarm-world/install-venv/bin/activate
+python -m pip install --require-hashes -r requirements.lock -r requirements.build.lock
+python -m pip install --no-deps --no-build-isolation -e .
+----
+
+Activate this environment in each new terminal before retrying preparation.
+Re-export the binding path in the same terminal.
+
+For an existing installation, use the dry-run to distinguish these blockers:
+
+* `Host/release/provider configuration cannot be qualified` can indicate a
+  missing manifest or bound asset outside the checkout.
+* `Initial network preparation requires IPv6-disabled bridges` requires a
+  compatible managed bridge. Review any existing bridge's IPv6 policy with
+  its owner before changing it.
+* `Competing existing NAT intersects managed bridge subnet` requires
+  identifying the reported NAT owner. Retain the active Incus-owned NAT and
+  review duplicate legacy rules and their persistence source together.
+* `Foreign explicit firewall deny/order conflict` requires identifying the
+  rule owner. The current network check recognizes exact disjoint Docker
+  rules, including loopback publications with matching Docker DNAT on
+  unreserved ports. Preserve Docker's firewall rules. See
+  link:{user-guide-prefix}network-preparation.md[network preparation].
+* `Incompatible persistence file preserved` requires identifying and backing
+  up the old owner before migration. A legacy Tiny Swarm World forwarding
+  script and its systemd unit may reapply old NAT rules after restart. Review
+  them as a pair before allowing preparation to create their replacements.
+
+=== Preview deployment and verify access
+
+When preparation reports readiness, run the preflight and review the
+interactive installation from the same prepared terminal:
+
+[source,bash]
+----
+./install.sh --preflight
+./install.sh
+----
+
+Ordinary installation reconciles the managed environment. See
+<<wsl2-installation-details>> if the plan requires a privileged Swarm ingress
+opt-in. After services are deployed, open https://service-access.tsw.local in
+the Windows browser. If the browser needs the local CA, use the
+link:{user-guide-prefix}manual-host-steps.md#windows-and-browser-trust[Windows public CA instructions].
+Check the CA identity before importing it and verify HTTPS before signing in.
+A running Windows bridge or successful preflight alone does not establish
+browser reachability, certificate trust or login.
+
 == Choose The Right Operation
 
 For first-time guided setup, follow the native quick start above. For an
@@ -859,8 +992,9 @@ the generated access model, dashboard, health targets, and browser matrix only
 when the corresponding service is enabled by the selected configuration.
 
 [[windows-wsl-prework]]
-Windows bridge preparation scripts are no longer included. This checkout does
-not configure Windows browser forwarding or certificate trust.
+Supply the separately managed Windows bridge binding as described in
+<<wsl2-installation>>. Windows browser certificate trust is a separate manual
+step.
 
 ==== Linux Shell Name Resolution
 
@@ -875,6 +1009,7 @@ For Windows browsers, use the managed bridge configured above. The bridge
 maintains the Windows host entries; do not add a second competing set.
 Name resolution alone does not establish forwarding, TLS trust or service health.
 
+[[wsl2-installation-details]]
 === 7. Run The WSL2 Installation
 
 This WSL2 step reconciles the managed environment. Complete the checklist above

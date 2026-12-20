@@ -36,7 +36,7 @@ async def inventory(bridges: tuple[Bridge, ...], ports: tuple[int, ...] = (), *,
         # kernel's filter view explicitly; never invent policies or hide a
         # partial, nonempty dump. Full nft ownership is still verified below.
         saved = await runtime.privileged(("iptables-save", "-t", "filter"))
-    projected = compatibility_projection(saved, managed_owners or bridges)
+    projected = compatibility_projection(saved, managed_owners or bridges, ports)
     rules = parse_rules(projected)
     nat_conflicts.verify(projected, managed_owners or bridges, ports)
     if status.startswith("Status: absent") and any(chain.startswith("ufw-") for chain in rules):

@@ -31,6 +31,10 @@ retry. An authenticated terminal does not authorize another terminal or a headle
 Windows-to-WSL invocation. Review the reported partial effects and fresh dry-run
 before resuming an interrupted stage.
 
+Interactive terminals show elapsed time during network inventory and the
+approved apply stage. WSL bridge inventory can run again before and after each
+change, so applying several prerequisites may take minutes.
+
 Network planning consumes the canonical provider bridges, ports and local route
 names. It activates only the three declared forwarding/bridge sysctls, prepares
 owned persistence, scopes IPv4 forwarding to the managed bridge/subnet and current
@@ -63,6 +67,12 @@ missing Incus NAT, port/subnet collisions, unsafe files or conflicting outside
 hosts entries block before the network stage changes the host. Preserve the
 reported resource, review the owner/configuration diagnostic and rerun dry-run.
 Never disable or flush the firewall to bypass a blocker.
+
+On Docker hosts, network preparation and its persistence guard accept exact
+IPv4 `raw:PREROUTING` deny rules for addresses in proven, disjoint Docker
+bridge subnets. Loopback publication rules also require matching Docker DNAT
+and a host port outside the Tiny Swarm World port registry. The original Docker
+rules remain in the firewall.
 
 An existing Incus bridge with `ipv6.address=auto` remains an intentional blocker
 for this initial IPv4 preparation contract. Preserve its IPv6 policy; do not

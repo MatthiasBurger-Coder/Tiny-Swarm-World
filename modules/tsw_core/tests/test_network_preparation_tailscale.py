@@ -109,6 +109,32 @@ class TailscaleOwnershipTests(unittest.TestCase):
     def test_existing_strict_guard_keeps_its_original_path(self):
         self.assertNotIn("compatibility_projection", render_guard((BOOT_BRIDGE,), False))
 
+    def test_docker_raw_rules_require_disjoint_bridge_and_exact_loopback_publication(self):
+        direct = "-A PREROUTING -d 172.18.0.3/32 ! -i docker0 -j DROP"
+        loopback = "-A PREROUTING -d 127.0.0.1/32 ! -i lo -p tcp -m tcp --dport 8080 -j DROP"
+        bridge_jump = "-A DOCKER-BRIDGE -o docker0 -j DOCKER"
+        masquerade = "-A POSTROUTING -s 172.18.0.0/16 ! -o docker0 -j MASQUERADE"
+        publication = ("-A DOCKER -d 127.0.0.1/32 ! -i docker0 "
+                       "-p tcp -m tcp --dport 8080 -j DNAT --to-destination 172.18.0.2:80")
+        saved = (
+            "*filter\n:FORWARD ACCEPT [0:0]\n"
+            f"{bridge_jump}\nCOMMIT\n*nat\n{masquerade}\n{publication}\nCOMMIT\n"
+            f"*raw\n{direct}\n{loopback}\nCOMMIT\n"
+        )
+        projected = compatibility_projection(saved, (BRIDGE,), (80, 443))
+        self.assertNotIn(direct, projected)
+        self.assertNotIn(loopback, projected)
+        for modified, ports in (
+            (saved, (80, 443, 8080)),
+            (saved, ()),
+            (saved.replace(publication, ""), (80, 443)),
+            (saved.replace("172.18.0.2:80", "10.231.50.2:80"), (80, 443)),
+            (saved.replace(masquerade, ""), (80, 443)),
+        ):
+            with self.subTest(ports=ports, modified=modified):
+                self.assertIn(loopback, compatibility_projection(modified, (BRIDGE,), ports))
+        self.assertIn(direct, compatibility_projection(saved.replace(masquerade, ""), (BRIDGE,), (80, 443)))
+
     def test_embedded_guard_revalidates_exact_compatibility(self):
         nft = nft_fixture()
         saved = SAVED.replace(":FORWARD ACCEPT [0:0]", ":FORWARD ACCEPT [0:0]\n:OUTPUT ACCEPT [0:0]") + CONNMARK
