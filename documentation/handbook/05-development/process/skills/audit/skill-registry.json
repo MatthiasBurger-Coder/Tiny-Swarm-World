@@ -8,8 +8,8 @@
   },
   "skill_format": ".agents/skills/<skill-name>/SKILL.md",
   "counts": {
-    "project_skill_entrypoints": 133,
-    "project_skill_entrypoints_with_valid_metadata": 133,
+    "project_skill_entrypoints": 136,
+    "project_skill_entrypoints_with_valid_metadata": 136,
     "codex_skill_entrypoints": 6,
     "required_tiny_swarm_world_skills": 49,
     "removed_stale_microservice_artifacts": 4
@@ -20,7 +20,7 @@
     "README.md": "0812A244B1F146CB108D02A2CCB4570E1726D57FE4CCDC6D54226A270E46B70B",
     "documentation/handbook/02-architecture/arc42/08_concepts.adoc": "5C13EED20B2D9AF2E5BD126A846097E7525806C39A5822E74134E9E8F17B1DEB",
     "documentation/handbook/05-development/process/issue-completion-discipline.md": "3DB2D080B7CFBBC3737907A61C67CE6A361485C8993CF4A20C1C5FE2DC743BC3",
-    "documentation/handbook/05-development/process/skills/audit/skill-registry.md": "F29B3FA6D7DABF9CE684E5688F03AA3AC28A31812375A4E703355818C3455AF6",
+    "documentation/handbook/05-development/process/skills/audit/skill-registry.md": "BA3E4FB433134FAC68C5DB54575AE177A8C58C7FD71C8A535743FF2C1AA7BEF1",
     "documentation/handbook/05-development/process/skills/audit/organigramm.md": "32FDE4D3114551C3191CE575C678E23F3A169662077F4FF1995BA1A11C0332FC",
     "documentation/handbook/05-development/process/skills/audit/owner-map.md": "999E58063429B41CD8473DFDB5F7A3493463CD5C2223F26F1220C851B751625F"
   },

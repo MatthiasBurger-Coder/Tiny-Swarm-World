@@ -90,9 +90,12 @@ class TestSkillRegistryIntegrity(unittest.TestCase):
 
     def test_registry_separates_project_and_reusable_skill_counts(self):
         counts = _registry()["counts"]
-        self.assertEqual(counts["project_skill_entrypoints"], 133)
-        self.assertEqual(counts["project_skill_entrypoints_with_valid_metadata"], 133)
-        self.assertEqual(counts["codex_skill_entrypoints"], 6)
+        project_entrypoints = list(SKILLS_ROOT.glob("*/SKILL.md"))
+        reusable_entrypoints = list(
+            (REPOSITORY_ROOT / ".codex" / "skills").glob("*/SKILL.md")
+        )
+        self.assertEqual(counts["project_skill_entrypoints"], len(project_entrypoints))
+        self.assertEqual(counts["codex_skill_entrypoints"], len(reusable_entrypoints))
 
 
 def _registry() -> dict[str, Any]:

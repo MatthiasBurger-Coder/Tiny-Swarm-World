@@ -35,11 +35,19 @@ remain the source of truth; this registry is an audit and navigation artifact.
 
 ## Current Counts
 
-- Project-specific discoverable skills: 133.
-- Project skill entrypoints with valid name and description frontmatter: 133.
+- Project-specific discoverable skills: 136.
+- Project skill entrypoints with valid name and description frontmatter: 136.
 - Reusable `.codex` skills: 6.
 - Canonical required Tiny Swarm World skills: 49.
 - Removed stale microservice-specific artifacts: 4.
+
+## Skills Imported From Neighboring Repositories
+
+| Skill | Source repository | Use in Tiny Swarm World |
+| --- | --- | --- |
+| [`source-code-responsibility`](../../../../../../.agents/skills/source-code-responsibility/SKILL.md) | `forensic_analytics` | Python responsibility and refactoring review alongside the relevant implementation skill. |
+| [`root-cause-analysis`](../../../../../../.agents/skills/root-cause-analysis/SKILL.md) | `Cognitive-Gateway` | Read-only incident diagnosis with evidence and falsification criteria. |
+| [`rca-three-amigos-resolution`](../../../../../../.agents/skills/rca-three-amigos-resolution/SKILL.md) | `Cognitive-Gateway` | Incident repair selection and verification using RCA evidence and the TSW readiness and issue-completion rules. |
 
 ## Epic Creation
 
