@@ -22,7 +22,7 @@ Before each action, check whether it is necessary to reach the user's goal; omit
 
 ## Project Identity
 
-Tiny Swarm World is a Linux-only local infrastructure automation project.
+Tiny Swarm World is a monorepo for local infrastructure automation.
 Its default node-provider direction is managed LXC through Incus for a Docker
 Swarm target environment. It ships guarded workflow boundaries and service-stack
 configuration for Portainer, Nexus, Jenkins, Apache Pulsar, SonarQube, and
@@ -34,7 +34,8 @@ explicit task changes the product scope.
 
 ## Operating Assumptions
 
-- Treat the runtime as native Linux only.
+- Keep native Linux as the reference runtime. Isolate experimental Windows
+  bootstrap work in `modules/tsw_windows_wsl`. Windows qualification remains separate.
 - For authorized agent-run tests and quality gates, use the designated native
   Linux test host. At the start of each session, verify native Linux and check
   the operator-enrolled local identity at
@@ -61,6 +62,7 @@ explicit task changes the product scope.
 - `modules/tsw_native_linux/boostrap`: native Linux installation prerequisites and diagnostics.
 - `modules/tsw_core`: shared runtime, configuration, bootstrap and Linux tooling.
 - `modules/tsw_native_linux`: native Linux entry points delegating to core.
+- `modules/tsw_windows_wsl`: Windows bootstrap scope and WSL-specific tests when implemented.
 - Root `install.sh` and `tsw`: thin compatibility forwarders to the Linux module.
 - `modules/tsw_core/src/domain`: core business concepts and rules.
 - `modules/tsw_core/src/application`: use cases, orchestration services, and ports.
