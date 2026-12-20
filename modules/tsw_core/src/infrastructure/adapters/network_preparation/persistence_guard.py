@@ -10,7 +10,7 @@ from tiny_swarm_world.infrastructure.adapters.network_preparation.nat_policy imp
 from tiny_swarm_world.infrastructure.adapters.network_preparation.configuration import managed_bridge_owners, incus_owner_identity
 from tiny_swarm_world.infrastructure.adapters.network_preparation.nat_conflicts import verify, verify_masquerade, verify_dnat
 from tiny_swarm_world.infrastructure.adapters.network_preparation.tailscale_policy import (
-    _disjoint_docker_raw_deny, _docker_host_publication, _tailscale_rules_match,
+    _disjoint_docker_loopback_deny, _disjoint_docker_raw_deny, _docker_bridge_subnet, _docker_host_publication, _tailscale_rules_match,
     _verify_tailscale_traversal, compatibility_projection, verify_tailscale,
 )
 
@@ -77,12 +77,13 @@ for bridge in bridges:
 if ':OUTPUT ACCEPT ' not in saved and 'allow (outgoing)' not in status: raise RuntimeError('OUTPUT owner changed')
 """
     if compatibility:
-        extra = (_docker_host_publication, _disjoint_docker_raw_deny, _tailscale_rules_match,
+        extra = (_docker_host_publication, _docker_bridge_subnet, _disjoint_docker_raw_deny,
+                 _disjoint_docker_loopback_deny, _tailscale_rules_match,
                  _verify_tailscale_traversal, verify_tailscale, compatibility_projection)
         functions += "\n" + "\n".join(inspect.getsource(function) for function in extra)
         tail = tail.replace(
             f"rules = parse_rules(saved)\nverify(saved, bridges, {ports!r})",
-            f"projected = compatibility_projection(saved, observed_owners or bridges)\n"
+            f"projected = compatibility_projection(saved, observed_owners or bridges, {ports!r})\n"
             f"rules = parse_rules(projected)\nverify(projected, observed_owners or bridges, {ports!r})",
             1,
         )

@@ -45,6 +45,21 @@ browser's NSS database. Open the dashboard over HTTPS before signing in. The
 [installation guide](documentation/handbook/03-user-guide/user_guide/installation.adoc#native-linux-quick-start)
 covers preparation, browser trust and recovery.
 
+## Install in WSL2
+
+Use Ubuntu 24.04 or 26.04 x86_64 with systemd and keep the Git checkout on the
+WSL Linux filesystem, for example `~/Tiny-Swarm-World`. The WSL2
+`service-access` preflight checks for at least 16 GiB RAM, eight CPU threads
+and 150 GiB of free disk space.
+
+The WSL2 path requires an operator-supplied Windows bridge binding. Supply it
+before reviewing `prepare_linux.sh --dry-run` and running the separate
+interactive preparation and installation stages. The
+[WSL2 installation guide](documentation/handbook/03-user-guide/user_guide/installation.adoc#wsl2-installation)
+covers the binding, Incus and Docker firewall checks, and Windows browser trust.
+Fresh WSL2 installation and Windows browser access remain unverified for this
+checkout.
+
 ## Start here
 
 | What you want to do | Read |

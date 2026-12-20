@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from collections.abc import Sequence
+import sys
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager, suppress
+from itertools import cycle
+from time import monotonic
 
 from tiny_swarm_world.application.ports.network_preparation import NetworkPreparationFailure
 from tiny_swarm_world.infrastructure.composition_native_preparation import (
@@ -13,9 +17,42 @@ from tiny_swarm_world.infrastructure.composition_native_preparation import (
 )
 
 
+@asynccontextmanager
+async def _terminal_progress(label: str, *, enabled: bool = True) -> AsyncIterator[None]:
+    stream = sys.stderr
+    if not enabled or not stream.isatty():
+        yield
+        return
+
+    started = monotonic()
+    width = 0
+
+    async def animate() -> None:
+        nonlocal width
+        for frame in cycle("|/-\\"):
+            seconds = int(monotonic() - started)
+            line = f"{frame} {label} ({seconds}s elapsed)"
+            width = max(width, len(line))
+            stream.write("\r" + line.ljust(width))
+            stream.flush()
+            await asyncio.sleep(0.25)
+
+    progress = asyncio.create_task(animate())
+    try:
+        yield
+    finally:
+        progress.cancel()
+        with suppress(asyncio.CancelledError):
+            await progress
+        if width:
+            stream.write("\r" + " " * width + "\r")
+            stream.flush()
+
+
 async def prepare(*, read_only: bool, service_profile: str) -> int:
     service = build_network_preparation_service(service_profile=service_profile)
-    plan = await service.plan()
+    async with _terminal_progress("Inspecting network prerequisites"):
+        plan = await service.plan()
     for blocker in plan.blockers:
         print(f"BLOCKED: {blocker}")
     if plan.blockers:
@@ -30,7 +67,8 @@ async def prepare(*, read_only: bool, service_profile: str) -> int:
             return report_pending("Network actions are pending. No changes were made.")
         return 2
     approved = await request_network_consent()
-    result = await service.apply(plan, approved=approved)
+    async with _terminal_progress("Applying and verifying network prerequisites", enabled=approved):
+        result = await service.apply(plan, approved=approved)
     print(f"{result.status}: {result.message} Endpoints and login UNVERIFIED; services_verified=false.")
     if result.evidence_path:
         print(f"Network evidence: {result.evidence_path}")

@@ -92,11 +92,12 @@ def _tailscale_rules_match(rules, carrier_range) -> bool:
     )
 
 
-def compatibility_projection(saved, bridges) -> str:
+def compatibility_projection(saved, bridges, ports: tuple[int, ...] = ()) -> str:
     """Exclude exactly proven foreign rules from an admission-only copy."""
     rules = parse_rules(saved)
     allowed = {("raw:PREROUTING", rule) for rule in rules.get("raw:PREROUTING", ())
-               if _disjoint_docker_raw_deny(rule, rules, bridges)}
+               if _disjoint_docker_raw_deny(rule, rules, bridges)
+               or _disjoint_docker_loopback_deny(rule, rules, bridges, ports)}
     if verify_tailscale(rules, bridges):
         allowed.update((
             ("INPUT", ("-j", "ts-input")),
@@ -130,7 +131,10 @@ def _disjoint_docker_raw_deny(rule, rules, bridges) -> bool:
     if (rule != ("-d", destination, "!", "-i", interface, "-j", "DROP")
             or re.fullmatch(r"docker0|br-[0-9a-f]{12}", interface) is None):
         return False
-    network = ip_network(destination)
+    try:
+        network = ip_network(destination)
+    except ValueError:
+        return False
     if network.version != 4 or network.prefixlen != 32 or any(
         network.overlaps(ip_network(bridge.subnet)) or interface in {bridge.name, bridge.egress}
         for bridge in bridges
@@ -138,7 +142,59 @@ def _disjoint_docker_raw_deny(rule, rules, bridges) -> bool:
         return False
     prefix = ("-d", destination, "!", "-i", interface, "-o", interface)
     return (("-o", interface, "-j", "DOCKER") in rules.get("DOCKER-BRIDGE", ())
-            and any(_docker_host_publication(item, prefix) for item in rules.get("DOCKER", ())))
+            and (any(_docker_host_publication(item, prefix) for item in rules.get("DOCKER", ()))
+                 or _docker_bridge_subnet(network, interface, rules, bridges)))
+
+
+def _docker_bridge_subnet(destination, interface, rules, bridges) -> bool:
+    import re
+
+    if not bridges or re.fullmatch(r"docker0|br-[0-9a-f]{12}", interface) is None:
+        return False
+    if ("-o", interface, "-j", "DOCKER") not in rules.get("DOCKER-BRIDGE", ()):
+        return False
+    if any(interface in {bridge.name, bridge.egress} for bridge in bridges):
+        return False
+    for rule in rules.get("nat:POSTROUTING", ()):
+        if len(rule) != 7 or rule != ("-s", rule[1], "!", "-o", interface, "-j", "MASQUERADE"):
+            continue
+        try:
+            subnet = ip_network(rule[1])
+        except ValueError:
+            return False
+        if subnet.version == 4 and destination.subnet_of(subnet) and not any(
+            subnet.overlaps(ip_network(bridge.subnet)) for bridge in bridges
+        ):
+            return True
+    return False
+
+
+def _disjoint_docker_loopback_deny(rule, rules, bridges, ports: tuple[int, ...]) -> bool:
+    if not ports or len(rule) != 13:
+        return False
+    protocol, port = rule[6], rule[10]
+    if (rule != ("-d", "127.0.0.1/32", "!", "-i", "lo", "-p", protocol,
+                 "-m", protocol, "--dport", port, "-j", "DROP")
+            or protocol not in {"tcp", "udp"} or not port.isascii() or not port.isdecimal()
+            or not 1 <= int(port) <= 65535 or int(port) in ports):
+        return False
+    for publication in rules.get("nat:DOCKER", ()):
+        if len(publication) != 15:
+            continue
+        interface, target = publication[4], publication[-1]
+        if publication != ("-d", "127.0.0.1/32", "!", "-i", interface, "-p", protocol,
+                           "-m", protocol, "--dport", port, "-j", "DNAT", "--to-destination", target):
+            continue
+        address, separator, target_port = target.partition(":")
+        if not separator or not target_port.isascii() or not target_port.isdecimal() or not 1 <= int(target_port) <= 65535:
+            continue
+        try:
+            destination = ip_network(address + "/32")
+        except ValueError:
+            continue
+        if destination.version == 4 and _docker_bridge_subnet(destination, interface, rules, bridges):
+            return True
+    return False
 
 
 def _docker_host_publication(rule, prefix) -> bool:

@@ -279,6 +279,28 @@ class BridgeTimerPreparationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(host.calls, [])
 
 class NetworkPreparationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_terminal_progress_clears_after_an_error(self):
+        from tiny_swarm_world.prepare_network import _terminal_progress
+
+        with patch("tiny_swarm_world.prepare_network.sys.stderr") as stream:
+            stream.isatty.return_value = True
+            with self.assertRaisesRegex(RuntimeError, "inventory failed"):
+                async with _terminal_progress("Checking network"):
+                    await asyncio.sleep(0)
+                    raise RuntimeError("inventory failed")
+        status, clear = [call.args[0] for call in stream.write.call_args_list]
+        self.assertIn("Checking network", status)
+        self.assertEqual(clear, "\r" + " " * (len(status) - 1) + "\r")
+
+    async def test_terminal_progress_does_not_write_to_redirected_stderr(self):
+        from tiny_swarm_world.prepare_network import _terminal_progress
+
+        with patch("tiny_swarm_world.prepare_network.sys.stderr") as stream:
+            stream.isatty.return_value = False
+            async with _terminal_progress("Checking network"):
+                await asyncio.sleep(0)
+        stream.write.assert_not_called()
+
     async def test_ufw_runs_with_c_locale_inside_sudo(self):
         with patch(PACKAGE + ".runtime.command", return_value="Status: inactive\n") as command:
             self.assertEqual(await runtime.privileged(("ufw", "status", "verbose")), "Status: inactive\n")
