@@ -7,6 +7,10 @@ index for product foundations, architecture, usage, operations, development,
 quality, security, audits and release evidence. Read the
 [continuous edition](documentation/document.adoc) for the assembled handbook.
 
+This monorepo contains the [shared core](modules/tsw_core/), the
+[native Linux installer](modules/tsw_native_linux/) and the
+[planned Windows/WSL2 bootstrap](modules/tsw_windows_wsl/README.md).
+
 Installation prerequisites live in [`modules/tsw_native_linux/boostrap`](modules/tsw_native_linux/boostrap).
 Quality, audit and developer tools live in [`modules/tsw_core/tools/linux`](modules/tsw_core/tools/linux).
 See [directory responsibilities and system handoff](documentation/handbook/05-development/manuals/tools-layout.md).
