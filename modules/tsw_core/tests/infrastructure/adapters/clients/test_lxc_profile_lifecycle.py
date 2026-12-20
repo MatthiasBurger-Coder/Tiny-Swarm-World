@@ -6,6 +6,7 @@ from pathlib import Path
 import shlex
 import subprocess
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -61,11 +62,43 @@ def instance_fixture(intent, *, state='Stopped'):
 
 
 class ProfileAdapterTests(unittest.IsolatedAsyncioTestCase):
+    def test_client_versions_preserve_short_release_and_reject_variant(self):
+        self.assertEqual(dto.client_versions('Client version: 7.8\nServer version: 7.8\n'), ('7.8', '7.8'))
+        self.assertEqual(dto.client_versions('Client version: 6.0.5\nServer version: 6.0.5\n'), ('6.0.5', '6.0.5'))
+        with self.assertRaises(LifecycleStateError):
+            dto.client_versions('Client version: 7.8-daily\nServer version: 7.8\n')
+
+    def test_incus_78_reads_lowercase_storage_driver_fields(self):
+        root = server_fixture()
+        self.assertEqual(dto.server_admission(root, '6.0.5')['server_version'], '6.0.5')
+        environment = root['environment']
+        environment['server_version'] = '7.8'
+        environment['storage_supported_drivers'] = [{'name': 'dir', 'version': '1', 'remote': False}]
+        self.assertEqual(dto.server_admission(root, '7.8')['server_version'], '7.8')
+        environment['storage_supported_drivers'][0]['remote'] = 'false'
+        with self.assertRaises(LifecycleStateError):
+            dto.server_admission(root, '7.8')
+
     async def test_fresh_profile_refuses_wildcard_before_incus_observation(self):
         runtime = AsyncMock()
         with self.assertRaisesRegex(LifecycleStateError, '127.0.0.1'):
-            await fresh_intent(runtime, None, None, None, None, '0.0.0.0')
+            await fresh_intent(runtime, None, None, None, None, '0.0.0.0', matrix=admitted_fixture())
         self.assertEqual(runtime.mock_calls, [])
+
+    async def test_fresh_profile_reports_version_admission_before_inventory(self):
+        state = SimpleNamespace(root=Path('/unused'))
+        for server, message in (
+            ('7.8', 'Incus 7.8 is not qualified'),
+            ('6.0.5', 'matching Incus versions'),
+        ):
+            with self.subTest(server=server):
+                runtime = AsyncMock()
+                runtime.run.return_value = f'Client version: 7.8\nServer version: {server}\n'
+                with patch('tiny_swarm_world.infrastructure.adapters.lifecycle.profile_setup.clean_source_revision'), \
+                        self.assertRaisesRegex(LifecycleStateError, message):
+                    await fresh_intent(runtime, state, None, None, None, '127.0.0.1', matrix=admitted_fixture())
+                runtime.run.assert_awaited_once_with((*_ENV, 'version'))
+                runtime.inspect.assert_not_awaited()
 
     async def test_real_installation_lease_cannot_admit_typed_mutation_without_capability(self):
         runner, intent = effect_runner(), intent_fixture()
@@ -127,7 +160,7 @@ class ProfileAdapterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_actual_client_or_server_version_mismatch_blocks_before_profile_read_or_effect(self):
         intent = intent_fixture()
-        for versions in (('6.0.6', '6.0.5'), ('6.0.5', '6.0.6')):
+        for versions in (('6.0.6', '6.0.5'), ('6.0.5', '6.0.6'), ('7.8', '7.8')):
             with self.subTest(versions=versions), TemporaryDirectory() as directory:
                 root = Path(directory)
                 capabilities = capability_repository(root, admitted_fixture().model_dump_json())

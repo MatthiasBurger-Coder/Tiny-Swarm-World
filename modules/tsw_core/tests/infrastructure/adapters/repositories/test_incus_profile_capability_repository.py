@@ -3,13 +3,34 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from modules.tsw_core.tests.domain.lifecycle.test_profile_lifecycle import admitted_fixture
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
+from tiny_swarm_world.domain.host_environment import HostEnvironmentKind
 from tiny_swarm_world.infrastructure.adapters.repositories.incus_profile_capability_repository import IncusProfileCapabilityRepository
 
 
 class CapabilityRepositoryTests(unittest.TestCase):
+    def test_native_qualification_is_unavailable_on_wsl_and_unverified_hosts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository = IncusProfileCapabilityRepository(Path(directory))
+            repository.path.parent.mkdir(parents=True)
+            payload = admitted_fixture().model_dump(mode='json', exclude_none=True)
+            payload['admitted_versions'].append({
+                **payload['admitted_versions'][0],
+                'client_version': '7.8', 'server_version': '7.8', 'host': 'native-linux',
+            })
+            repository.path.write_text(json.dumps(payload))
+            for kind in HostEnvironmentKind:
+                with self.subTest(kind=kind), patch(
+                    'tiny_swarm_world.infrastructure.adapters.repositories.incus_profile_capability_repository.HostEnvironmentDetector',
+                ) as detector:
+                    detector.return_value.detect.return_value.environment = kind
+                    matrix = repository.load()
+                    self.assertTrue(matrix.admits('6.0.5', '6.0.5'))
+                    self.assertEqual(matrix.admits('7.8', '7.8'), kind is HostEnvironmentKind.NATIVE_LINUX)
+
     def test_c_empty_k_populated_are_read_only_exact_pair_assets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

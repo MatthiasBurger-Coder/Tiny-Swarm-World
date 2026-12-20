@@ -9,7 +9,7 @@ from tiny_swarm_world.application.services.installation_profile import Installat
 from tiny_swarm_world.application.services.profile_setup import ScopedProfileSetupOperation, proxy_routes_from_setup_manifest
 from tiny_swarm_world.domain.deployment import ServiceStackProfile
 from tiny_swarm_world.domain.lifecycle.models import InstallationProfileBinding, InstallationProfileIntent, installation_profile_name
-from tiny_swarm_world.domain.lifecycle.profile_lifecycle import ManagerCreateIntent, WorkerCreateIntent
+from tiny_swarm_world.domain.lifecycle.profile_lifecycle import ManagerCreateIntent, ProfileCapabilityMatrix, WorkerCreateIntent
 from tiny_swarm_world.domain.node_provider import ManagedLxcBackend
 from tiny_swarm_world.domain.preflight.setup_manifest import default_setup_manifest
 from tiny_swarm_world.infrastructure.adapters.clients.lxc.command.node_command import AsyncLxcNodeCommandRunner
@@ -39,7 +39,7 @@ async def prepare_profile_operation(state, config, setup_manifest, consent, leas
     else:
         if recovery or state.fresh is None:
             raise LifecycleStateError(_ERROR)
-        intent = await fresh_intent(service.runtime, state, config, setup_manifest, lease, listen_address)
+        intent = await fresh_intent(service.runtime, state, config, setup_manifest, lease, listen_address, matrix=matrix)
     revision = await clean_source_revision(service.runtime, root)
     if revision != intent.profile.controller_revision or not matrix.admits(intent.profile.incus_version, intent.profile.incus_version):
         raise LifecycleStateError(_ERROR)
@@ -50,7 +50,7 @@ async def prepare_profile_operation(state, config, setup_manifest, consent, leas
     return operation
 
 
-async def fresh_intent(runtime, state, config, setup_manifest, lease, listen_address):
+async def fresh_intent(runtime, state, config, setup_manifest, lease, listen_address, *, matrix: ProfileCapabilityMatrix):
     if listen_address != '127.0.0.1':
         raise LifecycleStateError(
             'Fresh scoped Incus setup requires TSW_LXC_PROXY_LISTEN_ADDRESS=127.0.0.1. '
@@ -58,7 +58,9 @@ async def fresh_intent(runtime, state, config, setup_manifest, lease, listen_add
     revision = await clean_source_revision(runtime, state.root)
     client, server = client_versions(await runtime.run((*_ENV, 'version')))
     if client != server:
-        raise LifecycleStateError(_ERROR)
+        raise LifecycleStateError(f'Scoped setup requires matching Incus versions. Found client {client} and server {server}.')
+    if not matrix.admits(client, server):
+        raise LifecycleStateError(f'Incus {client} is not qualified for scoped setup.')
     resolution = config.provider_resource_resolution
     resource = None if resolution is None else resolution.for_backend(ManagedLxcBackend.INCUS)
     nodes = config.nodes

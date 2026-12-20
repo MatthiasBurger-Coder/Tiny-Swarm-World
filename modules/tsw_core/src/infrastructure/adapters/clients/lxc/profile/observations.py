@@ -1,4 +1,4 @@
-"""Finite Incus6.0.5 DTO, inherited-profile and effective-route observations."""
+"""Bounded Incus DTO, inherited-profile and effective-route observations."""
 from __future__ import annotations
 
 import hashlib
@@ -9,6 +9,7 @@ from uuid import UUID
 
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
 from tiny_swarm_world.application.ports.lifecycle.installation_profile import ProfileObservation, WorkerObservation
+from tiny_swarm_world.domain.lifecycle.profile_lifecycle import INCUS_VERSION_PATTERN
 from tiny_swarm_world.infrastructure.adapters.clients.lxc.command.args import scoped_node_config
 from tiny_swarm_world.infrastructure.adapters.network_preparation.trusted_process import PROBE, _complete_proof
 
@@ -126,7 +127,10 @@ def owner_identity(raw):
 
 
 def client_versions(raw):
-    match = re.fullmatch(r'Client version: ([0-9]+\.[0-9]+\.[0-9]+)\r?\nServer version: ([0-9]+\.[0-9]+\.[0-9]+)\r?\n?', raw)
+    match = re.fullmatch(
+        rf'Client version: ({INCUS_VERSION_PATTERN})\r?\nServer version: ({INCUS_VERSION_PATTERN})\r?\n?',
+        raw,
+    )
     if match is None:
         raise LifecycleStateError(_ERROR)
     return match.group(1), match.group(2)
@@ -151,7 +155,7 @@ def string_array(value, nullable=False):
         text(item)
 
 
-def server_environment(environment):
+def server_environment(environment, server_version):
     fields = _ENV_STRINGS | {'server_clustered', 'server_pid', 'addresses', 'architectures',
                              'kernel_features', 'lxc_features', 'storage_supported_drivers'}
     if not isinstance(environment, dict) or set(environment) != fields:
@@ -170,11 +174,15 @@ def server_environment(environment):
     if drivers is not None:
         if not isinstance(drivers, list):
             raise LifecycleStateError(_ERROR)
+        name_key, version_key, remote_key = (
+            ('name', 'version', 'remote') if server_version == '7.8' else ('Name', 'Version', 'Remote')
+        )
+        driver_fields = {name_key, version_key, remote_key}
         for driver in drivers:
-            if not isinstance(driver, dict) or set(driver) != {'Name', 'Version', 'Remote'} or type(driver['Remote']) is not bool:
+            if not isinstance(driver, dict) or set(driver) != driver_fields or type(driver[remote_key]) is not bool:
                 raise LifecycleStateError(_ERROR)
-            text(driver['Name'])
-            text(driver['Version'])
+            text(driver[name_key])
+            text(driver[version_key])
 
 
 def server_admission(row, server_version):
@@ -186,7 +194,7 @@ def server_admission(row, server_version):
     for key in ('api_extensions', 'auth_methods'):
         string_array(row[key], nullable=True)
     string_map(row['config'])
-    server_environment(row['environment'])
+    server_environment(row['environment'], server_version)
     environment = row['environment']
     if (row['auth'] != 'trusted' or row['public'] is not False or row['api_status'] != 'stable'
             or row['api_version'] != '1.0' or environment['server'] != 'incus'

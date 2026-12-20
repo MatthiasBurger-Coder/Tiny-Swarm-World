@@ -41,7 +41,7 @@ class ProfileIntentTests(unittest.TestCase):
 
     def test_default_empty_capability_never_guesses_support(self):
         matrix = ProfileCapabilityMatrix(schema_version=1, admitted_versions=())
-        for version in ('6.0.5', '6.0', '6.0.6', 'unknown'):
+        for version in ('6.0.5', '6.0', '6.0.6', '7.8', 'unknown'):
             self.assertFalse(matrix.admits(version, version))
         self.assertTrue(admitted_fixture().admits('6.0.5', '6.0.5'))
         self.assertFalse(admitted_fixture().admits('6.0.5', '6.0.6'))
@@ -61,6 +61,15 @@ class ProfileIntentTests(unittest.TestCase):
         raw['admitted_versions'].append(dict(raw['admitted_versions'][0]))
         with self.assertRaises(ValueError):
             ProfileCapabilityMatrix.model_validate_json(json.dumps(raw))
+
+    def test_candidate_matrix_compares_short_versions_exactly(self):
+        raw = admitted_fixture().model_dump(mode='json')
+        raw['admitted_versions'][0].update(client_version='7.8', server_version='7.8')
+        candidate = ProfileCapabilityMatrix.model_validate_json(json.dumps(raw))
+        self.assertTrue(candidate.admits('7.8', '7.8'))
+        self.assertFalse(candidate.admits('7.8', '7.8.0'))
+        self.assertFalse(candidate.admits('7.8.0', '7.8.0'))
+        self.assertFalse(admitted_fixture().admits('7.8', '7.8'))
 
     def test_shared_profile_unknown_fields_bad_routes_and_coerced_resources_refuse(self):
         original = intent_fixture().model_dump(mode='json')

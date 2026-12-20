@@ -281,6 +281,11 @@ incus version
 incus info
 ----
 
+If live setup reports that an Incus version is unqualified, check that the
+client and server report the same version and that the exact pair appears in
+the release's `modules/tsw_core/infra/config/incus-profile-capabilities.json`.
+Host preflight can pass before scoped setup checks version qualification.
+
 If the configured backend should be selected explicitly for this run:
 
 [source,bash]
