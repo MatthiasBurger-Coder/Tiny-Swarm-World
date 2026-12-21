@@ -26,6 +26,7 @@ Cross-references from other parts do not change that ownership.
 === manuals
 
 * link:{handbook-root}handbook/04-operations/manuals/operator-manual.md[operator-manual.md]
+* link:{handbook-root}handbook/04-operations/manuals/wsl2-service-access.md[WSL2 installation, service access and restart checklist]
 
 === system
 

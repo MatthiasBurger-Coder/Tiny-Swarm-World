@@ -1,7 +1,10 @@
-# Windows preparation tooling removed
+# Windows preparation and external bridge
 
-Windows preparation and bridge tooling are no longer shipped in this checkout.
-The former Windows setup entry point has also been removed.
+The former Windows setup entry point and bridge bundle were removed.
+For the scoped test environment, use the [WSL2 operator checklist](../../04-operations/manuals/wsl2-service-access.md).
+The Windows module can stage the reviewed external binding, install guest
+units and verify Windows HTTPS. Windows feature activation and distribution
+provisioning remain operator prerequisites.
 
 Use the [Linux installation instructions](installation.adoc) from a prepared
 Linux environment. This does not provide Windows feature activation, WSL

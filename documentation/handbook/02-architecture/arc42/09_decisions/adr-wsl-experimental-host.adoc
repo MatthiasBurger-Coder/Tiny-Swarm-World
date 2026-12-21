@@ -1,0 +1,18 @@
+= ADR: Experimental WSL2 setup host verification
+
+Accepted for the operator-approved experiment on 2026-12-20.
+
+The #566 Classic baseline reached host preparation with a ready Windows
+bridge and stopped because #522 limits standard dispatch to native Linux.
+Keep that decision for all standard commands and native qualification.
+
+Allow only the experimental Windows module entry to supply a scoped host
+service to shared setup and recovery. Require WSL2 detection and the existing
+live consent gate. Recheck protected Windows inventory, reviewed bundle,
+selected guest, IPv4, routing and fresh agent state in both host phases.
+Refuse cleanup and automatic repair. Service access needs independent proof
+after deployment. Drift after the last inspection remains possible.
+
+Retire the entry to withdraw this experiment. Keep the original checkpoint
+and assess any created resources separately. This decision grants no release
+qualification and leaves #567 gated.

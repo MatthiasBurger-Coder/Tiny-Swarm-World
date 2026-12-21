@@ -255,6 +255,10 @@ and [NSS database path selection](https://chromium.googlesource.com/chromium/src
 
 ## Windows and browser trust
 
+For the WSL2 experiment, follow the [Windows trust and revocation procedure](../../04-operations/manuals/wsl2-service-access.md#5-trust-and-revocation).
+It checks the actual issuing CA and the public revocation list. Use the
+manual import below only if needed. Never import a second root by name alone.
+
 Transfer only the selected public CA certificate to the Windows account that
 will use the browser, through an approved private transfer method. Compare its
 file SHA-256 digest with the source before importing it. For a copy accessible
@@ -291,9 +295,11 @@ explicitly changes them.
 
 ## Removed Windows helpers
 
-Windows certificate-trust and bridge lifecycle helpers are no longer shipped.
-Historical commands must not be used as current setup instructions. Retain
-operator ownership of any existing host trust and forwarding configuration.
+The former Windows trust and bridge lifecycle helpers remain removed.
+For the scoped WSL2 experiment use the
+[Windows access script](../../../../modules/tsw_windows_wsl/windows_access.ps1)
+after preparing the external bridge. Retain operator ownership of any
+existing host trust and forwarding configuration.
 
 ## Check a deliberate recovery before resuming
 

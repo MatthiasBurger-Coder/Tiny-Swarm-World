@@ -1,0 +1,11 @@
+[Unit]
+Description=TSW566 N26 verify and start pinned test nodes
+After=network-online.target incus.service incus.socket
+Wants=network-online.target incus.socket
+ConditionVirtualization=wsl
+
+[Service]
+Type=oneshot
+TimeoutStartSec=360
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/tsw566-n26-nodes.py
+RemainAfterExit=yes

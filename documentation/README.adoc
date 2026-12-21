@@ -32,6 +32,7 @@ part catalogues rather than copied into a second handbook.
 |===
 | Task | Entry point
 | First installation | link:handbook/03-user-guide/user_guide/installation.adoc[Installation guide]
+| Windows test PC | link:handbook/04-operations/manuals/wsl2-service-access.md[WSL2 scripts, HTTPS and restart checks]
 | Daily operation and recovery choice | link:handbook/03-user-guide/user_guide/usage.adoc#daily-operation[Usage]
 | Select or add Classic services | link:handbook/03-user-guide/user_guide/selective-setup.md[Selective setup]
 | Service URLs and login details | link:handbook/03-user-guide/user_guide/usage.adoc#open-the-services[Service access and login]

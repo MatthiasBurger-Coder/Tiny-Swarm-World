@@ -71,6 +71,7 @@ class ProfileObservation:
     observation_sha256: str
     instance_uuid: str | None
     workers: tuple[WorkerObservation, ...] = ()
+    recovery_sha256: str | None = None
 
 
 class ProfileCapabilityRepository(Protocol):

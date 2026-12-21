@@ -9,7 +9,7 @@ quality, security, audits and release evidence. Read the
 
 This monorepo contains the [shared core](modules/tsw_core/), the
 [native Linux installer](modules/tsw_native_linux/) and the
-[planned Windows/WSL2 bootstrap](modules/tsw_windows_wsl/README.md).
+[experimental Windows/WSL2 integration](modules/tsw_windows_wsl/README.md).
 
 Installation prerequisites live in [`modules/tsw_native_linux/boostrap`](modules/tsw_native_linux/boostrap).
 Quality, audit and developer tools live in [`modules/tsw_core/tools/linux`](modules/tsw_core/tools/linux).
@@ -56,11 +56,10 @@ WSL Linux filesystem, for example `~/Tiny-Swarm-World`. The WSL2
 `service-access` preflight checks for at least 16 GiB RAM, eight CPU threads
 and 150 GiB of free disk space.
 
-The WSL2 path requires an operator-supplied Windows bridge binding. Supply it
-before reviewing `prepare_linux.sh --dry-run` and running the separate
-interactive preparation and installation stages. The
-[WSL2 installation guide](documentation/handbook/03-user-guide/user_guide/installation.adoc#wsl2-installation)
-covers the binding, Incus and Docker firewall checks, and Windows browser trust.
+Use the [WSL2 service-access checklist](documentation/handbook/04-operations/manuals/wsl2-service-access.md)
+for each test installation. The Windows module can stage a reviewed external
+binding, provision guest restart and HTTPS forwarding, and verify Windows
+trust and routes. Host preparation and deployment remain separate steps.
 Fresh WSL2 installation and Windows browser access remain unverified for this
 checkout.
 

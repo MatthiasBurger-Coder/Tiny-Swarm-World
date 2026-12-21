@@ -1,0 +1,437 @@
+# WSL2 service access on a Windows test PC
+
+Use this checklist for **each installation** and after a change of guest,
+network, TLS issuer or Windows account. The target is a dedicated Ubuntu
+WSL2 distribution in NAT mode on Windows 11. Keep the existing Windows
+account that owns the distribution. Use the same ordinary Linux account
+throughout. No extra VM is needed.
+
+**Scope.** This is the operator procedure for the [WSL-01 experiment](../../../../modules/tsw_windows_wsl/WSL-01.md#n26-https-and-distribution-restart--2026-12-20-utc).
+The Windows module automates binding extraction, guest units, initial
+test CRL issuance, Windows trust and HTTPS checks. Provisioning Ubuntu,
+reviewing permissions, preparing the host, deploying services and testing
+logins are separate steps. The native installer does not invoke these
+helpers. The observed repair
+covered an existing partial deployment. A clean, unattended WSL installation
+has not been qualified. Record a blocked step instead of marking it passed.
+
+| Starting point | First action | Continue when |
+|---|---|---|
+| New guest | [1. Inventory](#1-inventory) then [2. Prepare](#2-prepare) | The exact guest and bridge are admitted |
+| Existing deployment | Inventory, then [3. Locate the failed hop](#3-locate-the-failed-hop) | The manager and target belong to this installation |
+| Working HTTPS, curl fails | [5. Trust and revocation](#5-trust-and-revocation) | The exact chain passes online validation |
+| Repeat run | Check ownership and existing state, then [6. Acceptance](#6-acceptance) | Both runs pass with the same data |
+| Changed identity or partial state | [7. Recovery and rollback](#7-recovery-and-rollback) | Original ownership and provenance are resolved |
+
+Use the scripts only from a reviewed checkout. The guest application
+step runs a privileged helper from that checkout. Its systemd services
+persist across guest restarts. The Windows check invokes the selected
+guest and can start it. Neither script resets an installation.
+
+## 1. Inventory
+
+Open **Windows PowerShell** and an **interactive Bash terminal inside the
+selected distribution**. Keep Bash open during verification. WSL may stop
+an idle distribution. In PowerShell, set the exact registered name once
+per session. Never rely on the default distribution.
+
+```powershell
+wsl.exe --list --verbose
+$Distro = Read-Host 'Exact WSL2 distribution name'
+Get-Service TinySwarmWorldWslBridge -ErrorAction SilentlyContinue
+netsh.exe interface portproxy show v4tov4
+Get-NetTCPConnection -State Listen -LocalPort 80,443 -ErrorAction SilentlyContinue |
+    Select-Object LocalAddress,LocalPort,OwningProcess
+Get-PSDrive -PSProvider FileSystem
+```
+
+Check WSL version 2 and space on the Windows volume backing the guest.
+Record ownership of existing services and rules. One Windows service,
+hosts file and set of loopback ports serve the whole PC. WSL distributions
+can also share network and firewall state. Stop on another owner's 443,
+overlapping Incus subnet, active competing Incus daemon or unexpected
+bridge target. Obtain a handover before pausing an old deployment. Never
+flush the firewall, reset the guest or remove another distribution.
+
+**Bash**, from the clean Git root on the Linux filesystem, with the
+approved installation environment loaded. Keep secrets out of commands,
+history, transcripts and Git. Do not copy a previous installation's state.
+
+```bash
+printf '%s\n' "$WSL_DISTRO_NAME"
+git rev-parse --show-toplevel HEAD
+git status --short
+ps -p 1 -o comm=
+uname -m
+nproc
+free -h
+df -h .
+ip -4 -brief address show dev eth0
+ip -4 route
+sudo -v
+sudo ss -ltnp 'sport = :443 or sport = :54443'
+```
+
+Require the selected name, systemd, x86_64, one guest IPv4 on eth0,
+one default route through the Windows gateway and sufficient capacity
+(at least eight CPU threads, 16 GiB RAM and 150 GiB free for preflight).
+Check the gateway against the Windows WSL adapter before enabling the
+relay. Mirrored networking and multiple default routes need separate
+review. Record UTC time and revision. Keep protected state directories
+at mode 0700. Resolve group/world-writable checkout paths before setup.
+
+## 2. Prepare
+
+Use the [Linux prerequisites](../../03-user-guide/user_guide/installation.adoc#wsl2-installation).
+The following commands replace the manual archive extraction. The scripts
+use Ubuntu's system Python (3.12 or newer), `python3-cryptography` 42 or
+newer, Git, OpenSSL, curl, iproute2 and nftables. Install missing packages
+from the approved Ubuntu repositories. Keep the project virtual
+environment separate. Use the same reviewed revision on both sides.
+
+**Bash, repository root.** Check that the distribution name printed in
+step 1 matches the Windows selection. Set these variables again after login.
+
+```bash
+access=(/usr/bin/python3 -I -B modules/tsw_windows_wsl/wsl_access.py --distro "${WSL_DISTRO_NAME:?}")
+/usr/bin/python3 -I -c 'import cryptography; print(cryptography.__version__)'
+"${access[@]}" --prepare-binding
+```
+
+The preview validates the [four archive hashes](../../07-evidence-release/evidence/issue-566-wsl-feasibility.md#external-binding-review).
+Stop if the pinned Git object is unavailable. Use a trusted full checkout.
+On an existing binding, the script checks the effective config and three
+fixed files instead. Applying stages only missing binding state under
+`.tiny-swarm-world/wsl-host-binding`. It selects the named distro and
+loopback for both Windows addresses. A different target blocks the run.
+This step does not execute the archived scripts.
+
+```bash
+"${access[@]}" --prepare-binding --apply
+```
+
+If using a reviewed `TSW_INFRA_ROOT` override for a distinct, non-overlapping
+Incus bridge, restore the **same** path for all operations.
+
+```bash
+export TSW_HOST_BINDINGS_PATH="$PWD/.tiny-swarm-world/wsl-host-binding/host-bindings.json"
+export TSW_LXC_PROXY_LISTEN_ADDRESS=127.0.0.1
+sudo -v && ./modules/tsw_native_linux/boostrap/prepare_linux.sh --dry-run
+```
+
+Review each proposed change. Once approved, run
+`sudo -v && ./modules/tsw_native_linux/boostrap/prepare_linux.sh`.
+Use the distribution owner's interactive Windows credential
+dialog for registration. A group membership change requires a new login.
+Use the checkout's editable environment and hashed lockfiles as described
+in the installation guide. Check the actual client **and** server with
+`incus version`. The tested guest used Ubuntu 26.04, Incus 6.0.5/6.0.5
+and the approved local Ubuntu image. Check the
+[capability matrix](../../../../modules/tsw_core/infra/config/incus-profile-capabilities.json)
+on this revision. The 7.8 pair is restricted to native Linux. Do not
+downgrade an existing daemon or edit the admission matrix to pass.
+
+**Bash, after preparation.** Require the same guest, fresh heartbeat,
+protected bridge bundle and the complete reviewed port registry. The
+experimental check also verifies both addresses and the installed hashes.
+
+```bash
+source .tiny-swarm-world/install-venv/bin/activate
+incus version
+incus list
+incus network list
+sudo -v && ./install.sh --preflight
+PYTHONPATH=. python -c 'from modules.tsw_windows_wsl.experimental import inspect_bridge; raise SystemExit(0 if inspect_bridge() else 1)'
+```
+
+Stop on any error. Verify by hand that Windows TCP 443 maps from
+`127.0.0.1` to the **current guest eth0 IPv4**, port 443. Bridge readiness
+only establishes configuration. A request still needs a working route to
+the application.
+
+**New, approved deployment only.** Use a clean revision containing
+[the experimental entry](../../../../modules/tsw_windows_wsl/README.md#experimental-host-verification).
+Confirm the selected service profile, prepared image, resource plan,
+protected credentials and privileged ingress permission first. Set
+`TSW_LXC_ALLOW_PRIVILEGED_SWARM_INGRESS=1` only if the reviewed plan
+requires it and the operator explicitly approved it. Keep sudo
+authentication in this terminal. This command can create nodes and services.
+
+```bash
+sudo -v && PYTHONPATH=. python -m modules.tsw_windows_wsl.experimental --live --approve-live
+```
+
+Record the exit code and last completed phase. A failed deployment
+stays failed even if individual websites work. For a retained operation
+see [recovery](#7-recovery-and-rollback). If setup reached ingress, the
+following checks can isolate a separate access problem.
+
+## 3. Locate the failed hop
+
+```text
+Windows portainer.tsw.local → 127.0.0.1:443 → Windows portproxy
+  → current guest eth0:443 → gateway-only redirect → guest eth0:54443
+  → relay → guest 127.0.0.1:443 → Incus manager → Traefik → Portainer
+```
+
+**Bash.** Inspect the intended project and the [selected CA](../../03-user-guide/user_guide/manual-host-steps.md#locate-and-inspect-the-public-ca).
+The examples use the managed issuer. For an external issuer use its
+approved public bundle and revocation service instead of local signing.
+
+```bash
+tls=${TSW_LOCAL_TLS_STATE_ROOT:-${XDG_STATE_HOME:-$HOME/.local/state}/tiny-swarm-world/tls/traefik}
+guest_ip=$(ip -4 -o addr show dev eth0 scope global | awk '{split($4,a,"/"); print a[1]}')
+incus list
+sudo ss -ltnp 'sport = :443 or sport = :54443'
+incus exec swarm-manager -- docker node ls
+incus exec swarm-manager -- docker service ls
+openssl x509 -in "$tls/ca.crt" -noout -subject -dates -fingerprint -sha256
+openssl x509 -in "$tls/tls.crt" -noout -issuer -dates -fingerprint -sha256
+curl -q --noproxy '*' --cacert "$tls/ca-bundle.pem" --max-time 10 \
+  --resolve portainer.tsw.local:443:127.0.0.1 -sS -o /dev/null -w '%{http_code}\n' \
+  https://portainer.tsw.local/
+```
+
+Require three owned Ready/Active members, one leader, desired replicas,
+one Incus-owned loopback 443 listener and HTTP 200 after startup. On
+first diagnosis **before** the redirect, repeat the curl command with
+`--resolve "portainer.tsw.local:443:$guest_ip"`. Exit 7 here with loopback
+200 explains the missing hop. After the repair only traffic from the
+Windows gateway enters the redirect. Test that path **from Windows**.
+
+| Observation | Action |
+|---|---|
+| Loopback fails | Fix manager, Traefik, SNI or backend readiness first. A relay cannot fix the upstream. |
+| Windows target differs from eth0 | Reconcile the approved bridge for the selected distro and recheck all mappings. |
+| Loopback works, eth0 refuses, Windows resets | Use [step 4](#4-guest-forwarding) if this exact topology applies. |
+| Windows curl 60 | Inspect the actual issuer, host name, time and trust store. |
+| Windows curl 35 | Read the Schannel message. A reset and `0x80092012` need different repairs. |
+| HTTP 502 or 404 during startup | Wait for application readiness, then inspect the affected service tasks and routes if still failing. |
+| `deployment:infisical-sync` | Check the selected existing Traefik certificate, key and dashboard secret **names**. The experimental entry fills missing default references. Never print secret values. |
+
+## 4. Guest forwarding
+
+If the verified path already works, skip unit installation. Otherwise
+use [wsl_access.py](../../../../modules/tsw_windows_wsl/wsl_access.py)
+and its [support files](../../../../modules/tsw_windows_wsl/access/).
+They implement the relay without a second catalog listener on 443.
+Use only one installation per shared network. The unit names identify the
+experiment. Generate fresh ownership pins for every new installation.
+
+**Bash.** Check for conflicts first. Require unused 54443, absent unit
+files and no conflicting nftables table or earlier transient relay. If
+already installed, compare all files and pins to the intended deployment,
+then use the checks below. Stop on partial or foreign state.
+
+```bash
+systemctl status tsw566-n26-nodes.service tsw566-n26-https.service --no-pager
+sudo nft list tables
+sudo ss -ltnp 'sport = :54443'
+```
+
+An absent unit is expected on first use. The installer requires a clean
+checkout at the original controller revision containing these scripts,
+a completed manager profile checkpoint with no pending action, all three
+running nodes, the same UUIDs and installation and operation markers.
+Run with no competing setup or cleanup. Check that the default Incus
+remote is local and the selected project is `default`. The guest entry
+uses the `access` Bash array from step 2 and `tls` from step 3.
+
+```bash
+ca_sha=$(openssl x509 -in "$tls/ca.crt" -noout -fingerprint -sha256 |
+    cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+printf 'Approved CA SHA-256 to compare on Windows: %s\n' "$ca_sha"
+"${access[@]}" --ca-sha256 "$ca_sha"
+```
+
+Compare this fingerprint to the intended issuer before applying.
+**First issuance only.** Use the following command only when the CA
+owner confirms exclusive custody for this dedicated test installation,
+no earlier CRLs and no revocations. Missing records alone prove none of
+these conditions. For unknown history, external issuers or a lost ledger,
+stop and obtain the authoritative issuer records. Never recreate an
+empty list to clear an error.
+
+```bash
+"${access[@]}" --ca-sha256 "$ca_sha" --apply --initialize-crl
+```
+
+**Subsequent runs with an existing ledger** use this command instead.
+
+```bash
+"${access[@]}" --ca-sha256 "$ca_sha" --apply
+```
+
+Record the printed CRL SHA-256 and next update. A successful repeat
+reuses the signed list and the matching system files. A differing or
+partial install stops for review. In particular, hand-built N26 units
+are not silently adopted. Windows verification still works with a
+valid existing ledger and working manual relay. Check the installed
+state after the command finishes.
+
+```bash
+systemctl is-enabled tsw566-n26-https.service
+systemctl is-active tsw566-n26-nodes.service tsw566-n26-https.service
+sudo nft list table ip tsw566_n26_https
+sudo ss -ltnp 'sport = :443 or sport = :54443'
+```
+
+Expect a successful oneshot, active relay, Incus alone on loopback 443
+and a guest-specific 54443 socket. Confirm the rule uses the current
+gateway as its only source, eth0 as input and the guest IP as destination.
+The rule counter must advance on a Windows HTTPS request. Never open
+54443 in Windows Firewall or bind a wildcard proxy.
+
+## 5. Trust and revocation
+
+**Windows PowerShell, from a trusted copy of the repository root.**
+Use the Windows owner with Schannel curl, certutil and WSL interop.
+Obtain the Linux user and root path from `id -un` and `pwd -P` in Bash.
+Use a Linux checkout path without spaces. Use the exact lowercase
+64-character certificate and CRL SHA-256 values confirmed in step 4
+through a trusted channel. The CA digest is over DER, not the PEM file.
+If necessary, read the current CRL number from `$tls/revocation/ledger.json`
+and hash that numbered `.crl` file with `sha256sum`. Never transfer keys.
+
+```powershell
+$Access = @{
+    Distro = $Distro
+    LinuxUser = Read-Host 'Linux installation owner'
+    Repository = Read-Host 'Absolute repository path inside WSL'
+    CaSha256 = Read-Host 'Verified CA certificate SHA-256'
+    CrlSha256 = Read-Host 'Verified binary CRL SHA-256'
+}
+$Script = './modules/tsw_windows_wsl/windows_access.ps1'
+& $Script @Access
+```
+
+If the Linux deployment uses a nondefault TLS directory, add
+`$Access.TlsRoot = Read-Host 'Absolute guest TLS directory'` before
+running the script. The inspection invokes the guest's read-only public
+export. It verifies the named distribution, Windows service, 443 mapping,
+loopback names and isolation of port 54443. A missing root or list stops
+the first inspection. Resolve any other error before applying.
+
+With approval to trust this dedicated issuer for the current Windows user,
+run the following. Record the store, root thumbprint and CRL store ID.
+
+```powershell
+& $Script @Access -Apply
+```
+
+Use `-Apply -TrustMachineRoot` **only** with separate machine-wide approval
+in an elevated session as the same owner. This trusts all certificates
+issued by this CA for all users. A matching root is reused. The CRL
+is installed only in `CurrentUser\CA`. Repeat the user check for any
+additional account. See [browser-specific trust](../../03-user-guide/user_guide/manual-host-steps.md#windows-and-browser-trust).
+
+The new fixture's first CRL lasts until this CA expires. This is a
+test-only choice. The leaf has its own expiry. There is no automatic
+revocation feed. On any revocation, issue and distribute an updated list
+immediately, preserving all revoked serials and incrementing the CRL
+number. Retire the earlier list by exact ID. A changed or expired list,
+root or leaf requires issuer review. Never disable verification. Windows
+can consult a [local CRL](https://learn.microsoft.com/en-us/windows/win32/seccrypto/certificate-revocation-list-semantics)
+even without a distribution point in the certificate.
+
+## 6. Acceptance
+
+**Windows PowerShell.** Run `& $Script @Access` without `-Apply`.
+It verifies the online chain, actual leaf and root, then checks the
+routes below. Require exit code zero in a script invocation or the final
+`Windows HTTPS verified` line interactively. The following equivalent
+route checks are for manual diagnosis when the script fails.
+
+```powershell
+$GuestIP = Read-Host 'Verified guest eth0 IPv4'
+netsh.exe interface portproxy show v4tov4
+if (Test-NetConnection -ComputerName $GuestIP -Port 54443 -InformationLevel Quiet) {
+    throw 'Direct access to internal relay port is open'
+}
+$expected = @{portainer=200; nexus=200; infisical=200; 'service-access'=200; traefik=401}
+$deadline = (Get-Date).AddMinutes(5)
+do {
+    $failed = @()
+    foreach ($service in $expected.Keys) {
+        $name = "$service.tsw.local"
+        $ips = @([Net.Dns]::GetHostAddresses($name) | ForEach-Object { $_.IPAddressToString })
+        if ($ips.Count -ne 1 -or $ips[0] -ne '127.0.0.1') { throw "Unexpected DNS for $name" }
+        $code = curl.exe -q --noproxy '*' --connect-timeout 4 --max-time 10 -sS -o NUL -w '%{http_code}' "https://$name/"
+        $rc = $LASTEXITCODE
+        Write-Output "$name curl=$rc HTTP=$code"
+        if ($rc -ne 0) { throw "Inspect transport or TLS for $name" }
+        if ([int]$code -ne $expected[$service]) { $failed += $name }
+    }
+    if ($failed.Count -gt 0) { Start-Sleep -Seconds 10 }
+} while ($failed.Count -gt 0 -and (Get-Date) -lt $deadline)
+if ($failed.Count -gt 0) { throw "Routes not ready: $failed" }
+```
+
+The five-minute window is a diagnostic bound. Do not convert a timeout
+into a pass. These expectations apply to the observed service selection.
+Also verify every other selected route, [sign in](../../03-user-guide/user_guide/usage.adoc#open-the-services)
+and record an approved non-sensitive persistence marker. HTTP 401 on
+Traefik proves a challenge only. Do not record credentials, response
+bodies, cookies or authorization headers.
+
+**Isolated restart.** Schedule downtime. Confirm no setup, recovery or
+other workloads are running. Check the three identities against the
+installation checkpoint again. Stop on any mismatch or failed stop.
+
+```bash
+incus stop swarm-worker-2 --timeout 90 &&
+incus stop swarm-worker-1 --timeout 90 &&
+incus stop swarm-manager --timeout 90
+```
+
+Only after all stops succeed, close the guest terminal. In the same
+Windows session confirm the exact name again, terminate only that guest,
+then start it and keep its terminal open.
+
+```powershell
+wsl.exe --list --verbose
+if (-not $Distro -or (Read-Host 'Confirm exact distribution to restart') -cne $Distro) { throw 'Target mismatch' }
+wsl.exe --terminate $Distro
+if ($LASTEXITCODE -ne 0) { throw 'Termination failed' }
+wsl.exe -d $Distro
+```
+
+In Bash restore the environment and repeat steps 3 and 4 **without manual
+node starts**. From a second Windows terminal verify the bridge target
+against the new address, online chain, probes, logins and marker again.
+Recheck the node UUIDs, replica counts and absence of unexpected listeners.
+Record UTC times, Git revision, versions, intervention list and sanitized
+before/after results. A distribution restart does not prove a Windows
+reboot or unattended operation after idle shutdown.
+
+## 7. Recovery and rollback
+
+- **Interrupted setup.** Retain the checkout, original revision, intent,
+  service selection, protected environment and journal. Resolve the cause.
+  With approval run the same experimental command with `--recover` appended.
+  Never transplant an intent or edit a digest. A legacy checkpoint with a
+  changed full digest and no recovery digest remains blocked. Preserve
+  it for investigation. The newer comparison was tested in memory only.
+- **Forwarder failure.** Inspect `journalctl -u tsw566-n26-nodes -u tsw566-n26-https -b`
+  locally. Redact before sharing. Check guest address, gateway, pins, table
+  ownership and port collisions. Stop on stale state. Do not remove a
+  foreign rule or enable system-wide loopback routing.
+- **Withdraw this fixture.** Verify installed files and service ownership.
+  Disable and stop only the owned relay with
+  `sudo systemctl disable --now tsw566-n26-https.service`.
+  Check the dedicated table and 54443 listener disappeared. Then stop
+  `tsw566-n26-nodes.service`. This oneshot has no node shutdown action.
+  Remove only verified installation-owned files. The two units are under
+  `/etc/systemd/system/`, the corresponding `tsw566-n26-nodes.py` and
+  `tsw566-n26-https.py` under `/usr/local/lib/`, and ownership pins in
+  `/etc/tsw566-n26-nodes.json`. Run `sudo systemctl daemon-reload`.
+  Keep Incus data intact.
+- **Retire trust.** In PowerShell, set `$CrlId` to the recorded store ID.
+  Inspect `certutil.exe -user -store CA $CrlId`. Verify issuer, number
+  and hash. Only for the confirmed obsolete installation-owned list,
+  run `certutil.exe -user -delstore CA $CrlId`. Recheck the store.
+  Remove only an installation-owned root by recorded store and thumbprint
+  after checking all dependent installations. Never delete the CA key,
+  ledger, journal or previous deployment as a troubleshooting shortcut.
+  Hand Windows bridge changes back to its owner. Verify unrelated Windows
+  rules and the original distribution are unchanged.

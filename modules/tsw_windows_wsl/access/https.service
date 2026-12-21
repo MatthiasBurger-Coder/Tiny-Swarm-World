@@ -1,0 +1,24 @@
+[Unit]
+Description=TSW566 N26 gateway HTTPS relay
+Requires=tsw566-n26-nodes.service
+After=network-online.target incus.service tsw566-n26-nodes.service
+Wants=network-online.target
+ConditionVirtualization=wsl
+
+[Service]
+Type=exec
+RuntimeDirectory=tsw566-n26-https
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/tsw566-n26-https.py
+ExecStopPost=/usr/bin/python3 -I -B /usr/local/lib/tsw566-n26-https.py stop
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SETUID CAP_SETGID
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+LimitNOFILE=512
+Restart=on-failure
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

@@ -137,3 +137,4 @@ Cross-references from other parts do not change that ownership.
 * link:arc42/09_decisions/adr-scoped-route-policy-profile-identity.adoc[Scoped route policy and profile identity]
 
 * link:{handbook-root}handbook/02-architecture/arc42/09_decisions/adr-native-only-host-preparation-and-qualification.adoc[Native Linux host preparation and qualification]
+* link:{handbook-root}handbook/02-architecture/arc42/09_decisions/adr-wsl-experimental-host.adoc[Experimental WSL2 setup host verification]

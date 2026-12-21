@@ -533,6 +533,18 @@ async def listeners(runtime, intent, daemon_pid, running, effective, uuid):
     return forbidden, matches, not observed, proofs
 
 
+def recovery_digest(current, routes):
+    """Keep resource identity across restarts after proving every live socket owner."""
+    instance = current['instance'].copy()
+    instance.pop('last_used_at', None)
+    for key in ('config', 'expanded_config'):
+        if key in instance:
+            instance[key] = instance[key].copy()
+            instance[key].pop('volatile.eth0.host_name', None)
+    endpoints = sorted((route.listen_address, route.listen_port) for route in routes)
+    return digest({**current, 'instance': instance, 'listeners': endpoints})
+
+
 async def inspect_runtime(runtime, intent):
     before = owner_identity(await runtime.run(_OWNER_ARGS))
     client, server = client_versions(await runtime.run((*_ENV, 'version')))
@@ -562,7 +574,8 @@ async def inspect_runtime(runtime, intent):
         preservation_sha256=digest(preserved), base_profiles_sha256=digest(bases),
         profile_state=profile, instance_state=instance, effective_routes_match=effective,
         forbidden_listener=forbidden, listeners_match=matched, listeners_clear=clear,
-        observation_sha256=digest(current), instance_uuid=uuid, workers=workers)
+        observation_sha256=digest(current), instance_uuid=uuid, workers=workers,
+        recovery_sha256=recovery_digest(current, binding.routes) if matched and proofs and profile == 'exact' else None)
 
 
 def integer_fields(value, fields):

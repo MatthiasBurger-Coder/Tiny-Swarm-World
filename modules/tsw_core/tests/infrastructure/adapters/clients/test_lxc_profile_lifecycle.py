@@ -62,6 +62,25 @@ def instance_fixture(intent, *, state='Stopped'):
 
 
 class ProfileAdapterTests(unittest.IsolatedAsyncioTestCase):
+    def test_restart_digest_ignores_only_transient_manager_fields_and_reproved_processes(self):
+        routes = intent_fixture().profile.profile.routes
+        config = {'volatile.eth0.host_name': 'veth1', 'volatile.uuid': 'original'}
+        current = {'instance': {'config': config, 'expanded_config': config.copy(), 'last_used_at': 'then'},
+                   'listeners': ('first',)}
+        original = deepcopy(current)
+        baseline = dto.recovery_digest(current, routes)
+        self.assertEqual(current, original)
+        current['instance']['last_used_at'] = 'now'
+        current['listeners'] = ('second',)
+        for key in ('config', 'expanded_config'):
+            current['instance'][key]['volatile.eth0.host_name'] = 'veth2'
+        self.assertEqual(dto.recovery_digest(current, reversed(routes)), baseline)
+        self.assertNotEqual(dto.recovery_digest(current, routes[1:]), baseline)
+        for key in ('volatile.uuid', 'volatile.base_image', 'security.privileged'):
+            changed = deepcopy(current)
+            changed['instance']['config'][key] = 'changed'
+            self.assertNotEqual(dto.recovery_digest(changed, routes), baseline)
+
     def test_client_versions_preserve_short_release_and_reject_variant(self):
         self.assertEqual(dto.client_versions('Client version: 7.8\nServer version: 7.8\n'), ('7.8', '7.8'))
         self.assertEqual(dto.client_versions('Client version: 6.0.5\nServer version: 6.0.5\n'), ('6.0.5', '6.0.5'))

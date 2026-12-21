@@ -186,6 +186,11 @@ for stage-specific recovery.
 [[wsl2-installation]]
 == Install in WSL2
 
+For the experimental service-access profile, follow the
+link:{user-reference-prefix}handbook/04-operations/manuals/wsl2-service-access.md[WSL2 installation and restart checklist]
+from inventory through Windows verification. It provides the exact guest
+and PowerShell commands. Use one binding preparation method per checkout.
+
 Use Ubuntu 24.04 or 26.04 x86_64 in WSL2 with systemd as PID 1. Use an ordinary
 sudo-capable account and a trusted Git checkout on the distribution's Linux
 filesystem, such as `~/Tiny-Swarm-World`. Keep the checkout, Python environment
@@ -199,6 +204,11 @@ cover individual stages. A fresh WSL2 deployment and Windows browser login
 remain unverified for this checkout.
 
 === Supply the Windows bridge binding
+
+The Windows module can stage the reviewed archive with explicit guest
+and loopback settings. The following manual extraction is an alternative
+for review. Never register the archived automatic target or wildcard
+listener unchanged.
 
 Obtain a trusted `host-bindings.json` with a Windows bridge script, its
 configuration and its companion service script. The preparation source check
@@ -298,16 +308,16 @@ For an existing installation, use the dry-run to distinguish these blockers:
 
 === Preview deployment and verify access
 
-When preparation reports readiness, run the preflight and review the
-interactive installation from the same prepared terminal:
+When preparation reports readiness, run preflight in the same terminal.
 
 [source,bash]
 ----
 ./install.sh --preflight
-./install.sh
 ----
 
-Ordinary installation reconciles the managed environment. See
+For this WSL2 experiment continue with the
+link:{user-reference-prefix}handbook/04-operations/manuals/wsl2-service-access.md#2-prepare[experimental setup entry].
+Standard guided setup requires native Ubuntu. See
 <<wsl2-installation-details>> if the plan requires a privileged Swarm ingress
 opt-in. After services are deployed, open https://service-access.tsw.local in
 the Windows browser. If the browser needs the local CA, use the

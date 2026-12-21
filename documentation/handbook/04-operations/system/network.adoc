@@ -102,14 +102,11 @@ not a preferred route. RabbitMQ is not an active messaging service; Apache
 Pulsar remains the supported messaging path. These are desired static
 configuration facts, not live readiness evidence.
 
-Use the older portproxy scripts only for focused Windows-side diagnosis or
-manual repair:
-
-[source,powershell]
-----
-powershell.exe -ExecutionPolicy Bypass -File .\bootstrap\windows\doctor-portproxy.ps1
-powershell.exe -ExecutionPolicy Bypass -File .\bootstrap\windows\repair-wsl-portproxy.ps1
-----
+For a dedicated WSL2 NAT guest, follow the
+link:../manuals/wsl2-service-access.md[service-access runbook].
+Its optional port 443 relay redirects only traffic from the Windows
+gateway to the protected guest port 54443. Windows retains its loopback
+mapping and Incus retains exclusive ownership of guest loopback 443.
 
 == Targeted Network Repair
 

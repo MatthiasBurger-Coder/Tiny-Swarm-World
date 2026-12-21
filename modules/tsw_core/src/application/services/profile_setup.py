@@ -156,6 +156,7 @@ async def ensure_worker(service, checkpoint, matrix, lease, node_name, recovery)
     if checkpoint.worker_uuids.get(node_name) != worker.instance_uuid:
         raise LifecycleStateError('Checkpoint-bound worker identity changed.')
     return record(service, checkpoint, lease, pending_action=None, pending_node=None,
+                  recovery_sha256=observed.recovery_sha256,
                   worker_uuids={**checkpoint.worker_uuids, node_name: worker.instance_uuid},
                   observation_sha256=observed.observation_sha256)
 

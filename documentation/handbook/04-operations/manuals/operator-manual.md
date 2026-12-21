@@ -7,7 +7,8 @@ in a Linux or WSL2 shell with the project's Python environment active.
 
 | Task | Instructions | Effect |
 |---|---|---|
-| First installation | [Installation guide](../../03-user-guide/user_guide/installation.adoc) | Separate host preparation, then native reconciliation or confirmed WSL2 reset and setup. |
+| First installation | [Installation guide](../../03-user-guide/user_guide/installation.adoc) | Separate host preparation and native setup. |
+| Windows test PC | [WSL2 checklist](wsl2-service-access.md) | Stage the binding, check the guest and verify HTTPS before and after restart. |
 | Open services and sign in | [Service access and login](../../03-user-guide/user_guide/usage.adoc#open-the-services) | Uses the configured routes and effective credentials. |
 | Inspect an installation | [Daily operation](../../03-user-guide/user_guide/usage.adoc#daily-operation) | Read-only platform verification. |
 | Reconcile or recover | [Daily operation](../../03-user-guide/user_guide/usage.adoc#daily-operation) | Explicitly changes managed state; preserves the distinction from fresh reset. |
@@ -43,11 +44,9 @@ runner's command search path. Follow the
 [host preparation instructions](../../03-user-guide/user_guide/installation.adoc); a bridge
 configuration selecting another distribution does not qualify the new target.
 
-**On native Linux, the installer reconciles without a reset. On WSL2, it resets
-the managed environment after confirmation before setup.** Read the reset scope
-before running the WSL2 installer on a machine with data you want to keep. Use
-`platform verify` to inspect an existing installation first. A deliberate native
-reset is a separate, explicitly confirmed operation.
+Use `platform verify` to inspect an existing installation first. A deliberate
+reset is a separate, explicitly confirmed operation. The WSL2 access tools
+preserve the installation journal and refuse conflicting identities.
 
 ## Credentials and evidence
 

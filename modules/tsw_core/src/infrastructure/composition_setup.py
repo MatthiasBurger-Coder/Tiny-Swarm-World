@@ -7,6 +7,11 @@ calls so legacy facade patch points remain effective.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextvars import ContextVar
+
+from tiny_swarm_world.application.services.platform.host.prepare_host import HostPreparationService
+
 from . import composition_operation as operation
 from .composition_selection import selection_options, includes_service, persisted_setup_plan
 
@@ -63,6 +68,11 @@ def _refresh_runtime_symbols() -> None:
 
 
 _refresh_runtime_symbols()
+
+
+setup_host_factory: ContextVar[Callable[[LiveConsent], HostPreparationService] | None] = (
+    ContextVar("setup_host_factory", default=None)
+)
 
 
 async def run_setup_with_terminal_status(
@@ -198,7 +208,11 @@ def build_setup_services(
         node_provider_request,
         **selection_kwargs,
     )
-    host_preparation = build_host_preparation_service(live_consent, **selection_kwargs)
+    factory = setup_host_factory.get()
+    host_preparation = (
+        factory(live_consent) if factory is not None
+        else build_host_preparation_service(live_consent, **selection_kwargs)
+    )
     trace_correlation_id = _new_installation_trace_correlation_id()
     workflow_progress = _build_workflow_progress_sink(ui)
     platform = _build_platform_services_for_request(
