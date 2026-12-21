@@ -416,3 +416,96 @@ installed units were preserved. Fresh unit installation, first trust
 import via the new scripts and a clean full deployment remain unverified
 as an integrated live sequence. Do not copy the QA checkout's state or
 use its revision to resume the retained operation.
+
+## WSL module dispatch check · 2026-12-21 UTC
+
+The N26 distribution was stopped. After starting only N26, the Windows
+bridge reported 24 matching loopback mappings. During startup Windows
+clients saw TLS errors, then temporary 502 responses from Nexus and
+Infisical. At 00:59:57 UTC, default-trust HTTPS returned 200 for Portainer,
+Nexus, Infisical and service-access, and the expected 401 for Traefik.
+
+An isolated source snapshot based on
+`15181ed1c2178753881136989c96dd8c006617b6` plus the WSL module entry changes
+used a separate editable Python environment and the reviewed N26 binding.
+The [module check](README.md#experimental-host-verification) reported
+`wsl2`, `SUCCESS` and `bridge_verified`. Direct calls to the WSL host
+service's prepare and verify methods returned the same result under one
+check ID with no changes. With the binding variable removed, both setup
+and recovery stopped at verification before invoking the mocked setup CLI.
+No new installation intent was created.
+
+This checks dispatch on an existing fixture. It does not qualify a clean
+deployment, change the Classic decision or resolve the original recovery
+trace gap. Preserve the existing operations on their original revisions.
+
+## Separate Clean installation · 2026-12-21 UTC
+
+The physical Windows 11 PC (build 26200) hosted a separate WSL2 Ubuntu
+26.04.1 guest. The release image SHA-256 was
+`48d56724b5c8e60f24893e83e73bbb58c60b3ca22fba3da977075420acd54104`.
+The guest used Incus 6.0.5, the same Ubuntu 24.04 image fingerprint as
+N26 and an independent provider configuration with control bridge
+`tsw566cleanbr`. The Windows bridge was explicitly retargeted to Clean.
+The three N26 instance UUIDs and installation and operation IDs matched
+before controlled shutdown. The default Ubuntu distribution stayed running.
+
+The local test-only commit `5121e61c40532eb2b6ef56598f2c1cc32d3f062a`
+was built on `15181ed1c2178753881136989c96dd8c006617b6` with the WSL
+entry and session helper. It is local to the Clean checkout. The installer
+used a fresh protected test catalog, an editable environment with locked
+dependencies, the loopback proxy and approved privileged ingress.
+
+| UTC | Observed result |
+|---|---|
+| 01:12–01:13 | Storage creation reported partial. Read-back confirmed the default directory pool. A fresh preview and application completed the remaining Incus bridge and profile steps. |
+| 01:19–01:21 | Network preparation, installer preflight and module check succeeded. The live setup recorded WSL2 and SUCCESS for both host phases under the same check ID. |
+| 01:24–01:30 | Docker 28.5.2 on all three nodes, one leader and two workers Ready/Active. Six directed ICMP checks passed on node interfaces and six in the Portainer agent overlay namespaces. |
+| 01:41:51 | After artifact verification, deployment apply stopped with LifecycleStateError. The first run did not capture the failing guard. The checkpoint was completed, uncommitted and had no pending action. |
+| 01:42–01:48 | Reauthenticated sudo and used the module with `--recover` on the same revision and configuration. Deployment apply, deployment verify and platform verify completed. Exit 0, installation committed, no pending action. The retry does not establish that sudo had expired. |
+| 01:49 | All 20 replicas across 18 long-running services were up. The separate Pulsar Manager bootstrap task completed. Guest TLS-authenticated API reads passed for Portainer, Nexus, Jenkins, SonarQube, Infisical, Pulsar Manager and Pulsar Admin. |
+
+This run required recovery. It does not qualify unattended installation,
+the original unmodified Classic revision or a dedicated Windows host.
+
+The Windows side of the earlier N26 run showed repeated guest shutdowns.
+With a foreground WSL session held open by an unprivileged sleep process,
+the guest stayed running for all nine samples over 150 seconds. The five
+HTTPS routes returned their expected codes in all 45 requests. Bridge
+readiness alone had been insufficient to predict application readiness.
+
+### Clean restart before relay installation
+
+The first restart used manual node recovery. All three Incus instances
+had autostart disabled. Their UUIDs and installation and operation IDs
+matched the checkpoint before shutdown and after restarting only Clean.
+After starting the manager and both workers, the WSL module check passed.
+At 01:53:37 UTC both sets of six directed ICMP checks passed, all 20
+replicas were running and the Pulsar Manager bootstrap had exit code 0.
+Nexus, Infisical and SonarQube still returned 502 during warmup.
+By 01:55 UTC all seven authenticated guest checks passed again. The same
+34 hosted Docker assets in Nexus produced the same digest of their
+sorted IDs, paths and SHA-256 metadata before and after the restart.
+This compares metadata and does not re-download every image layer.
+
+### Return to N26
+
+The Clean relay preview verified the new issuer and ownership pins. No
+first CRL was issued for Clean and no new root was installed on Windows.
+Windows HTTPS for Clean remains unverified. After matching the checkpoint
+identities, both workers and the manager were stopped before pausing Clean.
+The guest and its installation data were retained.
+
+At 01:57 UTC the original N26 Windows bridge configuration hash matched
+again. All 24 mappings matched the guest. Four standard-trust Windows
+requests returned 200 and Traefik returned 401 after warmup. The Windows
+session task required a follow-up correction to compare account SIDs
+because Task Scheduler returned a shortened account name. Repeating
+`-Apply` preserved one unprivileged session process. The temporary
+foreground hold was then removed.
+
+From 01:58:39 to 02:01:08 UTC, seven Windows samples without guest
+commands showed N26 running, the same task start time and 24 matching
+mappings. All 35 HTTPS responses matched expectations. One sample showed
+the bridge temporarily not ready without an HTTPS failure. No Windows
+logout or reboot was performed to test the next logon trigger.

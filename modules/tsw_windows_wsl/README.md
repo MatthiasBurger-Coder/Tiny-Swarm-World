@@ -16,6 +16,7 @@ For the current manual prerequisites and limits, see the
 | Where | Command or script | Boundary |
 |---|---|---|
 | Guest before preparation | [wsl_access.py](wsl_access.py) with `--prepare-binding` | Preview the pinned archive, then stage it with `--apply` |
+| Windows owner after bridge preparation | [windows_session.ps1](windows_session.ps1) with `-Distro` | Inspect, hold a foreground session, or opt into a per-user logon task |
 | Guest deployment | [Experimental host verification](#experimental-host-verification) | Use the same reviewed checkout and protected environment |
 | Guest after deployment | [wsl_access.py](wsl_access.py) with `--ca-sha256` | Check ownership, provision the two units and optionally initialize the dedicated test CRL |
 | Windows owner | [windows_access.ps1](windows_access.ps1) | Verify both SHA-256 values, install missing approved trust with `-Apply`, check HTTPS |
@@ -33,7 +34,7 @@ the project environment for the experimental entry tests.
 
 ```bash
 /usr/bin/python3 -B -m unittest modules.tsw_windows_wsl.tests.test_wsl_access
-.tiny-swarm-world/install-venv/bin/python -B -m unittest modules.tsw_windows_wsl.tests.test_experimental
+.tiny-swarm-world/install-venv/bin/python -B -m unittest modules.tsw_windows_wsl.tests.test_experimental modules.tsw_windows_wsl.tests.test_entry
 ```
 
 Check for skipped tests when the cryptography dependency is missing.
@@ -72,8 +73,14 @@ an authenticated terminal and the protected setup environment. From the
 repository root, only with approval to create nodes and deploy services, run
 
 ```sh
-PYTHONPATH=. python -m modules.tsw_windows_wsl.experimental --live --approve-live
+PYTHONPATH=. python -m modules.tsw_windows_wsl --check
+PYTHONPATH=. python -m modules.tsw_windows_wsl --live --approve-live
 ```
+
+The module checks the WSL2 adapter and Windows bridge before setup or
+recovery can create or resume an intent. `--check` runs only this read-only
+verification. The live command repeats it automatically. Use this entry
+instead of calling the native setup command inside WSL2.
 
 Append `--recover` only for an existing operation on that same revision and
 configuration. Never transfer an intent between revisions. Both host phases

@@ -141,13 +141,47 @@ incus version
 incus list
 incus network list
 sudo -v && ./install.sh --preflight
-PYTHONPATH=. python -c 'from modules.tsw_windows_wsl.experimental import inspect_bridge; raise SystemExit(0 if inspect_bridge() else 1)'
+PYTHONPATH=. python -m modules.tsw_windows_wsl --check
 ```
 
 Stop on any error. Verify by hand that Windows TCP 443 maps from
 `127.0.0.1` to the **current guest eth0 IPv4**, port 443. Bridge readiness
 only establishes configuration. A request still needs a working route to
 the application.
+
+### Keep the prepared guest active
+
+The bridge can report a fresh heartbeat while WSL stops an idle guest.
+Repeated starts of PID 1 and Incus, followed by short periods of HTTP 502
+or connection failures, are signs to check. After the bridge points to the
+selected distribution, use PowerShell in the Windows checkout under its
+owner account. Keep the existing guest terminal open during this change.
+
+```powershell
+$session = '.\modules\tsw_windows_wsl\windows_session.ps1'
+& $session -Distro $Distro
+```
+
+For a temporary session, run `& $session -Distro $Distro -Foreground` in
+a dedicated terminal. Close it with Ctrl+C after stopping the workload.
+For recurring use, the following opt-in registers a task for the owner's
+interactive logon and starts it immediately.
+
+```powershell
+& $session -Distro $Distro -Apply
+& $session -Distro $Distro
+```
+
+The task runs WSL as the Linux user `nobody` with `/usr/bin/sleep infinity`.
+It stores no password. It keeps the distribution and its workloads active
+while the owner is signed in, consuming memory and CPU. It does not check
+application readiness. Verify HTTPS separately after warmup. If a task
+conflicts, inspect it in Task Scheduler before making changes.
+
+Before switching bridge targets or terminating this guest, stop the managed
+nodes in the order in step 6, then run `& $session -Distro $Distro -Remove`.
+This removes only the matching task. After restoring the original bridge
+target, repeat `-Apply` if desired.
 
 **New, approved deployment only.** Use a clean revision containing
 [the experimental entry](../../../../modules/tsw_windows_wsl/README.md#experimental-host-verification).
@@ -158,10 +192,27 @@ requires it and the operator explicitly approved it. Keep sudo
 authentication in this terminal. This command can create nodes and services.
 
 ```bash
-sudo -v && PYTHONPATH=. python -m modules.tsw_windows_wsl.experimental --live --approve-live
+sudo -v && PYTHONPATH=. python -m modules.tsw_windows_wsl --live --approve-live
 ```
 
-Record the exit code and last completed phase. A failed deployment
+The module repeats the read-only check before opening setup or recovery.
+It then selects the WSL2 adapter for this invocation only. The standard
+Classic command still selects native Linux. A successful installer
+preflight alone does not establish that the WSL2 adapter can run.
+
+Record the exit code and the JSON events on standard error. The initial
+`verify` has its own `check_id`. The actual `prepare` and `verify` events
+share a second ID. Each records the environment, status and reason.
+
+| Reason | Next step |
+|---|---|
+| `bridge_verified` | Host verification passed. Check service readiness separately. |
+| `unsupported_host` | Check the selected WSL2 distribution and interop signals. |
+| `bridge_unverified` | Check the manifest, pinned bundle, current address, mappings and heartbeat. Repeat `--check`. |
+| `live_consent_missing` | Confirm authorization before using both live flags. |
+| `dispatch_error` | Stop and inspect the host detector and local Python environment. |
+
+Record the last completed phase. A failed deployment
 stays failed even if individual websites work. For a retained operation
 see [recovery](#7-recovery-and-rollback). If setup reached ingress, the
 following checks can isolate a separate access problem.
@@ -408,7 +459,22 @@ reboot or unattended operation after idle shutdown.
 
 - **Interrupted setup.** Retain the checkout, original revision, intent,
   service selection, protected environment and journal. Resolve the cause.
-  With approval run the same experimental command with `--recover` appended.
+  For a failure at deployment apply after a long image preparation,
+  inspect the failed phase and the operation checkpoint. Verify the manager
+  and worker identities. Check the original terminal's sudo status with
+  `sudo -n -v`. A lifecycle error alone does not establish a sudo timeout.
+  Stop on a pending action, changed identity or uncertain ownership.
+  For an approved retry of an uncommitted operation, restore all step 2
+  exports, including the same infrastructure override and credential source,
+  and run the following in the same authenticated terminal.
+
+  ```bash
+  sudo -v && PYTHONPATH=. python -m modules.tsw_windows_wsl --live --approve-live --recover
+  ```
+
+  Require successful deployment and platform verification, exit code 0
+  and a committed installation with no pending action. Keep the two
+  attempts separate in the evidence.
   Never transplant an intent or edit a digest. A legacy checkpoint with a
   changed full digest and no recovery digest remains blocked. Preserve
   it for investigation. The newer comparison was tested in memory only.
