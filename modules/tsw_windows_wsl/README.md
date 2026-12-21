@@ -15,6 +15,7 @@ For the current manual prerequisites and limits, see the
 ## Windows wrapper
 
 Use PowerShell 7.3 or later from the monorepo root. Select one mode.
+Run `./setup_wsl.ps1 -Preflight` before provisioning. No guest is required.
 For preview or diagnosis, supply an explicit distribution, a non-root
 Linux account and the absolute guest checkout path under `/home`.
 
@@ -30,6 +31,7 @@ $target = @{
 
 | Mode | Contract |
 |---|---|
+| `-Preflight` | Read Windows readiness and print JSON. Exit 1 for blockers, 0 for pass or warnings. |
 | `-DryRun` | Validate input and print the check sequence without inspecting the host or invoking Git or WSL. |
 | `-Diagnose` | Inspect the session, check that the distribution is running, compare checkouts and invoke the existing guest `--check`. |
 | `-Resume` | Exit 3 until #574 reconciles Windows checkpoints with the authoritative Linux journal. Never infer consent to recover. |
@@ -66,6 +68,29 @@ in the separate tools below. Linux owns setup, service orchestration and
 journal recovery. Live handoff belongs to #573. Native Linux does not load
 PowerShell. The [Windows wrapper check](#windows-wrapper-check-for-567)
 covers diagnosis on a prepared guest.
+
+### Windows host preflight (#568)
+
+`Facts` contains Windows inventory for #570. `Checks` lists each result,
+suggested remediation and whether setup could enable a prerequisite with
+explicit consent. Commands are advisory. Preflight never starts a distro,
+installs WSL, changes features, reserves resources or writes a report.
+It queries `wsl.exe --version` only when the modern WSL service exists.
+A legacy-only service or failed version probe blocks readiness.
+
+The Windows 11 x64 check uses the workstation build, firmware virtualization
+or an active hypervisor, Virtual Machine Platform and pending restart markers
+from component servicing, Windows Update and pending file renames.
+Elevation, the legacy WSL component and occupied ingress ports are advisory.
+Check listener ownership before acting. An existing bridge may own the ports.
+
+The [Classic projection](classic.json) uses the WSL2 `service-access` floor
+and public TCP ingress from the shared registry. The adapter verifies its
+SHA-256 and source hashes. After a source change, review the projection,
+refresh affected hashes and the adapter digest, then run the projection test.
+CPU threads, physical RAM and free bytes on the Windows profile drive are
+initial bounds only. Guest storage, Windows reserves and effective WSL limits
+belong to #570. Use `-Diagnose` for the existing #588 guest and bridge checks.
 
 ### Merged dispatch check for #567
 

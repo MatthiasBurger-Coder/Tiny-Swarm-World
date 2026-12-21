@@ -1,0 +1,11 @@
+{
+  "CpuThreads": 8,
+  "MemoryBytes": 17179869184,
+  "FreeDiskBytes": 161061273600,
+  "IngressPorts": [80, 443],
+  "Sources": {
+    "src/domain/native_preparation.py": "609BCD34A3933C54DCE082AF655237620552B9C17DE9CC722A8B9CEEB57FAEBF",
+    "src/domain/preflight/resources.py": "3A4886C141E5CDF4F1C94757D623B2A894609EA59177C350615A46179152EAA7",
+    "infra/config/ports.yaml": "80DF9F74D029110C4464FFE73BDFECA3D7AE4A38F152BA7F7502FFAE2AA8C9C1"
+  }
+}

@@ -5,6 +5,7 @@ param(
     [string]$LinuxUser,
     [string]$Repository,
     [switch]$DryRun,
+    [switch]$Preflight,
     [switch]$Diagnose,
     [switch]$Resume,
     [switch]$Update,
@@ -15,8 +16,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $moduleRoot = Join-Path $PSScriptRoot 'modules/tsw_windows_wsl'
 . "$moduleRoot/setup_plan.ps1"
+. "$moduleRoot/host_preflight.ps1"
 $plan = New-TswSetupPlan @{
     Distro = $Distro; LinuxUser = $LinuxUser; Repository = $Repository
+    Preflight = $Preflight
     DryRun = $DryRun; Diagnose = $Diagnose; Resume = $Resume; Update = $Update; Repair = $Repair
 }
 if ($plan.Code -ne 0) {
@@ -24,6 +27,11 @@ if ($plan.Code -ne 0) {
     exit $plan.Code
 }
 . "$moduleRoot/setup_adapters.ps1"
+. "$moduleRoot/host_facts.ps1"
 $result = Invoke-TswSetupPlan $plan (New-TswSetupAdapters)
-Write-Output $result.Message
+if ($result.ContainsKey('Report')) {
+    $result.Report | ConvertTo-Json -Depth 6
+} else {
+    Write-Output $result.Message
+}
 exit $result.Code

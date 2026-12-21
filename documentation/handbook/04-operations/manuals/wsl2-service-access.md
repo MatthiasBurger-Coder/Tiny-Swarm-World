@@ -30,6 +30,12 @@ guest and can start it. Neither script resets an installation.
 
 ## 1. Inventory
 
+Before creating a guest, run `./setup_wsl.ps1 -Preflight` from the reviewed
+Windows checkout in PowerShell 7.3 or later. Review the
+[Windows readiness report](../../../../modules/tsw_windows_wsl/README.md#windows-host-preflight-568)
+and resolve blockers before continuing. The command displays suggestions
+without applying them. Repeat after any approved changes.
+
 Open **Windows PowerShell** and an **interactive Bash terminal inside the
 selected distribution**. Keep Bash open during verification. WSL may stop
 an idle distribution. In PowerShell, set the exact registered name once

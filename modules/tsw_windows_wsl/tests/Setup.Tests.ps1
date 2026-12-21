@@ -1,5 +1,7 @@
 BeforeAll {
     . "$PSScriptRoot/../setup_plan.ps1"
+    . "$PSScriptRoot/../host_preflight.ps1"
+    . "$PSScriptRoot/../host_facts.ps1"
     . "$PSScriptRoot/../setup_adapters.ps1"
     . "$PSScriptRoot/../session_registration.ps1"
     $wrapper = "$PSScriptRoot/../../../setup_wsl.ps1"
@@ -42,6 +44,8 @@ Describe 'WSL setup contracts' {
         $options = @{ Distro = 'Test-Guest'; LinuxUser = 'operator'; Repository = '/home/operator/tsw' }
         $calls = [System.Collections.Generic.List[string]]::new()
         $fake = @{
+            Facts = { $calls.Add('Facts'); throw 'unexpected inventory' }
+            Baseline = { $calls.Add('Baseline'); throw 'unexpected baseline' }
             Revision = { $calls.Add('Revision'); 'a' * 40 }
             Session = { $calls.Add('Session'); $true }
             Running = { $calls.Add('Running'); $true }
@@ -55,7 +59,7 @@ Describe 'WSL setup contracts' {
 
     It 'rejects missing and conflicting modes before inspection' {
         (New-TswSetupPlan $options).Code | Should -Be 2
-        $modes = 'DryRun', 'Diagnose', 'Resume', 'Update', 'Repair'
+        $modes = 'DryRun', 'Preflight', 'Diagnose', 'Resume', 'Update', 'Repair'
         foreach ($first in $modes) {
             foreach ($second in $modes) {
                 if ($first -eq $second) { continue }
@@ -169,5 +173,125 @@ Describe 'WSL setup contracts' {
             (Invoke-TswSetupPlan (New-TswSetupPlan $options) $broken).Code | Should -Be 1
         }
         $calls | Should -Not -Contain 'Verify'
+    }
+}
+
+Describe 'Read-only Windows preflight' {
+    BeforeEach {
+        Set-StrictMode -Version Latest
+        $sample = @{
+            OS = 'Windows 11'; Workstation = $true; Build = 22631; Architecture = 'X64'
+            Virtualization = $true; WslVersion = '2.5.1.0'; PendingRestart = $false
+            Features = @{ VirtualMachinePlatform = $true; 'Microsoft-Windows-Subsystem-Linux' = $true }
+            Administrator = $true; CpuThreads = 8; MemoryBytes = 16GB; FreeDiskBytes = 150GB
+            OccupiedTcpPorts = @(1234)
+        }
+        $plan = New-TswSetupPlan @{ Preflight = $true }
+        $calls = [System.Collections.Generic.List[string]]::new()
+        $inventory = @{
+            Baseline = { Get-TswClassicBaseline }
+            Facts = { $calls.Add('inventory'); $sample }
+            Session = { $calls.Add('session') }
+            Running = { $calls.Add('guest') }
+            Verify = { $calls.Add('verify') }
+        }
+    }
+
+    It 'reports the Classic WSL floor without modifying the plan' {
+        $result = Invoke-TswSetupPlan $plan $inventory
+        $result.Code | Should -Be 0
+        $result.Report.Status | Should -Be 'pass'
+        $result.Report.Facts.MemoryBytes | Should -Be 16GB
+        $result.Report.Checks.Count | Should -Be 12
+        $plan.Count | Should -Be 2
+    }
+
+    It 'only suggests consent-bound setup for missing WSL and disabled features' {
+        $sample.WslVersion = $null
+        $sample.Features.VirtualMachinePlatform = $false
+        $result = Invoke-TswSetupPlan $plan $inventory
+        $result.Code | Should -Be 1
+        $result.Report.Status | Should -Be 'blocker'
+        $fixes = @($result.Report.Checks | Where-Object CanEnableWithConsent)
+        $fixes.Count | Should -Be 2
+        $fixes.Remediation | Should -Contain 'wsl.exe --install --no-distribution'
+        ($calls -join '/') | Should -Be 'inventory'
+    }
+
+    It 'never launches the Windows installer stub without a WSL service' {
+        Mock Get-TswWslServices { return }
+        Mock Invoke-TswVersionProbe { throw 'unexpected launch' }
+        Get-TswWslVersion | Should -BeNullOrEmpty
+        Should -Invoke Get-TswWslServices -Times 1 -Exactly
+        Should -Invoke Invoke-TswVersionProbe -Times 0 -Exactly
+    }
+
+    It 'rejects a stale projection before reading host facts' {
+        Mock Get-FileHash { @{ Hash = 'changed' } }
+        $result = Invoke-TswSetupPlan $plan $inventory
+        $result.Code | Should -Be 1
+        $result.Report.Checks[0].Check | Should -Be 'Classic baseline'
+        $calls.Count | Should -Be 0
+    }
+
+    It 'maps firmware and CIM capacity and deduplicates TCP listeners' {
+        $os = @{ Caption = 'Windows 11'; BuildNumber = '22631'; ProductType = 1 }
+        $system = @{ HypervisorPresent = $false; NumberOfLogicalProcessors = 8; TotalPhysicalMemory = 16GB }
+        $cpu = @(@{ VirtualizationFirmwareEnabled = $true; SecondLevelAddressTranslationExtensions = $true })
+        $ports = @([pscustomobject]@{ Port = 443 }, [pscustomobject]@{ Port = 443 })
+        $facts = ConvertTo-TswHostFacts $os $system $cpu $sample.Features '2.5.1.0' $false $true 150GB $ports 'X64'
+        $facts.OccupiedTcpPorts.Count | Should -Be 1
+        $facts.OccupiedTcpPorts[0] | Should -Be 443
+        $facts.Virtualization | Should -BeTrue
+        $facts.CpuThreads | Should -Be 8
+        $facts.MemoryBytes | Should -Be 16GB
+        $facts.FreeDiskBytes | Should -Be 150GB
+    }
+
+    It 'distinguishes an inaccessible service inventory from missing WSL' {
+        Mock Get-TswWslServices { throw 'unavailable' }
+        { Get-TswWslVersion } | Should -Throw
+    }
+
+    It 'allows modern WSL2 without the legacy optional component' {
+        $sample.Features['Microsoft-Windows-Subsystem-Linux'] = $false
+        $result = Invoke-TswSetupPlan $plan $inventory
+        $result.Code | Should -Be 0
+        $result.Report.Status | Should -Be 'warning'
+    }
+
+    It 'blocks <Field> independently' -ForEach @(
+        @{ Field = 'Virtualization'; Value = $false }
+        @{ Field = 'PendingRestart'; Value = $true }
+        @{ Field = 'CpuThreads'; Value = 7 }
+        @{ Field = 'MemoryBytes'; Value = 16GB - 1 }
+        @{ Field = 'FreeDiskBytes'; Value = 150GB - 1 }
+        @{ Field = 'Build'; Value = 19045 }
+        @{ Field = 'Architecture'; Value = 'Arm64' }
+        @{ Field = 'WslVersion'; Value = 'unknown' }
+    ) {
+        $sample[$Field] = $Value
+        $result = Invoke-TswSetupPlan $plan $inventory
+        $result.Code | Should -Be 1
+        $blocked = @($result.Report.Checks | Where-Object Status -eq blocker)
+        $blocked.Count | Should -Be 1
+        $blocked[0].Remediation | Should -Not -BeNullOrEmpty
+        $blocked[0].CanEnableWithConsent | Should -BeFalse
+    }
+
+    It 'warns about ingress ownership and elevation without changing either' {
+        $sample.OccupiedTcpPorts = @(443, 1234)
+        $sample.Administrator = $false
+        $result = Invoke-TswSetupPlan $plan $inventory
+        $result.Code | Should -Be 0
+        $result.Report.Status | Should -Be 'warning'
+        @($result.Report.Checks | Where-Object Status -eq warning).Count | Should -Be 2
+    }
+
+    It 'blocks and redacts failed inventory' {
+        $inventory.Facts = { throw 'private detail' }
+        $result = Invoke-TswSetupPlan $plan $inventory
+        $result.Code | Should -Be 1
+        ($result.Report | ConvertTo-Json -Depth 6) | Should -Not -Match 'private detail'
     }
 }
