@@ -296,7 +296,7 @@ def build_lxc_deployment_services(
     deployment_policy.managed_stack_steps(stack_steps, profile_operation,
         root=project_paths.repository_root, client=portainer_client, runtime=lxc_swarm_runtime,
         repository=compose_repository, backend=backend, swarm=swarm_runtime)
-    bootstrap_steps = () if update_stack_name is not None else (
+    bootstrap_steps: tuple[DeploymentApplyStep, ...] = () if update_stack_name is not None else (
         stack_steps["portainer"],
         EnsurePortainerAdminAccess(
             portainer_admin_client=portainer_admin_client,

@@ -130,7 +130,7 @@ class DesiredManifestV2Tests(unittest.TestCase):
             (manifest.model_copy(update={"unknown": "SECRET"}), catalog),
             (manifest.model_copy(update={"product": bad_product}), catalog),
             (manifest.model_copy(update={"installation_id": "invalid"}), catalog),
-            (InstallationManifest.model_construct(**dict(manifest.model_dump(), host="invalid")), catalog),
+            (InstallationManifest.model_construct(host="invalid", **manifest.model_dump(exclude={"host"})), catalog),
             (manifest.model_copy(update={"requested_services": ("incus", "incus")}), catalog),
             (manifest, catalog.model_copy(update={"schema_version": 2})),
             (manifest, catalog.model_copy(update={"services": (bad_nested,) + catalog.services[1:]})),

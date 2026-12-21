@@ -165,7 +165,7 @@ class ManifestPreviewTests(unittest.TestCase):
             (manifest.model_copy(update={"catalog_version": 2}), catalog),
             (manifest.model_copy(update={"product": bad_product}), catalog),
             (manifest.model_copy(update={"components": (bad_component,) + manifest.components[1:]}), catalog),
-            (InstallationManifest.model_construct(**dict(manifest.model_dump(), host="bad")), catalog),
+            (InstallationManifest.model_construct(host="bad", **manifest.model_dump(exclude={"host"})), catalog),
             (manifest, catalog.model_copy(update={"schema_version": True})),
             (manifest, catalog.model_copy(update={"catalog_version": 2})),
             (manifest, catalog.model_copy(update={"services": (bad_service,) + catalog.services[1:]})),
