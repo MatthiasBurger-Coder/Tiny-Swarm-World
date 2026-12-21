@@ -31,6 +31,7 @@ Cross-references from other parts do not change that ownership.
 * link:{handbook-root}handbook/06-quality-security/audit/documentation-currency-review-20261010.json[documentation-currency-review-20261010.json]
 * link:{handbook-root}handbook/06-quality-security/audit/documentation-currency-review-20261010.md[documentation-currency-review-20261010.md]
 * link:{handbook-root}handbook/06-quality-security/audit/evidence-matrix.md[evidence-matrix.md]
+* link:{handbook-root}handbook/06-quality-security/audit/issue-555-classic-baseline.md[Classic provisioning baseline (ANS-01)]
 * link:{handbook-root}handbook/06-quality-security/audit/findings-register.md[findings-register.md]
 * link:{handbook-root}handbook/06-quality-security/audit/remediation-plan.md[remediation-plan.md]
 
