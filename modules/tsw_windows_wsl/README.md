@@ -5,11 +5,105 @@ Experimental operator tools for a dedicated Ubuntu WSL2 NAT distribution.
 ## Status
 
 Start with the [installation and restart checklist](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md).
-The full Windows installer and bridge remain external to these helpers.
+The [Windows wrapper](../../setup_wsl.ps1) supports preview and host diagnosis.
+Distribution provisioning, bridge installation and live setup remain separate.
 The original Tiny-Swarm-World-WSL commit
 `c794e7fa335da0a54622efb270b4762bd0aa9039` contained only a README.
 For the current manual prerequisites and limits, see the
 [WSL2 installation guide](../../documentation/handbook/03-user-guide/user_guide/installation.adoc#wsl2-installation).
+
+## Windows wrapper
+
+Use PowerShell 7.3 or later from the monorepo root. Select one mode.
+For preview or diagnosis, supply an explicit distribution, a non-root
+Linux account and the absolute guest checkout path under `/home`.
+
+```powershell
+$target = @{
+    Distro = 'TSW-Ubuntu'
+    LinuxUser = 'operator'
+    Repository = '/home/operator/Tiny-Swarm-World'
+}
+./setup_wsl.ps1 @target -DryRun
+./setup_wsl.ps1 @target -Diagnose
+```
+
+| Mode | Contract |
+|---|---|
+| `-DryRun` | Validate input and print the check sequence without inspecting the host or invoking Git or WSL. |
+| `-Diagnose` | Inspect the session, check that the distribution is running, compare checkouts and invoke the existing guest `--check`. |
+| `-Resume` | Exit 3 until #574 reconciles Windows checkpoints with the authoritative Linux journal. Never infer consent to recover. |
+| `-Update` | Exit 3 until #575 supplies a supported source and target pair. |
+| `-Repair` | Exit 3 until #574 supplies an approval-bound recovery plan. |
+
+Exit 0 means the selected preview or verification succeeded. Exit 1 means
+a check failed. Exit 2 means missing, conflicting or invalid planner inputs.
+Exit 3 means the requested lifecycle operation is unavailable. PowerShell
+rejects unknown parameters before the planner runs.
+
+Use trusted, clean Windows and Linux checkouts of the same reviewed commit.
+Run the PowerShell scripts from the Windows-local checkout. Windows can
+classify the WSL network share as remote and block unsigned scripts under
+`RemoteSigned`. Keep the execution policy in place.
+Prepare the guest on ext4 with the editable installation in
+`.tiny-swarm-world/install-venv` and the [reviewed binding](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md)
+in `.tiny-swarm-world/wsl-host-binding`. Keep the selected guest active
+throughout diagnosis. A guest that stops after the running check could
+restart when Windows invokes `wsl.exe`. The wrapper never selects a default
+distribution. It verifies the Windows Git root before reading the revision.
+One guest invocation checks identity, checkout and Python package paths,
+then runs `--check` only if all three checks succeed. The wrapper requires
+exit 0, empty stdout and one successful WSL2 bridge event on stderr.
+After 120 seconds it stops waiting and closes the local client without
+terminating the distribution. Check for an outstanding guest process before
+retrying. This does not qualify a
+deployment, login, Windows trust or reboot.
+
+The root script wires [planning and orchestration](setup_plan.ps1) to
+[Windows, Git, WSL and guest adapters](setup_adapters.ps1). Session inspection
+uses the existing helper without task changes. Keep access and trust actions
+in the separate tools below. Linux owns setup, service orchestration and
+journal recovery. Live handoff belongs to #573. Native Linux does not load
+PowerShell. The [Windows wrapper check](#windows-wrapper-check-for-567)
+covers diagnosis on a prepared guest.
+
+### Merged dispatch check for #567
+
+On 2026-12-21 the dedicated N26 test distribution passed the
+[experimental host check](#experimental-host-verification) at merged revision
+[`dd9293e5`](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/commit/dd9293e5a62b59780a3dc9806a0e0ff6015de933).
+The existing guest entry ran as a non-root user on ext4.
+The check used a temporary archive from the guest's Git repository, the
+existing Python dependencies and the reviewed N26 binding. Temporary import
+paths resolved both core packages to the archive. All 1,187 module files
+matched the commit. The bridge reported 24 mappings without drift at the
+check. Exit 0, empty stdout and one `verify / wsl2 / SUCCESS / bridge_verified`
+event on stderr confirmed the guarded guest dispatch.
+
+Windows blocked a separate session inspection from the WSL network share
+under `RemoteSigned`. The execution policy stayed in place. The temporary
+files were removed and N26 was stopped.
+
+### Windows wrapper check for #567
+
+On 2026-12-21, a Windows-local NTFS checkout and an N26 ext4 checkout
+shared disposable test commit `1d30b828534db5ec0b98f10c8764d568835d6236`
+(tree `cef705046fc576c889c8b99821566308a90b4161`). The commit used
+`dd9293e5` plus the ten reviewed task files. Both worktrees were clean.
+The commit existed only in the temporary test copies.
+
+| Guest state | `-DryRun` | `-Diagnose` |
+|---|---|---|
+| Stopped | 0 | 1 at the running-state check. N26 stayed stopped. |
+| Running | 0 | 0 with the expected commit, 24 bridge mappings and no drift. |
+
+The test reused existing Python dependencies through temporary package
+links and copied only the four verified binding files. It exercised the
+wrapper and guest handoff under `RemoteSigned`. Editable installation,
+provisioning and application availability were outside this check.
+Both temporary checkouts were removed. N26 briefly appeared running
+after termination, then four consecutive observations showed it stopped.
+The cause of that transition is unknown.
 
 ## Run order
 
@@ -27,6 +121,14 @@ in order. Both tools default to inspection. The guest export is public
 material only. No native Linux entry point calls these scripts.
 
 ## Verification
+
+Run the same planner contracts as CI with PowerShell 7.3+ and Pester 5.
+The tests use fake adapters and invoke only preview and rejected modes
+through the entry script. They need no WSL installation.
+
+```powershell
+Invoke-Pester -Path ./modules/tsw_windows_wsl/tests/Setup.Tests.ps1
+```
 
 From the repository root in the selected Linux guest, use the system
 Python with Ubuntu's cryptography package for the access tests. Use

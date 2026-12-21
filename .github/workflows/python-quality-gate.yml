@@ -13,6 +13,22 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  wsl-contracts:
+    name: WSL planner contracts (no live guest)
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Run isolated PowerShell contracts
+        shell: pwsh
+        run: |
+          Import-Module Pester -MinimumVersion 5.0 -ErrorAction Stop
+          $result = Invoke-Pester -Path ./modules/tsw_windows_wsl/tests/Setup.Tests.ps1 -PassThru
+          if ($result.Result -ne 'Passed' -or !$result.PassedCount -or $result.SkippedCount) { exit 1 }
+
   quality:
     name: Locked Python quality gate
     runs-on: ubuntu-latest

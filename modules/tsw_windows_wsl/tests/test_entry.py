@@ -1,10 +1,37 @@
 import io
 import json
+import os
 import unittest
 from contextlib import redirect_stderr
 from unittest.mock import Mock, patch
 
 from modules.tsw_windows_wsl import __main__ as entry, experimental as exp
+
+
+class BindingGuardTests(unittest.TestCase):
+    def test_missing_binding_stops_check_setup_and_recovery_before_windows_or_cli(self):
+        detector = Mock()
+        detector.detect.return_value.environment = exp.HostEnvironmentKind.WSL2
+        detector.detect.return_value.remediation = ()
+        live = ["--live", "--approve-live"]
+        with (
+            patch.dict(os.environ, {"WSL_DISTRO_NAME": "private-guest"}, clear=True),
+            patch.object(exp, "build_host_environment_detector", return_value=detector),
+            patch.object(exp, "WindowsNetworkPreparation") as windows,
+            patch.object(exp, "cli") as cli,
+        ):
+            for args in (["--check"], live, [*live, "--recover"]):
+                with self.subTest(args=args), redirect_stderr(io.StringIO()) as output:
+                    with self.assertRaises(SystemExit) as stop:
+                        entry.main(args)
+                    self.assertEqual(stop.exception.code, 1)
+                    event = json.loads(output.getvalue())
+                    self.assertEqual(event["operation"], "verify")
+                    self.assertEqual(event["reason"], "bridge_unverified")
+                    self.assertNotIn("private-guest", output.getvalue())
+                    self.assertNotIn("TSW_HOST_BINDINGS_PATH", output.getvalue())
+            windows.assert_not_called()
+            cli.assert_not_called()
 
 
 class EntryTests(unittest.TestCase):

@@ -45,6 +45,11 @@ Get-NetTCPConnection -State Listen -LocalPort 80,443 -ErrorAction SilentlyContin
 Get-PSDrive -PSProvider FileSystem
 ```
 
+Run Windows scripts from a trusted local Windows checkout. Under
+`RemoteSigned`, Windows can reject unsigned scripts reached through the WSL
+network share. Keep the policy in place and use the same reviewed revision
+in both checkouts. See the [wrapper modes and exit codes](../../../../modules/tsw_windows_wsl/README.md#windows-wrapper).
+
 Check WSL version 2 and space on the Windows volume backing the guest.
 Record ownership of existing services and rules. One Windows service,
 hosts file and set of loopback ports serve the whole PC. WSL distributions

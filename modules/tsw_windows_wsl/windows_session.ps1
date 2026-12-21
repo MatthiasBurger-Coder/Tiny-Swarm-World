@@ -57,10 +57,10 @@ $config = Join-Path $env:ProgramData 'TinySwarmWorld\WslBridge\bundle\tws-wsl-br
 $bridge = Get-Content -Raw -LiteralPath $config | ConvertFrom-Json
 if ($bridge.distro -cne $Distro -or $bridge.listenAddress -ne '127.0.0.1' -or
     $bridge.hostsAddress -ne '127.0.0.1') { throw 'Bridge target or loopback binding differs' }
-$guests = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' |
-    ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } |
-    Where-Object { $_.DistributionName -ceq $Distro -and $_.Version -eq 2 })
-if ($guests.Count -ne 1) { throw 'Expected one registered WSL2 distribution for this owner' }
+. "$PSScriptRoot/session_registration.ps1"
+$entries = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' |
+    ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath })
+Assert-TswSessionRegistration -Entries $entries -Distro $Distro
 if ($Foreground) {
     if ($existing) { throw 'A managed session task already exists' }
     & $wsl --distribution $Distro --user nobody --cd / --exec /usr/bin/sleep infinity
