@@ -2,12 +2,15 @@
 function New-TswSetupPlan {
     param([hashtable]$Options)
 
-    $modes = @('DryRun', 'Diagnose', 'Resume', 'Update', 'Repair' |
+    $modes = @('DryRun', 'Preflight', 'Diagnose', 'Resume', 'Update', 'Repair' |
         Where-Object { $Options[$_] })
     if ($modes.Count -ne 1) {
         return @{ Code = 2; Message = 'Select exactly one setup mode.' }
     }
     $mode = $modes[0]
+    if ($mode -eq 'Preflight') {
+        return @{ Code = 0; Mode = $mode }
+    }
     if ($mode -in 'Resume', 'Update', 'Repair') {
         $reason = @{
             Resume = 'Resume requires reconciliation with the Linux journal (#574).'
@@ -35,6 +38,19 @@ function Invoke-TswSetupPlan {
     param([hashtable]$Plan, [hashtable]$Adapters)
 
     if ($Plan.Code -ne 0) { return $Plan }
+    if ($Plan.Mode -eq 'Preflight') {
+        $stage = 'Classic baseline'
+        try {
+            $baseline = & $Adapters.Baseline
+            $stage = 'Windows inventory'
+            $facts = & $Adapters.Facts
+            $report = Get-TswHostReport $facts $baseline
+            return @{ Code = [int]($report.Status -eq 'blocker'); Report = $report }
+        } catch {
+            $failure = New-TswFinding $stage $false 'Check the reviewed Classic sources and Windows CIM access, then repeat -Preflight.'
+            return @{ Code = 1; Report = @{ Status = 'blocker'; Facts = $null; Checks = @($failure) } }
+        }
+    }
     if ($Plan.Mode -eq 'DryRun') {
         return @{ Code = 0; Message = "Preview for $($Plan.Distro): inspect session ownership, compare revisions, verify WSL2 and bridge with --check. No changes." }
     }

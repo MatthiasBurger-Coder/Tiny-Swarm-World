@@ -110,6 +110,8 @@ exec "$python" -B -m modules.tsw_windows_wsl --check
 
 function New-TswSetupAdapters {
     return @{
+        Baseline = { Get-TswClassicBaseline }
+        Facts = { Get-TswWindowsFacts }
         Revision = { Get-TswWindowsRevision }
         Session = { param($target)
             & "$PSScriptRoot/windows_session.ps1" -Distro $target.Distro | Out-Null
