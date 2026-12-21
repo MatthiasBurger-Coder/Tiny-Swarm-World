@@ -10,6 +10,11 @@ endif::[]
 [[first-response]]
 == First Response For Operators
 
+For WSL2, use the
+link:{user-reference-prefix}handbook/04-operations/manuals/wsl2-service-access.md#3-locate-the-failed-hop[Windows-to-guest diagnosis]
+to separate the bridge target, Incus listener, TLS trust, revocation
+and service readiness before changing any host settings.
+
 Start in the repository root with the same Python environment, service profile
 and configuration used by the failing run. Preserve its evidence directory.
 

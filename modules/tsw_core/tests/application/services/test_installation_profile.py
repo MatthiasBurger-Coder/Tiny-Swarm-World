@@ -5,7 +5,7 @@ import hashlib
 import json
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 from modules.tsw_core.tests.domain.lifecycle.test_profile_lifecycle import admitted_fixture, intent_fixture
 from modules.tsw_core.tests.infrastructure.adapters.lifecycle.test_installation_operation_lock import FakeInstallationLock
@@ -68,7 +68,7 @@ class Runtime:
             preservation_sha256=s['preservation'], base_profiles_sha256=s['base'],
             profile_state=s['profile'], instance_state=s['instance'],
             effective_routes_match=s['profile'] == 'exact' and s['instance'] in {'stopped', 'running'},
-            forbidden_listener=s['forbidden'],
+            forbidden_listener=s['forbidden'], recovery_sha256=s.get('recovery'),
             listeners_match=s['instance'] == 'running' and s.get('listeners_ready', True),
             listeners_clear=s['instance'] != 'running', observation_sha256=sha, instance_uuid=s['uuid'], workers=tuple(
                 WorkerObservation(worker.node_name, s.get('workers', {}).get(worker.node_name, {}).get('state', 'absent'),
@@ -128,6 +128,46 @@ class ProfileLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     async def run_profile(self, **kwargs):
         return await self.service.run(self.intent, consent=CONSENT, **kwargs)
+
+    async def test_explicit_recovery_rechecks_live_identity_without_repeating_effects(self):
+        self.runtime.state['recovery'] = 'a' * 64
+        before = await self.run_profile()
+        calls = self.runtime.calls.copy()
+        self.runtime.state['pid'] = 42
+        after = await self.run_profile(recovery=True)
+        self.assertNotEqual(before.observation_sha256, after.observation_sha256)
+        self.assertEqual(after.recovery_sha256, before.recovery_sha256)
+        self.assertEqual(self.runtime.calls, calls)
+
+    async def test_process_turnover_between_recovery_reads_blocks_rebinding(self):
+        self.runtime.state['recovery'] = 'a' * 64
+        before = await self.run_profile()
+        snapshots = []
+        for pid in (42, 43):
+            self.runtime.state['pid'] = pid
+            snapshots.append(await self.runtime.inspect(self.intent))
+        self.runtime.inspect = AsyncMock(side_effect=snapshots)
+        with self.assertRaisesRegex(LifecycleStateError, 'observation_changed'):
+            await self.run_profile(recovery=True)
+        self.assertIs(self.journal.current, before)
+
+    async def test_recovery_refuses_legacy_drift_or_incomplete_proof_before_journal_write(self):
+        for change in ({'pid': 42}, {'recovery': 'b' * 64}, {'listeners_ready': False},
+                       {'uuid': '22222222-2222-2222-2222-222222222222'}, {'forbidden': True}):
+            with self.subTest(change=change):
+                self.setUp()
+                if 'pid' not in change:
+                    self.runtime.state['recovery'] = 'a' * 64
+                before = await self.run_profile()
+                self.assertEqual('recovery_sha256' in before.model_dump(), 'pid' not in change)
+                calls = self.runtime.calls.copy()
+                self.runtime.state.update(change)
+                with self.assertRaises(LifecycleStateError) as failure:
+                    await self.run_profile(recovery=True)
+                if 'pid' in change:
+                    self.assertEqual(failure.exception.failure.cause, 'observation_changed')
+                self.assertIs(self.journal.current, before)
+                self.assertEqual(self.runtime.calls, calls)
 
     async def test_exact_sequence_and_durable_stage_before_each_effect(self):
         result = await self.run_profile()
@@ -351,6 +391,14 @@ class SelectedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.runtime, self.journal, self.lock = Runtime(), Journal(), FakeInstallationLock()
         self.service = InstallationProfileService(SimpleNamespace(load=admitted_fixture), self.runtime,
             self.journal, SimpleNamespace(load=lambda: SimpleNamespace(manifest=None)), self.lock)
+
+    async def test_restart_requires_every_checkpoint_worker_even_with_matching_recovery_digest(self):
+        self.runtime.state['recovery'] = 'a' * 64
+        before = await self.service.run(self.intent, consent=CONSENT)
+        self.runtime.state['pid'] = 42
+        with self.assertRaisesRegex(LifecycleStateError, 'Every selected worker'):
+            await self.service.run(self.intent, consent=CONSENT, recovery=True)
+        self.assertIs(self.journal.current, before)
 
     async def test_resume_verifies_prior_worker_without_changing_pending_worker_checkpoint(self):
         from tiny_swarm_world.application.services.profile_setup import ensure_worker

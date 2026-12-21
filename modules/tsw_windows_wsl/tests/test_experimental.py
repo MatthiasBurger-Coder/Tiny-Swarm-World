@@ -1,0 +1,111 @@
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+from modules.tsw_windows_wsl import experimental as exp
+from tiny_swarm_world.infrastructure import composition_platform
+
+
+class ExperimentalTests(unittest.TestCase):
+    def test_setup_and_recovery_export_only_missing_traefik_names(self):
+        from tiny_swarm_world.domain.configuration.configuration_contract import TRAEFIK_SECRET_NAME_DEFAULTS
+
+        cert = "TSW_TRAEFIK_TLS_CERT_SECRET_NAME"
+        initial = {cert: "operator_cert", "TSW_TRAEFIK_TLS_KEY_SECRET_NAME": ""}
+        expected = {**TRAEFIK_SECRET_NAME_DEFAULTS, cert: initial[cert]}
+
+        def verify_exports(command):
+            self.assertEqual(dict(os.environ), expected)
+            raise SystemExit(1)
+
+        with patch.dict(os.environ, initial, clear=True), patch.object(exp, "cli", side_effect=verify_exports):
+            for recovery in ([], ["--recover"]):
+                with self.assertRaises(SystemExit):
+                    exp.main(["--live", "--approve-live", *recovery])
+                self.assertEqual(dict(os.environ), initial)
+
+    def test_explicit_consent_and_scoped_dispatch(self):
+        baseline = exp.setup_host_factory.get()
+        self.assertIsNone(baseline)
+        with patch.object(exp, "cli") as cli:
+            for args in ([], ["--live"], ["--approve-live"], ["--live", "--approve-live", "cleanup"]):
+                with self.assertRaises(SystemExit):
+                    exp.main(args)
+            cli.assert_not_called()
+            for recovery in ([], ["--recover"]):
+                def check(command):
+                    self.assertIs(exp.setup_host_factory.get(), exp.experimental_host)
+                    self.assertEqual(command, ["setup", "run", "--live", "--approve-live",
+                                               *recovery, "--service-profile", "service-access"])
+                    raise SystemExit(1)
+
+                cli.side_effect = check
+                with self.assertRaises(SystemExit):
+                    exp.main(["--live", "--approve-live", *recovery])
+                self.assertIs(exp.setup_host_factory.get(), baseline)
+
+    def test_default_and_experimental_bindings_are_disjoint(self):
+        consent = exp.LiveConsent(True, confirmed=True)
+        default = composition_platform.build_host_preparation_service(consent)
+        self.assertEqual(set(default.adapters), {exp.HostEnvironmentKind.NATIVE_LINUX})
+        detector = Mock()
+        detector.detect.return_value.remediation = ()
+        with patch.object(exp, "build_host_environment_detector", return_value=detector), \
+                patch.object(exp, "inspect_bridge", side_effect=[True, False]) as inspect:
+            service = exp.experimental_host(consent)
+            for kind in (exp.HostEnvironmentKind.NATIVE_LINUX, exp.HostEnvironmentKind.UNKNOWN_UNSUPPORTED):
+                detector.detect.return_value.environment = kind
+                self.assertFalse(service.prepare().succeeded)
+            detector.detect.return_value.environment = exp.HostEnvironmentKind.WSL2
+            self.assertFalse(exp.experimental_host(exp.LiveConsent(False)).prepare().succeeded)
+            self.assertFalse(service.cleanup().succeeded)
+            inspect.assert_not_called()
+            self.assertTrue(service.prepare().succeeded)
+            self.assertFalse(service.verify().succeeded)
+            self.assertEqual(inspect.call_count, 2)
+
+    def test_inventory_must_match(self):
+        state = dict(ownership="owned", action=None, blockers=[], distro="guest", observed_address="10.0.0.2",
+                     bridge_ready=True, routing_ready=True, agent_ready=True)
+        self.assertTrue(exp.ready(state, "guest", "10.0.0.2"))
+        for key, value in dict(ownership="foreign", action="refresh", blockers=["collision"], distro="other",
+                               observed_address="10.0.0.3", agent_ready=False, routing_ready=False).items():
+            self.assertFalse(exp.ready({**state, key: value}, "guest", "10.0.0.2"))
+
+    def test_stale_heartbeat_is_rejected(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "state.json"
+            path.write_text(json.dumps(dict(generatedAt="2000-01-01T00:00:00Z", wslIp="10.0.0.2")))
+            status = exp.windows_wsl_bridge_status(
+                root, exp.PORTS, state_path=path, current_wsl_ipv4=lambda: "10.0.0.2",
+                reconcile_retry_attempts=0,
+            )
+            self.assertFalse(status.prepared)
+            self.assertEqual(status.reason, "state_stale_by_age")
+
+    def test_inventory_failure_cannot_trigger_mutation_or_leak_details(self):
+        with patch.object(exp, "inspect_bridge", side_effect=OSError("private detail")), \
+                patch.object(exp.WindowsNetworkPreparation, "apply") as apply:
+            adapter = exp.ExperimentalHost()
+            for result in (adapter.prepare(), adapter.verify(), adapter.cleanup()):
+                self.assertEqual(result.status, exp.HostPreparationStatus.BLOCKED)
+                self.assertFalse(result.changed)
+                self.assertNotIn("private detail", result.message)
+            apply.assert_not_called()
+
+    def test_hash_shape_alone_does_not_authorize_bundle(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / exp.CONFIG).write_text(json.dumps(exp.expected_config("guest")))
+            (root / "script").write_bytes(b"reviewed")
+            hashes = {p.name: exp.digest(p).upper() for p in root.iterdir()}
+            with patch.object(exp, "FILES", {"script": exp.digest(root / "script")}):
+                self.assertTrue(exp.bundle_matches(root, "guest", hashes))
+                self.assertFalse(exp.bundle_matches(root, "wrong", hashes))
+                self.assertFalse(exp.bundle_matches(root, "guest", {**hashes, "script": "A" * 64}))
+                (root / "script").write_bytes(b"changed")
+                self.assertFalse(exp.bundle_matches(root, "guest", hashes))

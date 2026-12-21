@@ -5,12 +5,18 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError, ManifestRepository
+from tiny_swarm_world.application.ports.operation_result import OperationError, OperationFailure
 from tiny_swarm_world.application.ports.lifecycle.installation_profile import (
     InstallationLease, InstallationOperationLock, ProfileCapabilityRepository,
     ProfileLifecycleJournal, ProfileLifecycleRuntime, installation_operation,
 )
 from tiny_swarm_world.domain.lifecycle.profile_lifecycle import ManagerCreateIntent, ProfileCapabilityMatrix, ProfileLifecycleCheckpoint
 from tiny_swarm_world.domain.preflight import LiveConsent
+
+
+class ProfileObservationChanged(OperationError, LifecycleStateError):
+    def __init__(self):
+        super().__init__(OperationFailure.for_cause('platform.apply', 'platform', 'observation_changed'))
 
 
 class InstallationProfileService:
@@ -116,6 +122,9 @@ async def admit(service, intent, matrix, lease, recovery):
                             and lease.operation_id == intent.profile.operation_id)
         if not recovery and not previous.settled and not same_setup_phase:
             raise LifecycleStateError('Resume the exact original profile checkpoint explicitly.')
+        if (recovery and previous.previous_stage == 'completed' and not previous.installation_committed
+                and previous.pending_action is None):
+            return await reconcile_completed(service, previous, matrix, lease)
         return previous
     if recovery:
         raise LifecycleStateError('No original profile checkpoint is available for recovery.')
@@ -128,6 +137,22 @@ async def admit(service, intent, matrix, lease, recovery):
     return checkpoint
 
 
+async def reconcile_completed(service, checkpoint, matrix, lease):
+    """Rebind only proven resource identity under the exclusive recovery lease."""
+    from tiny_swarm_world.application.services.profile_setup import require_workers_running
+    observed = await observe(service, checkpoint.intent, matrix)
+    if observed.observation_sha256 == checkpoint.observation_sha256:
+        return checkpoint
+    if (checkpoint.recovery_sha256 is None or observed.recovery_sha256 != checkpoint.recovery_sha256
+            or observed.instance_uuid != checkpoint.instance_uuid):
+        raise ProfileObservationChanged()
+    require_running(observed)
+    require_workers_running(checkpoint, observed)
+    if await observe(service, checkpoint.intent, matrix) != observed:
+        raise ProfileObservationChanged()
+    return record(service, checkpoint, lease, observation_sha256=observed.observation_sha256)
+
+
 def record(service, checkpoint, lease, **changes):
     payload = checkpoint.model_dump()
     payload.update(changes, generation=checkpoint.generation + 1)
@@ -138,6 +163,7 @@ def record(service, checkpoint, lease, **changes):
 
 def stage(service, checkpoint, lease, name, observed):
     return record(service, checkpoint, lease, stage=name, previous_stage=name,
+                  recovery_sha256=observed.recovery_sha256 if name == 'completed' else None,
                   observation_sha256=observed.observation_sha256, pending_action=None, pending_node=None,
                   instance_uuid=observed.instance_uuid or checkpoint.instance_uuid)
 

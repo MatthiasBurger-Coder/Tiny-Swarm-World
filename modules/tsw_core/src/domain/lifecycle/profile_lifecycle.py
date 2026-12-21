@@ -133,6 +133,7 @@ class ProfileLifecycleCheckpoint(Contract):
                             'instance-started', 'completed', 'cleaned'] = 'intent'
     generation: Annotated[int, Field(ge=0)] = 0
     observation_sha256: SHA256
+    recovery_sha256: SHA256 | None = None
     installation_committed: bool = False
     installation_manifest_sha256: SHA256 | None = None
     instance_uuid: Annotated[str, Field(pattern=r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')] | None = None
@@ -145,6 +146,8 @@ class ProfileLifecycleCheckpoint(Contract):
     @model_serializer(mode='wrap')
     def original_checkpoint_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
         result = handler(self)
+        if self.recovery_sha256 is None:
+            result.pop('recovery_sha256', None)
         if self.installation_manifest_sha256 is None:
             result.pop('installation_manifest_sha256', None)
         return result
