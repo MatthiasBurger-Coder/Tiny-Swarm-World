@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from uuid import uuid4
 
 from tiny_swarm_world.__main__ import cli
 from tiny_swarm_world.application.ports.host import PortHostPreparation
@@ -132,10 +133,41 @@ class ExperimentalHost(PortHostPreparation):
         )
 
 
+class WslHostService(HostPreparationService):
+    """Report the actual dispatch outcome without inventory or exception text."""
+
+    def __init__(self, consent: LiveConsent):
+        super().__init__(build_host_environment_detector(), {
+            HostEnvironmentKind.WSL2: HostPreparationAdapterFactory(ExperimentalHost),
+        }, consent)
+        self.check_id = uuid4().hex
+
+    def prepare(self) -> HostPreparationResult:
+        return self._reported("prepare", super().prepare)
+
+    def verify(self) -> HostPreparationResult:
+        return self._reported("verify", super().verify)
+
+    def _reported(self, operation, run) -> HostPreparationResult:
+        try:
+            result = run()
+        except Exception:
+            result = HostPreparationResult(operation, "unknown", HostPreparationStatus.BLOCKED,
+                                           "Host dispatch failed.", evidence={"reason": "dispatch_error"})
+        reason = result.evidence.get("reason")
+        if reason not in ("live_consent_missing", "dispatch_error"):
+            if result.host_environment != HostEnvironmentKind.WSL2.value:
+                reason = "unsupported_host"
+            else:
+                reason = "bridge_verified" if result.succeeded else "bridge_unverified"
+        print(json.dumps(dict(check_id=self.check_id, operation=operation,
+                              environment=result.host_environment, status=result.status.value,
+                              reason=reason)), file=sys.stderr, flush=True)
+        return result
+
+
 def experimental_host(consent: LiveConsent) -> HostPreparationService:
-    return HostPreparationService(build_host_environment_detector(), {
-        HostEnvironmentKind.WSL2: HostPreparationAdapterFactory(ExperimentalHost),
-    }, consent)
+    return WslHostService(consent)
 
 
 def main(argv: list[str]) -> None:
