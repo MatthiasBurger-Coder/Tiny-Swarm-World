@@ -28,6 +28,54 @@ step runs a privileged helper from that checkout. Its systemd services
 persist across guest restarts. The Windows check invokes the selected
 guest after checking that it is running. Keep it active throughout.
 
+## Staged installation draft
+
+Experimental [#573](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/573)
+procedure for #580. Windows qualification remains open. Choose this wrapper
+or the equivalent manual steps below. Run each Linux stage only once.
+
+In PowerShell 7.3+, select the operator and the exact checkout staged in
+step 1. Only the Windows preview works before the distribution exists.
+
+```powershell
+$target = @{
+    Distro = 'TSW-Ubuntu'
+    LinuxUser = 'tswoperator'
+    Repository = '/home/tswoperator/Tiny-Swarm-World'
+}
+./setup_wsl.ps1 @target -DryRun
+```
+
+Complete inventory, workspace staging and the binding procedure in step 2
+through `--prepare-binding --apply`. Keep the selected guest running.
+From the clean Windows checkout at the same reviewed commit, run
+`./setup_wsl.ps1 @target -PreviewLinux`. Inspect any missing prerequisites.
+Resolve ownership or path errors before proceeding. After approval, run
+`./setup_wsl.ps1 @target -PrepareLinux`. Authenticate at the Linux sudo
+prompt and review each Linux package, Incus and bridge request. After a
+group change, sign in again and repeat the preview. After a Windows reboot,
+repeat Windows preflight and check the guest and session before continuing.
+
+Confirm the editable environment, image, bridge and protected configuration
+from step 2. A new WSL process cannot inherit exports from another Bash
+session. Use the operator's private `.tiny-swarm-world/local/live-installation.env`
+for supported credential settings. Keep secrets out of arguments and logs.
+If the deployment requires extra session-only approvals or overrides,
+use the reviewed manual procedure instead. For a prepared guest run
+
+```powershell
+./setup_wsl.ps1 @target -Install
+```
+
+Review the service-access preflight and installer dry run. Type `yes` only
+to authorize live deployment. Refusal exits 130. The WSL entry checks the
+bridge again before setup. On failure retain the original state and follow
+[recovery](#7-recovery-and-rollback). The wrapper never requests recovery.
+After success check HTTPS on Windows loopback port 443 and complete step 6.
+For a rerun, review ownership and repeat the same command at the same revision.
+Record both commits, UTC time, stage commands, exit codes and sanitized
+verification events. A zero exit alone does not qualify service access.
+
 ## 1. Inventory
 
 Before creating a guest, run `./setup_wsl.ps1 -Preflight` from the reviewed

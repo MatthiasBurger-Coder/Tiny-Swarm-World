@@ -7,7 +7,7 @@ Experimental operator tools for a dedicated Ubuntu WSL2 NAT distribution.
 Start with the [installation and restart checklist](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md).
 The [Windows wrapper](../../setup_wsl.ps1) supports preview, host diagnosis
 and approved resource settings, feature changes and dedicated Ubuntu import.
-Bridge installation and live deployment remain separate.
+Linux preparation and experimental deployment use separate interactive stages.
 The original Tiny-Swarm-World-WSL commit
 `c794e7fa335da0a54622efb270b4762bd0aa9039` contained only a README.
 For the current manual prerequisites and limits, see the
@@ -37,12 +37,16 @@ $target = @{
 | `-EnableFeatures` | With `-ApproveFeatures`, request one missing prerequisite and return to preflight. |
 | `-Provision` | With `-ApproveProvision`, import or verify the dedicated guest using the current feasible allocation. |
 | `-DryRun` | Validate input and print the check sequence without inspecting the host or invoking Git or WSL. |
+| `-PreviewLinux` | Preview Linux prerequisites in the running, staged guest with the reviewed binding. |
+| `-PrepareLinux` | Run Linux preparation with its own approvals. Review the preview first. |
+| `-Install` | Require diagnosis, Linux preflight, installer preview and explicit confirmation before WSL setup. |
 | `-Diagnose` | Inspect the session, check that the distribution is running, compare checkouts and invoke the existing guest `--check`. |
 | `-Resume` | Exit 3 until #574 reconciles Windows checkpoints with the authoritative Linux journal. Never infer consent to recover. |
 | `-Update` | Exit 3 until #575 supplies a supported source and target pair. |
 | `-Repair` | Exit 3 until #574 supplies an approval-bound recovery plan. |
 
-Exit 0 means the selected preview or verification succeeded. Exit 1 means
+Linux stages forward the guest exit code, including 130 for declined deployment.
+For wrapper checks, exit 0 means the selected check succeeded. Exit 1 means
 a check failed. Exit 2 means missing, conflicting or invalid planner inputs.
 Exit 3 means the requested lifecycle operation is unavailable. PowerShell
 rejects unknown parameters before the planner runs.
@@ -60,7 +64,8 @@ restart when Windows invokes `wsl.exe`. The wrapper never selects a default
 distribution. It verifies the Windows Git root before reading the revision.
 One guest invocation checks identity, checkout and Python package paths,
 then runs `--check` only if all three checks succeed. The wrapper requires
-exit 0, empty stdout and one successful WSL2 bridge event on stderr.
+exit 0, empty stdout and one successful WSL2 bridge event on stderr
+matching the current request ID.
 After 120 seconds it stops waiting and closes the local client without
 terminating the distribution. Check for an outstanding guest process before
 retrying. This does not qualify a
@@ -70,7 +75,8 @@ The root script wires [planning and orchestration](setup_plan.ps1) to
 [Windows, Git, WSL and guest adapters](setup_adapters.ps1). Session inspection
 uses the existing helper without task changes. Keep access and trust actions
 in the separate tools below. Linux owns setup, service orchestration and
-journal recovery. Live handoff belongs to #573. Native Linux does not load
+journal recovery. See the [staged installation draft](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md#staged-installation-draft).
+Native Linux does not load
 PowerShell. The [Windows wrapper check](#windows-wrapper-check-for-567)
 covers diagnosis on a prepared guest.
 
@@ -271,7 +277,7 @@ the project environment for the experimental entry tests.
 
 ```bash
 /opt/tsw-wsl-access-1/bin/python3 -B -m unittest modules.tsw_windows_wsl.tests.test_wsl_access modules.tsw_windows_wsl.tests.test_access_runtime
-.tiny-swarm-world/install-venv/bin/python -B -m unittest modules.tsw_windows_wsl.tests.test_experimental modules.tsw_windows_wsl.tests.test_entry
+.tiny-swarm-world/install-venv/bin/python -B -m unittest modules.tsw_windows_wsl.tests.test_experimental modules.tsw_windows_wsl.tests.test_entry modules.tsw_windows_wsl.tests.test_stages
 ```
 
 Check for skipped tests when the cryptography dependency is missing.

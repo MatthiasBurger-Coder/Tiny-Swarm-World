@@ -1,4 +1,5 @@
 """Qualify the WSL2 operator workspace before Linux package preparation."""
+from importlib.util import find_spec
 import os
 from pathlib import Path
 import pwd
@@ -88,6 +89,15 @@ def check_tls(path):
         path = path.parent
     directory(path)
     probe(path)
+
+
+def verify_packages():
+    for package, directory_name in (("tiny_swarm_world", "modules/tsw_core/src"),
+                                    ("tsw_core", "modules/tsw_core"),
+                                    ("modules.tsw_windows_wsl", "modules/tsw_windows_wsl")):
+        spec = find_spec(package)
+        expected = Path.cwd() / directory_name / "__init__.py"
+        require(spec and spec.origin and Path(spec.origin).resolve() == expected, "Unexpected package origin")
 
 
 def verify_checkout(root, revision):

@@ -49,6 +49,26 @@ class EntryTests(unittest.TestCase):
     def events(self):
         return [json.loads(line) for line in self.output.getvalue().splitlines()]
 
+    def test_foreign_package_blocks_wrapper_check_setup_and_recovery(self):
+        with (
+            patch.dict(os.environ, TSW_REPOSITORY_ROOT="/home/operator/Tiny Swarm World"),
+            patch.object(entry.workspace, "find_spec", return_value=Mock(origin="/foreign/__init__.py")),
+        ):
+            live = ["--live", "--approve-live"]
+            for args in (["--check"], live, [*live, "--recover"]):
+                with self.assertRaisesRegex(ValueError, "Unexpected package origin"):
+                    entry.main(args)
+        self.inspect.assert_not_called()
+        self.cli.assert_not_called()
+
+    def test_only_read_only_check_echoes_wrapper_challenge(self):
+        challenge = "a" * 32
+        with patch.dict(os.environ, TSW_WSL_CHECK_ID=challenge):
+            entry.main(["--check"])
+            entry.main(["--live", "--approve-live"])
+        self.assertEqual(self.events()[0]["check_id"], challenge)
+        self.assertNotEqual(self.events()[1]["check_id"], challenge)
+
     def test_check_is_read_only(self):
         entry.main(["--check"])
         self.cli.assert_not_called()

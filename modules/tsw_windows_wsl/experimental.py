@@ -176,7 +176,7 @@ class WslHostService(HostPreparationService):
         return result
 
 
-def experimental_host(consent: LiveConsent) -> HostPreparationService:
+def experimental_host(consent: LiveConsent) -> WslHostService:
     return WslHostService(consent)
 
 

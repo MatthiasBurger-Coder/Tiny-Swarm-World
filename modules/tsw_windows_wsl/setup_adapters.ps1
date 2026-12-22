@@ -23,7 +23,7 @@ function Test-TswRunningGuest($Target) {
     return @($names | ForEach-Object { ($_ -replace '\x00', '').Trim() }) -ccontains $Target.Distro
 }
 
-function Test-TswVerificationEvent([string]$Line) {
+function Test-TswVerificationEvent([string]$Line, [string]$ExpectedId) {
     $document = $null
     try {
         # PowerShell member enumeration can make a single-item array look like an event.
@@ -37,6 +37,7 @@ function Test-TswVerificationEvent([string]$Line) {
             $record.Add($field.Name, $field.Value.GetString())
         }
         return $record.Count -eq 5 -and $record.check_id -cmatch '^[a-f0-9]{32}\z' -and
+            (!$ExpectedId -or $record.check_id -ceq $ExpectedId) -and
             $record.operation -ceq 'verify' -and $record.environment -ceq 'wsl2' -and
             $record.status -ceq 'SUCCESS' -and $record.reason -ceq 'bridge_verified'
     } catch {
@@ -78,7 +79,7 @@ function Invoke-TswGuestProcess(
     }
 }
 
-function Test-TswGuestCheckout($Target, $Revision) {
+function Get-TswGuestArguments($Target, $Revision, $Action, $CheckId) {
     # Keep identity, checkout and host checks in one guest invocation.
     $probe = @'
 set -eu
@@ -92,26 +93,47 @@ test "$(/usr/bin/git rev-parse --show-toplevel)" = "$3"
 test "$(/usr/bin/git rev-parse --verify HEAD)" = "$4"
 dirty=$(/usr/bin/git --no-optional-locks status --porcelain --untracked-files=normal)
 test -z "$dirty"
-unset TSW_INFRA_ROOT PYTHONHOME
+unset TSW_INFRA_ROOT PYTHONHOME TSW_NATIVE_LINUX_VENV
 export PYTHONPATH=. PYTHONNOUSERSITE=1
-python=.tiny-swarm-world/install-venv/bin/python
-"$python" -B - <<'PY'
-from importlib.util import find_spec
-from pathlib import Path
-for package, directory in (("tiny_swarm_world", "modules/tsw_core/src"),
-                           ("tsw_core", "modules/tsw_core"),
-                           ("modules.tsw_windows_wsl", "modules/tsw_windows_wsl")):
-    if Path(find_spec(package).origin).resolve() != Path.cwd() / directory / "__init__.py":
-        raise SystemExit(1)
-PY
 export TSW_HOST_BINDINGS_PATH="$PWD/.tiny-swarm-world/wsl-host-binding/host-bindings.json"
 export TSW_REPOSITORY_ROOT="$PWD"
+export TSW_LXC_PROXY_LISTEN_ADDRESS=127.0.0.1
+if [ "$5" != Check ] && [ "$5" != Install ]; then
+    exec /usr/bin/python3 -B -S -m modules.tsw_windows_wsl.stages "$5" "$4"
+fi
+python=.tiny-swarm-world/install-venv/bin/python
+if [ "$5" = Install ]; then
+    exec "$python" -B -m modules.tsw_windows_wsl.stages Install "$4"
+fi
+export TSW_WSL_CHECK_ID="$6"
 exec "$python" -B -m modules.tsw_windows_wsl --check
 '@
     $wslArgs = @('--distribution', $Target.Distro, '--user', $Target.LinuxUser,
         '--cd', $Target.Repository, '--exec', '/bin/sh', '-c', ($probe -replace "`r", ''),
-        'tsw-check', $Target.Distro, $Target.LinuxUser, $Target.Repository, $Revision)
-    return Test-TswVerificationEvent (Invoke-TswGuestProcess -Arguments $wslArgs)
+        'tsw-check', $Target.Distro, $Target.LinuxUser, $Target.Repository, $Revision, $Action, $CheckId)
+    return $wslArgs
+}
+
+function Test-TswGuestCheckout($Target, $Revision) {
+    $id = [guid]::NewGuid().ToString('N')
+    $wslArgs = Get-TswGuestArguments $Target $Revision Check $id
+    return Test-TswVerificationEvent (Invoke-TswGuestProcess -Arguments $wslArgs) $id
+}
+
+function Invoke-TswLinuxStage($Target, $Revision) {
+    # Inherit the console for Linux prompts. Never pipe credentials or capture installer output.
+    $start = [Diagnostics.ProcessStartInfo]::new("$env:SystemRoot/System32/wsl.exe")
+    $start.UseShellExecute = $false
+    foreach ($arg in (Get-TswGuestArguments $Target $Revision $Target.Mode '-')) {
+        $start.ArgumentList.Add($arg)
+    }
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $process.WaitForExit()
+        return $process.ExitCode
+    } finally {
+        $process.Dispose()
+    }
 }
 
 function New-TswSetupAdapters {
@@ -137,5 +159,6 @@ function New-TswSetupAdapters {
         }
         Running = { param($target) Test-TswRunningGuest $target }
         Verify = { param($target, $pin) Test-TswGuestCheckout $target $pin }
+        Linux = { param($target, $pin) Invoke-TswLinuxStage $target $pin }
     }
 }

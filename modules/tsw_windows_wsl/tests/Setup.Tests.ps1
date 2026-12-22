@@ -72,7 +72,8 @@ Describe 'WSL setup contracts' {
 
     It 'rejects missing and conflicting modes before inspection' {
         (New-TswSetupPlan $options).Code | Should -Be 2
-        $modes = 'DryRun', 'Preflight', 'PlanResources', 'EnableFeatures', 'Provision', 'Diagnose', 'Resume', 'Update', 'Repair'
+        $modes = 'DryRun', 'PreviewLinux', 'PrepareLinux', 'Install', 'Preflight', 'PlanResources',
+            'EnableFeatures', 'Provision', 'Diagnose', 'Resume', 'Update', 'Repair'
         foreach ($first in $modes) {
             foreach ($second in $modes) {
                 if ($first -eq $second) { continue }
@@ -111,6 +112,7 @@ Describe 'WSL setup contracts' {
         }
         $json = ConvertTo-Json $record -Compress
         Test-TswVerificationEvent $json | Should -BeTrue
+        Test-TswVerificationEvent $json ('a' * 32) | Should -BeFalse
         foreach ($invalid in 'garbage', "[$json]", "[$json,$json]", $json.Replace('wsl2', 'native_linux'),
                  $json.Replace('"status":', '"status":"BLOCKED","status":'),
                  $json.Replace('bridge_verified', 'bridge_unverified'), $json.Replace('SUCCESS', 'BLOCKED'),
@@ -156,13 +158,46 @@ Describe 'WSL setup contracts' {
         Mock Invoke-TswGuestProcess {
             ($Arguments[0..8] -join ' ') | Should -BeExactly '--distribution Test-Guest --user operator --cd /home/operator/tsw --exec /bin/sh -c'
             ($Arguments[10..14] -join ' ') | Should -BeExactly "tsw-check Test-Guest operator /home/operator/tsw $('a' * 40)"
-            $Arguments[9] | Should -Match '(?s)set -eu.*rev-parse --verify HEAD.*find_spec.*modules\.tsw_windows_wsl --check'
+            $Arguments[9] | Should -Match '(?s)set -eu.*rev-parse --verify HEAD.*TSW_WSL_CHECK_ID.*modules\.tsw_windows_wsl --check'
             $Arguments[9] | Should -Match 'uid=\$\(/usr/bin/id -u\)\ntest "\$uid" -gt 0'
             $Arguments[9] | Should -Not -Match 'Test-Guest|/home/operator/tsw'
-            return '{"check_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","operation":"verify","status":"SUCCESS","environment":"wsl2","reason":"bridge_verified"}'
+            $Arguments[15] | Should -BeExactly 'Check'
+            return '{"check_id":"ID","operation":"verify","status":"SUCCESS","environment":"wsl2","reason":"bridge_verified"}'.Replace('ID', $Arguments[16])
         }
         Test-TswGuestCheckout $options ('a' * 40) | Should -BeTrue
         Should -Invoke Invoke-TswGuestProcess -Times 1 -Exactly
+    }
+
+    It 'passes a spaced checkout as data and binds the staged manifest' {
+        $options.Repository = '/home/operator/Tiny Swarm World'
+        $options.Install = $true
+        $plan = New-TswSetupPlan $options
+        $plan.Code | Should -Be 0
+        $arguments = Get-TswGuestArguments $plan ('a' * 40) Install '-'
+        $arguments[5] | Should -BeExactly $options.Repository
+        $arguments[13] | Should -BeExactly $options.Repository
+        $arguments[9] | Should -Not -Match 'Tiny Swarm World'
+        $arguments[9] | Should -Match 'TSW_HOST_BINDINGS_PATH=.*wsl-host-binding/host-bindings.json'
+    }
+
+    It 'allows preparation before bridge creation and preserves Linux exit codes' {
+        $fake.Linux = { param($target, $pin) $calls.Add($target.Mode); 17 }
+        foreach ($mode in 'PreviewLinux', 'PrepareLinux', 'Install') {
+            $calls.Clear()
+            $request = $options.Clone()
+            $request[$mode] = $true
+            (Invoke-TswSetupPlan (New-TswSetupPlan $request) $fake).Code | Should -Be 17
+            $prefix = if ($mode -eq 'Install') { 'Revision/Session/Running/Verify' } else { 'Revision/Running' }
+            ($calls -join '/') | Should -BeExactly "$prefix/$mode"
+        }
+    }
+
+    It 'never starts the installer on a failed verification' {
+        $options.Install = $true
+        $fake.Verify = { $false }
+        $fake.Linux = { $calls.Add('Install'); 0 }
+        (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 1
+        $calls | Should -Not -Contain 'Install'
     }
 
     It 'stops at the first failed adapter and redacts errors' {

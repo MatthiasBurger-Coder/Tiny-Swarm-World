@@ -5,6 +5,9 @@ param(
     [string]$LinuxUser,
     [string]$Repository,
     [switch]$DryRun,
+    [switch]$PreviewLinux,
+    [switch]$PrepareLinux,
+    [switch]$Install,
     [switch]$Preflight,
     [switch]$PlanResources,
     [switch]$ApproveGlobalConfig,
@@ -31,6 +34,7 @@ $moduleRoot = Join-Path $PSScriptRoot 'modules/tsw_windows_wsl'
 $plan = New-TswSetupPlan @{
     Distro = $Distro; LinuxUser = $LinuxUser; Repository = $Repository
     Preflight = $Preflight
+    PreviewLinux = $PreviewLinux; PrepareLinux = $PrepareLinux; Install = $Install
     EnableFeatures = $EnableFeatures; ApproveFeatures = $ApproveFeatures
     Provision = $Provision; ApproveProvision = $ApproveProvision
     UbuntuImage = $UbuntuImage; UbuntuSha256 = $UbuntuSha256
