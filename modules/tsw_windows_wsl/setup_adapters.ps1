@@ -112,6 +112,13 @@ function New-TswSetupAdapters {
     return @{
         Baseline = { Get-TswClassicBaseline }
         Facts = { Get-TswWindowsFacts }
+        ReadConfig = { Read-TswConfig (Join-Path $env:USERPROFILE '.wslconfig') }
+        ProfileDrive = { param($location)
+            $location ??= $env:LOCALAPPDATA
+            return $location -match '^[a-z]:[\\/]' -and
+                [IO.Path]::GetPathRoot($location) -eq [IO.Path]::GetPathRoot($env:USERPROFILE)
+        }
+        SaveConfig = { param($snapshot, $changes) Save-TswConfig $snapshot $changes }
         Revision = { Get-TswWindowsRevision }
         Session = { param($target)
             & "$PSScriptRoot/windows_session.ps1" -Distro $target.Distro | Out-Null
