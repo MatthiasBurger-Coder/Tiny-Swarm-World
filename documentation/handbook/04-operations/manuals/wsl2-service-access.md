@@ -41,6 +41,13 @@ Run `./setup_wsl.ps1 -PlanResources` and review the
 Resolve shortages and review global changes with other WSL2 users before
 approval. Confirm changed limits after a coordinated WSL restart.
 
+For a new dedicated guest follow the
+[feature approval, reboot and Ubuntu import procedure](../../../../modules/tsw_windows_wsl/README.md#dedicated-guest-569).
+After an approved feature change, restart Windows manually if required,
+repeat preflight and review the plan again. Continue only after a successful
+`-Provision` report for `TSW-Ubuntu` and `tswoperator`. Keep session activation
+separate. Existing manual installations cannot be adopted by this mode.
+
 Open **Windows PowerShell** and an **interactive Bash terminal inside the
 selected distribution**. Keep Bash open during verification. WSL may stop
 an idle distribution. In PowerShell, set the exact registered name once

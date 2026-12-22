@@ -6,8 +6,8 @@ Experimental operator tools for a dedicated Ubuntu WSL2 NAT distribution.
 
 Start with the [installation and restart checklist](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md).
 The [Windows wrapper](../../setup_wsl.ps1) supports preview, host diagnosis
-and approved global WSL resource settings.
-Distribution provisioning, bridge installation and live setup remain separate.
+and approved resource settings, feature changes and dedicated Ubuntu import.
+Bridge installation and live deployment remain separate.
 The original Tiny-Swarm-World-WSL commit
 `c794e7fa335da0a54622efb270b4762bd0aa9039` contained only a README.
 For the current manual prerequisites and limits, see the
@@ -34,6 +34,8 @@ $target = @{
 |---|---|
 | `-Preflight` | Read Windows readiness and print JSON. Exit 1 for blockers, 0 for pass or warnings. |
 | `-PlanResources` | Preview the full Classic allocation. Add `-ApproveGlobalConfig` only after reviewing the global impact. |
+| `-EnableFeatures` | With `-ApproveFeatures`, request one missing prerequisite and return to preflight. |
+| `-Provision` | With `-ApproveProvision`, import or verify the dedicated guest using the current feasible allocation. |
 | `-DryRun` | Validate input and print the check sequence without inspecting the host or invoking Git or WSL. |
 | `-Diagnose` | Inspect the session, check that the distribution is running, compare checkouts and invoke the existing guest `--check`. |
 | `-Resume` | Exit 3 until #574 reconciles Windows checkpoints with the authoritative Linux journal. Never infer consent to recover. |
@@ -131,6 +133,51 @@ Repeat application leaves matching settings untouched. Failed verification
 restores the original or removes a newly created file if still unchanged.
 Inspect the file and backup on failure. Setup never stops workloads.
 Coordinate a WSL restart separately before relying on changed limits.
+
+### Dedicated guest (#569)
+
+Use the same Windows account throughout. If preflight identifies a missing
+enableable prerequisite, review its remediation and open an elevated console
+for that account. Run `./setup_wsl.ps1 -EnableFeatures -ApproveFeatures`.
+This requests VirtualMachinePlatform or WSL without a distribution. Exit 1
+after a request means setup stopped for review. Save work and approve any
+required Windows restart manually. Repeat `-Preflight` after restart and
+approve the next missing prerequisite separately. The optional WSL1 feature
+can remain disabled. Return to an ordinary interactive console.
+
+Obtain a Canonical Ubuntu 24.04 amd64 WSL root filesystem tar archive with
+systemd enabled and sudo installed. Verify the publisher's signed checksum
+list independently. Use the approved SHA-256 from that list, never a hash
+derived solely from the downloaded file. Keep the archive on trusted local
+storage. Review `-PlanResources` again with the archive present. Resolve any
+pending configuration changes and restart WSL separately as needed.
+
+```powershell
+$image = Read-Host 'Local Ubuntu WSL rootfs tar path'
+$digest = Read-Host 'Publisher-verified SHA-256'
+./setup_wsl.ps1 -Provision -ApproveProvision -UbuntuImage $image -UbuntuSha256 $digest
+```
+
+Approval covers the current allocation, import as WSL2 and creation of
+`tswoperator`. Enter the new password and authenticate sudo at the guest
+prompts. Never supply passwords as script arguments. Setup targets
+`TSW-Ubuntu` explicitly. It never switches the existing default, unregisters
+a distribution or activates the #588 session. Use
+`wsl.exe -d TSW-Ubuntu -u tswoperator` for subsequent interactive work.
+
+The WSL module stores `guest.json` under `$env:LOCALAPPDATA/TinySwarmWorld/WSL`.
+Only a successful current run with `Status=verified` supplies the #571/#572
+handoff. It includes the registration ID, source digest, guest and operator
+names, versions, logical CPUs, usable RAM and free guest disk bytes. Recheck
+backing space separately. A previous report is historical.
+
+Repeat with the same digest after interruption. A matching registration and
+`registered` checkpoint allow retry of guest preparation without the archive.
+If the checkpoint is missing after import, the name or storage is already
+occupied, or the ID changed, stop and inspect the registration and files
+manually. Never delete or adopt an unknown guest. Resolve systemd, sudo or
+resource failures before proceeding. This step does not prepare a checkout,
+run the installer or qualify Windows deployment.
 
 ### Merged dispatch check for #567
 

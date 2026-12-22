@@ -8,6 +8,12 @@ param(
     [switch]$Preflight,
     [switch]$PlanResources,
     [switch]$ApproveGlobalConfig,
+    [switch]$EnableFeatures,
+    [switch]$ApproveFeatures,
+    [switch]$Provision,
+    [switch]$ApproveProvision,
+    [string]$UbuntuImage,
+    [string]$UbuntuSha256,
     [switch]$Diagnose,
     [switch]$Resume,
     [switch]$Update,
@@ -21,9 +27,13 @@ $moduleRoot = Join-Path $PSScriptRoot 'modules/tsw_windows_wsl'
 . "$moduleRoot/host_preflight.ps1"
 . "$moduleRoot/resource_plan.ps1"
 . "$moduleRoot/resource_config.ps1"
+. "$moduleRoot/provision.ps1"
 $plan = New-TswSetupPlan @{
     Distro = $Distro; LinuxUser = $LinuxUser; Repository = $Repository
     Preflight = $Preflight
+    EnableFeatures = $EnableFeatures; ApproveFeatures = $ApproveFeatures
+    Provision = $Provision; ApproveProvision = $ApproveProvision
+    UbuntuImage = $UbuntuImage; UbuntuSha256 = $UbuntuSha256
     PlanResources = $PlanResources; ApproveGlobalConfig = $ApproveGlobalConfig
     DryRun = $DryRun; Diagnose = $Diagnose; Resume = $Resume; Update = $Update; Repair = $Repair
 }
@@ -33,6 +43,7 @@ if ($plan.Code -ne 0) {
 }
 . "$moduleRoot/setup_adapters.ps1"
 . "$moduleRoot/host_facts.ps1"
+. "$moduleRoot/provision_adapters.ps1"
 $result = Invoke-TswSetupPlan $plan (New-TswSetupAdapters)
 if ($result.ContainsKey('Report')) {
     $result.Report | ConvertTo-Json -Depth 6
