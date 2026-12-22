@@ -12,13 +12,16 @@ BeforeAll {
 }
 
 Describe 'WSL adapter boundaries' {
-    It 'passes the Windows pin, capacity and source as separate isolated guest arguments' {
+    It 'passes the Windows pin, capacity, bundle and digest as separate isolated guest arguments' {
         $target = @{ Distro = 'Selected'; LinuxUser = 'operator'; Repository = '/home/operator/tsw' }
-        $arguments = Get-TswWorkspaceArguments $target ('a' * 40) (150GB) 'D:\Windows checkout'
-        $arguments.Count | Should -Be 18
+        $arguments = Get-TswWorkspaceArguments $target ('a' * 40) (150GB) 'D:\Windows checkout\HEAD.bundle' ('b' * 64)
+        $arguments.Count | Should -Be 19
         ($arguments[0..11] -join ' ') | Should -BeExactly '--distribution Selected --user operator --cd / --exec /usr/bin/python3 -I -S -B -'
         ($arguments[12..16] -join ' ') | Should -BeExactly "Selected operator /home/operator/tsw $('a' * 40) 161061273600"
-        $arguments[17] | Should -BeExactly 'D:\Windows checkout'
+        $arguments[17] | Should -BeExactly 'D:\Windows checkout\HEAD.bundle'
+        $arguments[18] | Should -BeExactly ('b' * 64)
+        { Get-TswWorkspaceArguments $target ('a' * 40) (150GB) 'HEAD.bundle' ('b' * 63) } |
+            Should -Throw '*bundle digest*'
     }
 
     It 'ignores registry metadata but requires one unambiguous WSL2 registration' {

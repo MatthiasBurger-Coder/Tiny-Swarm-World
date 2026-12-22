@@ -7,6 +7,7 @@ import shlex
 from pathlib import Path
 
 from tiny_swarm_world.infrastructure.adapters.network_preparation.firewall import equivalent, parse_rules
+from tiny_swarm_world.infrastructure.adapters.network_preparation.wsl_relay import WslRelay
 from tiny_swarm_world.infrastructure.adapters.network_preparation import files
 
 
@@ -24,7 +25,7 @@ def firewall_foreign(firewall):
     # Compatibility rules are represented completely by iptables-save above;
     # native Incus rules cannot change as a permitted TSW forwarding effect.
     native = [entry for entry in firewall["nft"]["nftables"]
-              if any(isinstance(value, dict) and value.get("family") == "inet" for value in entry.values())]
+              if WslRelay.member(entry) or any(isinstance(value, dict) and value.get("family") == "inet" for value in entry.values())]
     return foreign, policies, native
 
 

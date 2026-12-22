@@ -139,8 +139,12 @@ git rev-parse HEAD
 The [staging command](../../../../modules/tsw_windows_wsl/stage_workspace.ps1)
 uses the Windows wrapper's revision and Classic free-space minimum.
 Choose an existing parent directory under the operator's physical home.
-It clones committed HEAD into a new ext4 checkout or verifies an existing
-clean checkout at that exact commit. It never resets an existing checkout.
+Windows Git exports committed HEAD and its history into a private temporary
+bundle (maximum 1 GiB). For a new ext4 checkout the guest verifies the
+private copy's SHA-256, Git bundle and exact revision before publishing a
+detached checkout without a remote. The guest never opens Windows Git
+metadata. Do not relax Git ownership checks. Existing checkouts must
+already be clean at that commit and are never reset.
 Stop on mismatches, redirections, unsafe ownership or failed 0600 probes.
 Keep the ignored `.tiny-swarm-world` directory private. The binding step
 below writes `.tiny-swarm-world/wsl-host-binding/host-bindings.json`.
@@ -399,6 +403,14 @@ If the verified path already works, skip unit installation. Otherwise
 use [access_runtime.py](../../../../modules/tsw_windows_wsl/access_runtime.py)
 and its [support files](../../../../modules/tsw_windows_wsl/access/).
 They implement the relay without a second catalog listener on 443.
+
+WSL network preparation and new forwarding guards check the running service,
+protected unit and script hashes, runtime table handle, current gateway and
+guest addresses, and both hooks with all three rules in order. A changed
+relay requires review. Preserve the table and stop on mismatches. Native
+Linux retains its existing ownership checks. Exact older forwarding scripts
+remain in place and may still block startup if the relay is already active.
+A successful preview does not qualify a restart.
 Use only one installation per shared network. The unit names identify the
 experiment. Generate fresh ownership pins for every new installation.
 

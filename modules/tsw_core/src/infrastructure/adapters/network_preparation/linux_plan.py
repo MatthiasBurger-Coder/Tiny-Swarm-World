@@ -62,8 +62,16 @@ class LinuxPlanner:
 
     def _forwarding_content(self, bridges, firewall) -> bytes:
         desired = forwarding.render_script(bridges, firewall)
+        installed = files.observe(FORWARDING_SCRIPT_PATH)
+        if firewall.get("is_wsl") and installed.exists:
+            # Preserve exact older guards. They still fail closed if the relay is present at boot.
+            legacy = {**firewall, "is_wsl": False}
+            if installed.content == forwarding.render_script(bridges, legacy):
+                return installed.content
+            if not firewall.get("compatibility") and installed.content == forwarding.render_script(
+                    bridges, {**legacy, "compatibility": True}):
+                return installed.content
         if not firewall.get("compatibility"):
-            installed = files.observe(FORWARDING_SCRIPT_PATH)
             if installed.exists and installed.content != desired:
                 # An installed compatibility guard can also verify the strict case.
                 compatible = forwarding.render_script(bridges, {**firewall, "compatibility": True})

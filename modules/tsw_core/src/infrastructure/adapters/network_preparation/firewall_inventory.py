@@ -8,7 +8,7 @@ from typing import Any
 from pathlib import Path
 
 from tiny_swarm_world.application.ports.network_preparation import NetworkPreparationFailure
-from tiny_swarm_world.infrastructure.adapters.network_preparation import runtime
+from tiny_swarm_world.infrastructure.adapters.network_preparation import runtime, wsl_relay
 from tiny_swarm_world.infrastructure.adapters.network_preparation.nat_policy import bypass, bridge_set, legacy_nat, verify_filter, checked_expressions, validate_bridge_scope
 from tiny_swarm_world.infrastructure.adapters.network_preparation import nat_conflicts
 from tiny_swarm_world.infrastructure.adapters.network_preparation.tailscale_policy import compatibility_projection
@@ -17,7 +17,7 @@ from tiny_swarm_world.infrastructure.adapters.network_preparation.firewall impor
 )
 
 
-async def inventory(bridges: tuple[Bridge, ...], ports: tuple[int, ...] = (), *, owners: tuple[Bridge, ...] | None = None) -> dict[str, Any]:
+async def inventory(bridges: tuple[Bridge, ...], ports: tuple[int, ...] = (), *, is_wsl: bool = False, owners: tuple[Bridge, ...] | None = None) -> dict[str, Any]:
     version = await runtime.command(("iptables", "--version"))
     if "nf_tables" not in version:
         raise NetworkPreparationFailure("iptables-nft backend required; preserve the current firewall owner.")
@@ -43,13 +43,14 @@ async def inventory(bridges: tuple[Bridge, ...], ports: tuple[int, ...] = (), *,
         raise NetworkPreparationFailure("Residual UFW rules without its executable; preserve that owner.")
     verify_no_foreign_denies(rules, ufw=ufw, bridges=managed_owners or bridges)
     nft = await runtime.json_command(("nft", "-j", "list", "ruleset"), privileged_read=True)
-    verify_nft(nft, bridges, owners=managed_owners)
-    verify_compatibility(nft, saved)
+    checked = await wsl_relay.project(nft) if is_wsl else nft
+    verify_nft(checked, bridges, owners=managed_owners)
+    verify_compatibility(checked, saved)
     if ":OUTPUT ACCEPT " not in saved and (not ufw or "allow (outgoing)" not in status):
         raise NetworkPreparationFailure("Restrictive/unknown OUTPUT prevents DHCP replies; consult firewall owner.")
     added = await runtime.privileged(("ufw", "show", "added")) if ufw else ""
     missing = missing_rules(bridges, rules, input_restricted=ufw or ":INPUT ACCEPT " not in saved, ufw=ufw)
-    return {"ufw": ufw, "status": status, "saved": stable_iptables(saved), "nft": stable_nft(nft), "missing": missing,
+    return {**({"is_wsl": True} if is_wsl else {}), "ufw": ufw, "status": status, "saved": stable_iptables(saved), "nft": stable_nft(nft), "missing": missing,
             "owners": owner_status, "compatibility": projected != saved, "managed_bridge_owners": managed_owners, "added": added, "input_restricted": ufw or ":INPUT ACCEPT " not in saved}
 
 

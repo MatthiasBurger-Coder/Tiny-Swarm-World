@@ -1,4 +1,5 @@
 """Qualify the WSL2 operator workspace before Linux package preparation."""
+from hashlib import sha256
 from importlib.util import find_spec
 import os
 from pathlib import Path
@@ -9,6 +10,10 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
+
+
+MAX_BUNDLE_BYTES = 1 << 30
 
 
 class WorkspaceError(ValueError):
@@ -112,16 +117,46 @@ def verify_checkout(root, revision):
                 and command(*git, "check-ignore", "--", name + "/") == name + "/", "Unsafe Git state exclusion")
 
 
-def stage(root, revision, minimum, source):
-    require(re.fullmatch("[0-9a-f]{40}", revision) and minimum > 0, "Invalid workspace inputs")
+def copy_bundle(source, bundle, digest):
+    """Only the verified private copy may be passed to guest Git."""
+    mapped = Path(command("/usr/bin/wslpath", "-u", source))
+    require(mapped.is_absolute() and mapped.resolve(strict=True) == mapped, "Invalid bundle path")
+    deadline = time.monotonic() + 300
+    checksum = sha256()
+    with os.fdopen(os.open(mapped, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= MAX_BUNDLE_BYTES, "Invalid bundle size or type")
+        with bundle.open("xb") as local:
+            os.fchmod(local.fileno(), 0o600)
+            while chunk := stream.read(1024 * 1024):
+                require(time.monotonic() < deadline and local.tell() + len(chunk) <= info.st_size,
+                        "Bundle changed or transfer timed out")
+                checksum.update(chunk)
+                local.write(chunk)
+            require(local.tell() == info.st_size and checksum.hexdigest() == digest, "Bundle digest mismatch")
+
+
+def import_bundle(checkout, bundle, revision):
+    # Import the single HEAD without retaining a remote pointing into temporary storage.
+    command("/usr/bin/git", "init", "--quiet", checkout)
+    git = ("/usr/bin/git", "-C", checkout, "-c", "core.fsmonitor=false")
+    require(command(*git, "bundle", "list-heads", bundle) == f"{revision} HEAD", "Bundle revision mismatch")
+    command(*git, "bundle", "verify", bundle, timeout=300)
+    command(*git, "bundle", "unbundle", bundle, timeout=300)
+    command(*git, "checkout", "--quiet", "--detach", revision, timeout=300)
+
+
+def stage(root, revision, minimum, source, digest):
+    require(re.fullmatch("[0-9a-f]{40}", revision) and minimum > 0
+            and re.fullmatch("[0-9a-f]{64}", digest), "Invalid workspace inputs")
     directory(root.parent)
     probe(root.parent, minimum)
     if not os.path.lexists(root):
-        mapped = Path(command("/usr/bin/wslpath", "-u", source))
         with tempfile.TemporaryDirectory(dir=root.parent) as temp:
+            bundle = Path(temp) / "HEAD.bundle"
+            copy_bundle(source, bundle, digest)
             checkout = Path(temp) / "checkout"
-            command("/usr/bin/git", "clone", "--no-local", "--depth=1", "--no-tags",
-                    "--", mapped.as_uri(), checkout, timeout=300)
+            import_bundle(checkout, bundle, revision)
             verify_checkout(checkout, revision)
             require(not os.path.lexists(root), "Workspace appeared during staging")
             checkout.rename(root)
@@ -131,12 +166,12 @@ def stage(root, revision, minimum, source):
     check_tls(tls_root())
 
 
-def main(distro, user, repository, revision, minimum, source):
+def main(distro, user, repository, revision, minimum, source, digest):
     require(os.environ.get("WSL_DISTRO_NAME") == distro
             and "wsl2" in Path("/proc/sys/kernel/osrelease").read_text().lower()
             and pwd.getpwuid(os.geteuid()).pw_name == user, "Unexpected WSL2 guest or operator")
     os.umask(0o077)
-    stage(Path(repository), revision, int(minimum), source)
+    stage(Path(repository), revision, int(minimum), source, digest)
     print(f"Workspace qualified at {revision} (ext4, operator, capacity, 0600)")
 
 
