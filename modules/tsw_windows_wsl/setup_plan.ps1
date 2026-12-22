@@ -2,17 +2,32 @@
 function New-TswSetupPlan {
     param([hashtable]$Options)
 
-    $modes = @('DryRun', 'Preflight', 'PlanResources', 'Diagnose', 'Resume', 'Update', 'Repair' |
+    $modes = @('DryRun', 'Preflight', 'PlanResources', 'EnableFeatures', 'Provision', 'Diagnose', 'Resume', 'Update', 'Repair' |
         Where-Object { $Options[$_] })
     if ($modes.Count -ne 1) {
         return @{ Code = 2; Message = 'Select exactly one setup mode.' }
     }
     $mode = $modes[0]
+    if (($Options['ApproveFeatures'] -and $mode -ne 'EnableFeatures') -or
+        (($Options['ApproveProvision'] -or $Options['UbuntuImage'] -or $Options['UbuntuSha256']) -and $mode -ne 'Provision')) {
+        return @{ Code = 2; Message = 'Approval and image inputs apply only to their corresponding mode.' }
+    }
     if ($mode -eq 'PlanResources') {
         return @{ Code = 0; Mode = $mode; Approved = [bool]$Options['ApproveGlobalConfig'] }
     }
     if ($Options['ApproveGlobalConfig']) {
         return @{ Code = 2; Message = 'Global approval requires -PlanResources.' }
+    }
+    if ($mode -eq 'EnableFeatures') {
+        if (!$Options['ApproveFeatures']) { return @{ Code = 2; Message = 'Review -Preflight before -ApproveFeatures.' } }
+        return @{ Code = 0; Mode = $mode }
+    }
+    if ($mode -eq 'Provision') {
+        if (!$Options['ApproveProvision'] -or $Options['Distro'] -or $Options['LinuxUser'] -or $Options['Repository'] -or
+            $Options['UbuntuSha256'] -notmatch '^[0-9a-f]{64}\z') {
+            return @{ Code = 2; Message = 'Review -PlanResources. Supply -ApproveProvision and -UbuntuSha256 for fixed TSW-Ubuntu/tswoperator.' }
+        }
+        return @{ Code = 0; Mode = $mode; Image = $Options['UbuntuImage']; Digest = $Options['UbuntuSha256'] }
     }
     if ($mode -eq 'Preflight') {
         return @{ Code = 0; Mode = $mode }
@@ -44,6 +59,9 @@ function Invoke-TswSetupPlan {
     param([hashtable]$Plan, [hashtable]$Adapters)
 
     if ($Plan.Code -ne 0) { return $Plan }
+    if ($Plan.Mode -in 'Provision', 'EnableFeatures') {
+        return Invoke-TswProvision $Plan $Adapters
+    }
     if ($Plan.Mode -eq 'PlanResources') {
         return Invoke-TswResourcePlan $Plan $Adapters
     }

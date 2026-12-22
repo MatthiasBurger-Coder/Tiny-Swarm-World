@@ -112,6 +112,11 @@ function New-TswSetupAdapters {
     return @{
         Baseline = { Get-TswClassicBaseline }
         Facts = { Get-TswWindowsFacts }
+        Enable = { param($feature) Enable-TswFeature $feature }
+        Inventory = { Get-TswGuestInventory }
+        ImportGuest = { param($plan) Import-TswUbuntu $plan }
+        Guest = { Get-TswUbuntuOperator }
+        SaveGuest = { param($record, $replace) Save-TswGuestRecord $record $replace }
         ReadConfig = { Read-TswConfig (Join-Path $env:USERPROFILE '.wslconfig') }
         ProfileDrive = { param($location)
             $location ??= $env:LOCALAPPDATA

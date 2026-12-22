@@ -3,6 +3,8 @@ BeforeAll {
     . "$PSScriptRoot/../host_preflight.ps1"
     . "$PSScriptRoot/../host_facts.ps1"
     . "$PSScriptRoot/../resource_plan.ps1"
+    . "$PSScriptRoot/../provision.ps1"
+    . "$PSScriptRoot/../provision_adapters.ps1"
     . "$PSScriptRoot/../resource_config.ps1"
     . "$PSScriptRoot/../setup_adapters.ps1"
     . "$PSScriptRoot/../session_registration.ps1"
@@ -61,7 +63,7 @@ Describe 'WSL setup contracts' {
 
     It 'rejects missing and conflicting modes before inspection' {
         (New-TswSetupPlan $options).Code | Should -Be 2
-        $modes = 'DryRun', 'Preflight', 'PlanResources', 'Diagnose', 'Resume', 'Update', 'Repair'
+        $modes = 'DryRun', 'Preflight', 'PlanResources', 'EnableFeatures', 'Provision', 'Diagnose', 'Resume', 'Update', 'Repair'
         foreach ($first in $modes) {
             foreach ($second in $modes) {
                 if ($first -eq $second) { continue }
@@ -212,6 +214,126 @@ Describe 'Read-only Windows preflight' {
                 Save-TswConfig $snapshot $changes
             }
             $resources = New-TswSetupPlan @{ PlanResources = $true }
+        }
+
+        Context 'Dedicated Ubuntu provisioning' {
+            BeforeEach {
+                [IO.File]::WriteAllText($configPath, "[wsl2]`nprocessors=8`nmemory=17GB")
+                $provision = New-TswSetupPlan @{
+                    Provision = $true; ApproveProvision = $true; UbuntuSha256 = 'a' * 64; UbuntuImage = 'ubuntu.tar'
+                }
+                $features = New-TswSetupPlan @{ EnableFeatures = $true; ApproveFeatures = $true }
+                $state = @{ DefaultId = 'unrelated'; Target = $null; Record = $null; ExpectedPath = 'dedicated' }
+                $inventory.Inventory = { $state.Clone() }
+                $inventory.Enable = { param($name) $calls.Add($name); return $true }
+                $inventory.ImportGuest = {
+                    $calls.Add('import')
+                    $state.Target = @{ Name = 'TSW-Ubuntu'; Version = 2; Id = 'owned'; Path = 'dedicated' }
+                }
+                $inventory.SaveGuest = { param($data) $state.Record = $data }
+                $inventory.Guest = {
+                    $calls.Add('operator')
+                    @{ CpuThreads = 8; MemoryBytes = 16GB; FreeDiskBytes = 200GB }
+                }
+            }
+
+            It 'scopes consent and refuses arbitrary target selection' {
+                foreach ($invalid in @(
+                    @{ Provision = $true; UbuntuSha256 = 'a' * 64 },
+                    @{ EnableFeatures = $true },
+                    @{ Preflight = $true; ApproveFeatures = $true },
+                    @{ Provision = $true; ApproveProvision = $true; UbuntuSha256 = 'bad' },
+                    @{ Provision = $true; ApproveProvision = $true; UbuntuSha256 = 'a' * 64; Distro = 'other' }
+                )) { (New-TswSetupPlan $invalid).Code | Should -Be 2 }
+            }
+
+            It 'requests one missing feature per run and stops at pending restart' {
+                $sample.Features.VirtualMachinePlatform = $false
+                $sample.WslVersion = $null
+                $requested = Invoke-TswSetupPlan $features $inventory
+                $requested.Code | Should -Be 1
+                $requested.Message | Should -Match 'Restart required'
+                $sample.PendingRestart = $true
+                $sample.Features.VirtualMachinePlatform = $true
+                (Invoke-TswSetupPlan $features $inventory).Code | Should -Be 1
+                (Invoke-TswSetupPlan $provision $inventory).Code | Should -Be 1
+                $sample.PendingRestart = $false
+                (Invoke-TswSetupPlan $features $inventory).Code | Should -Be 1
+                ($calls -join '/') | Should -Be 'inventory/VirtualMachinePlatform/inventory/inventory/inventory/WSL'
+            }
+
+            It 'blocks pending global edits and shortages before import' {
+                [IO.File]::WriteAllText($configPath, '')
+                (Invoke-TswSetupPlan $provision $inventory).Code | Should -Be 1
+                $sample.FreeDiskBytes = 100GB
+                (Invoke-TswSetupPlan $provision $inventory).Code | Should -Be 1
+                ($calls -join '/') | Should -Be 'inventory/inventory'
+            }
+
+            It 'resumes a failed guest check and repeats alongside an unrelated default' {
+                $ready = $inventory.Guest
+                $inventory.Guest = { throw 'sensitive detail' }
+                $failed = Invoke-TswSetupPlan $provision $inventory
+                $failed.Message | Should -Not -Match 'sensitive'
+                $state.Record.Status | Should -Be 'registered'
+                $inventory.Guest = $ready
+                foreach ($run in 1,2) {
+                    $result = Invoke-TswSetupPlan $provision $inventory
+                    $result.Code | Should -Be 0
+                    $result.Report.LinuxUser | Should -Be 'tswoperator'
+                    $state.Record.EffectiveResources.MemoryBytes | Should -Be 16GB
+                    $state.DefaultId | Should -Be 'unrelated'
+                }
+                ($calls -join '/') | Should -Be 'inventory/import/inventory/operator/inventory/operator'
+            }
+
+            It 'refuses a collision, including an uncheckpointed partial import' {
+                $state.Target = @{ Name = 'tsw-ubuntu'; Version = 2; Id = 'foreign'; Path = 'other' }
+                (Invoke-TswSetupPlan $provision $inventory).Code | Should -Be 1
+                $state.Target.Name = 'TSW-Ubuntu'
+                (Invoke-TswSetupPlan $provision $inventory).Code | Should -Be 1
+                ($calls -join '/') | Should -Be 'inventory/inventory'
+            }
+
+            It 'rejects a mismatched archive before invoking WSL' {
+                Mock Get-TswGuestRoot { $TestDrive }
+                $provision.Image = Join-Path $TestDrive 'wrong.tar'
+                [IO.File]::WriteAllText($provision.Image, 'wrong')
+                { Import-TswUbuntu $provision } | Should -Throw '*Digest mismatch*'
+            }
+
+            It 'withdraws verified state when the operator check fails on repeat' {
+                (Invoke-TswSetupPlan $provision $inventory).Code | Should -Be 0
+                $inventory.Guest = { throw 'sudo unavailable' }
+                (Invoke-TswSetupPlan $provision $inventory).Code | Should -Be 1
+                $state.Record.Status | Should -Be 'registered'
+                $state.Record.ContainsKey('EffectiveResources') | Should -BeFalse
+            }
+
+            It 'stops before guest access for a changed default or WSL1 import' {
+                $inventory.ImportGuest = {
+                    $state.Target = @{ Name = 'TSW-Ubuntu'; Version = 2; Id = 'owned'; Path = 'dedicated' }
+                    $state.DefaultId = 'owned'
+                }
+                (Invoke-TswSetupPlan $provision $inventory).Code | Should -Be 1
+                $state.Target = $null
+                $inventory.ImportGuest = {
+                    $state.Target = @{ Name = 'TSW-Ubuntu'; Version = 1; Id = 'owned'; Path = 'dedicated' }
+                }
+                (Invoke-TswSetupPlan $provision $inventory).Code | Should -Be 1
+                $state.Record | Should -BeNullOrEmpty
+                $calls | Should -Not -Contain 'operator'
+            }
+
+            It 'rejects insufficient measured resources and a replaced registration' {
+                $inventory.Guest = { @{ CpuThreads = 8; MemoryBytes = 15GB; FreeDiskBytes = 200GB } }
+                (Invoke-TswSetupPlan $provision $inventory).Code | Should -Be 1
+                $state.Record.Status | Should -Be 'registered'
+                $state.Target.Id = 'replacement'
+                $inventory.Guest = { $calls.Add('unexpected') }
+                (Invoke-TswSetupPlan $provision $inventory).Code | Should -Be 1
+                ($calls -join '/') | Should -Be 'inventory/import/inventory'
+            }
         }
 
         It 'previews the minimum and global impact without writing' {
