@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import inspect
+from tiny_swarm_world.infrastructure.adapters.network_preparation.wsl_relay import WslRelay, observe_relay, relay_files
 from dataclasses import asdict
 
 from tiny_swarm_world.infrastructure.adapters.network_preparation.firewall import Bridge, disjoint_docker_deny, parse_rules, verify_no_foreign_denies, exact_present, equivalent, forwarding_rules, input_rules, verify_ufw_traversal
@@ -15,7 +16,7 @@ from tiny_swarm_world.infrastructure.adapters.network_preparation.tailscale_poli
 )
 
 
-def render_guard(bridges: tuple[Bridge, ...], ufw: bool, *, absent: bool = False, ports: tuple[int, ...] = (), owners: tuple[Bridge, ...] | None = None, compatibility: bool = False) -> str:
+def render_guard(bridges: tuple[Bridge, ...], ufw: bool, *, absent: bool = False, ports: tuple[int, ...] = (), owners: tuple[Bridge, ...] | None = None, is_wsl: bool = False, compatibility: bool = False) -> str:
     prefix = """from __future__ import annotations
 import json, os, shlex, subprocess, pathlib
 from ipaddress import ip_network, ip_address
@@ -76,6 +77,17 @@ for bridge in bridges:
     if address.get('local') != bridge.gateway or address.get('prefixlen') != ip_network(bridge.subnet).prefixlen: raise RuntimeError('Bridge address changed')
 if ':OUTPUT ACCEPT ' not in saved and 'allow (outgoing)' not in status: raise RuntimeError('OUTPUT owner changed')
 """
+    if is_wsl:
+        functions += "\n" + "\n".join(inspect.getsource(item) for item in (relay_files, observe_relay, WslRelay))
+        functions += """
+import asyncio
+async def read_relay(args):
+    return command(list(args))
+async def read_files():
+    return relay_files()
+"""
+        tail = tail.replace("verify_nft(nft,", "relay, nft = WslRelay.split(nft)\n"
+                            "if relay: WslRelay.verify(relay, asyncio.run(observe_relay(read_relay, read_files)))\nverify_nft(nft,", 1)
     if compatibility:
         extra = (_docker_host_publication, _docker_bridge_subnet, _disjoint_docker_raw_deny,
                  _disjoint_docker_loopback_deny, _tailscale_rules_match,

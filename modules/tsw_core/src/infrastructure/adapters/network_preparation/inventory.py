@@ -52,7 +52,7 @@ async def inspect_network(self) -> NetworkSnapshot:
     names, ports, exposure = configuration.local_names(self.config_root / "ports.yaml", self.profile, instances)
     listeners = await runtime.privileged(("ss", "-H", "-O", "-ltnpe"))
     provenance = await configuration.verify_listeners(listeners, ports, instances, exposure)
-    firewall = await firewall_inventory.inventory(bridges, ports, owners=owners)
+    firewall = await firewall_inventory.inventory(bridges, ports, owners=owners, is_wsl=self.windows is not None)
     firewall["ports"] = ports
     firewall["desired_rules"] = tuple((chain, rule) for bridge in bridges
         for chain, rules in (("FORWARD", forwarding_rules(bridge)), ("INPUT", input_rules(bridge) if firewall["input_restricted"] else ()))

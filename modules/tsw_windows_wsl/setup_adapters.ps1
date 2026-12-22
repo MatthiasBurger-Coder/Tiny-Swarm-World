@@ -11,10 +11,64 @@ function Get-TswWindowsRevision {
     return $head
 }
 
-function Get-TswWorkspaceArguments($Target, $Revision, $Minimum, $Source) {
+function Get-TswWorkspaceArguments($Target, $Revision, $Minimum, $Bundle, $Digest) {
+    if ($Digest -cnotmatch '^[a-f0-9]{64}\z') { throw 'Invalid workspace bundle digest' }
     return @('--distribution', $Target.Distro, '--user', $Target.LinuxUser, '--cd', '/',
         '--exec', '/usr/bin/python3', '-I', '-S', '-B', '-', $Target.Distro, $Target.LinuxUser,
-        $Target.Repository, $Revision, [string]$Minimum, $Source)
+        $Target.Repository, $Revision, [string]$Minimum, $Bundle, $Digest)
+}
+
+function New-TswBundleDirectory {
+    $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+        $owner, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+    $name = 'tsw-stage-' + [guid]::NewGuid().ToString('N')
+    $directory = [IO.DirectoryInfo]::new((Join-Path $env:LOCALAPPDATA $name))
+    if ($directory.Exists) { throw 'Temporary directory collision' }
+    [void][IO.FileSystemAclExtensions]::Create($directory, $acl)
+    return $directory
+}
+
+function Export-TswWorkspaceBundle($Bundle, $Revision) {
+    $root = (Get-Item -LiteralPath "$PSScriptRoot/../..").FullName
+    $start = [Diagnostics.ProcessStartInfo]::new('git.exe')
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.Environment['GIT_TERMINAL_PROMPT'] = '0'
+    foreach ($arg in @('--no-optional-locks', '-C', $root, 'bundle', 'create', '-q', '-', 'HEAD')) {
+        $start.ArgumentList.Add($arg)
+    }
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $stream = $process.StandardOutput.BaseStream
+        $buffer = [byte[]]::new(1MB)
+        $file = [IO.File]::Open($Bundle, 'CreateNew', 'Write', 'None')
+        try {
+            while ($true) {
+                $read = $stream.ReadAsync($buffer, 0, $buffer.Length)
+                $remaining = 300000 - $timer.ElapsedMilliseconds
+                if ($remaining -le 0 -or !$read.Wait([int]$remaining)) { throw 'Git bundle timed out' }
+                if (!$read.Result) { break }
+                if ($file.Length + $read.Result -gt 1GB) { throw 'Git bundle exceeds 1 GiB' }
+                $file.Write($buffer, 0, $read.Result)
+            }
+        } finally { $file.Dispose() }
+        $remaining = 300000 - $timer.ElapsedMilliseconds
+        if ($remaining -le 0 -or !$process.WaitForExit([int]$remaining) -or $process.ExitCode -ne 0 -or
+            $stderr.Result.Length -or (Get-TswWindowsRevision) -cne $Revision) {
+            throw 'Cannot export clean pinned Git bundle'
+        }
+    } finally {
+        if (!$process.HasExited) { $process.Kill($true) }
+        $process.Dispose()
+    }
+    return (Get-FileHash -LiteralPath $Bundle -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
 function Test-TswRunningGuest($Target) {

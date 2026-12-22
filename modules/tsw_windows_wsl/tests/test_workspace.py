@@ -1,6 +1,8 @@
 """Use real disposable Linux files and isolate guest commands and capacity."""
+from hashlib import sha256
 import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -18,6 +20,7 @@ class WorkspaceTests(unittest.TestCase):
         self.enterContext(patch.object(ws, "operator_home", return_value=self.home))
         self.enterContext(patch.dict(os.environ, {}, clear=True))
         self.command = self.enterContext(patch.object(ws, "command", side_effect=self.guest))
+        self.copy = self.enterContext(patch.object(ws, "copy_bundle"))
         self.head = self.revision
         self.dirty = ""
         self.tracked = ""
@@ -26,11 +29,13 @@ class WorkspaceTests(unittest.TestCase):
     def guest(self, executable, *args, **kwargs):
         if executable == "/usr/bin/findmnt":
             return "ext4"
-        if executable == "/usr/bin/wslpath":
-            return "/mnt/d/Windows checkout"
-        if args[0] == "clone":
+        if args[0] == "init":
             args[-1].mkdir(mode=0o700)
             (args[-1] / ".git").mkdir(mode=0o700)
+            return ""
+        if "list-heads" in args:
+            return self.revision + " HEAD"
+        if "bundle" in args or "checkout" in args:
             return ""
         if "rev-parse" in args:
             return str(args[2]) if args[-1] == "--show-toplevel" else self.head
@@ -42,14 +47,16 @@ class WorkspaceTests(unittest.TestCase):
         return self.dirty
 
     def stage(self):
-        ws.stage(self.root, self.revision, 1, "Windows checkout")
+        ws.stage(self.root, self.revision, 1, "Windows checkout/HEAD.bundle", "b" * 64)
 
     def test_stage_then_reuse_private_linux_checkout(self):
         self.stage()
         self.stage()
-        clones = [call.args for call in self.command.call_args_list if "clone" in call.args]
-        self.assertEqual(len(clones), 1)
-        self.assertIn("file:///mnt/d/Windows%20checkout", clones[0])
+        self.copy.assert_called_once()
+        self.assertEqual(self.copy.call_args.args[0], "Windows checkout/HEAD.bundle")
+        imports = [call.args for call in self.command.call_args_list if "unbundle" in call.args]
+        self.assertEqual(len(imports), 1)
+        self.assertEqual(imports[0][-1], self.copy.call_args.args[1])
         self.assertEqual(self.state.stat().st_mode & 0o777, 0o700)
         self.assertEqual(list(self.home.rglob(".tsw-probe-*")), [])
 
@@ -68,7 +75,7 @@ class WorkspaceTests(unittest.TestCase):
     def test_reject_windows_mount_and_foreign_owner_before_probe(self):
         with patch.object(ws, "probe") as probe:
             with self.assertRaises(ws.WorkspaceError):
-                ws.stage(Path("/mnt/d/repo"), self.revision, 1, "source")
+                ws.stage(Path("/mnt/d/repo"), self.revision, 1, "source", "b" * 64)
             with patch.object(os, "geteuid", return_value=self.home.stat().st_uid + 1):
                 with self.assertRaisesRegex(ws.WorkspaceError, "owner"):
                     self.stage()
@@ -114,3 +121,64 @@ class WorkspaceTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 ws.probe(self.home)
         self.assertEqual(list(self.home.iterdir()), [])
+
+
+class BundleTransferTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.home = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.source = self.home / "Windows checkout"
+        self.bundle = self.home / "Windows staging.bundle"
+        self.target = self.home / "Linux checkout"
+        self.enterContext(patch.object(ws, "operator_home", return_value=self.home))
+        self.enterContext(patch.object(ws, "tls_root", return_value=self.home))
+        command = ws.command
+
+        def guest(executable, *args, **kwargs):
+            if executable == "/usr/bin/findmnt":
+                return "ext4"
+            if executable == "/usr/bin/wslpath":
+                return str(self.bundle)
+            return command(executable, *args, **kwargs)
+
+        self.enterContext(patch.object(ws, "command", side_effect=guest))
+        git = ("/usr/bin/git", "-C", self.source)
+        command("/usr/bin/git", "init", "-q", self.source)
+        (self.source / ".gitignore").write_text(".tiny-swarm-world/\n.tiny-swarm/\n")
+        command(*git, "add", ".gitignore")
+        command(*git, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "test")
+        self.pin = command(*git, "rev-parse", "HEAD")
+        command(*git, "bundle", "create", "-q", self.bundle, "HEAD")
+        self.digest = sha256(self.bundle.read_bytes()).hexdigest()
+
+    def stage(self, pin=None):
+        ws.stage(self.target, pin or self.pin, 1, "Windows staging.bundle", self.digest)
+
+    def test_import_pinned_head_without_source_access_or_dead_remote(self):
+        self.source.rename(self.home / "unavailable")
+        self.stage()
+        self.bundle.unlink()
+        self.stage()
+        git = ("/usr/bin/git", "-C", self.target)
+        self.assertEqual(ws.command(*git, "rev-parse", "HEAD"), self.pin)
+        self.assertEqual(ws.command(*git, "remote"), "")
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), ["Linux checkout", "unavailable"])
+
+    def test_wrong_head_corruption_and_bad_format_leave_no_checkout(self):
+        with self.assertRaisesRegex(ws.WorkspaceError, "revision"):
+            self.stage("b" * 40)
+        self.bundle.write_bytes(b"damaged")
+        with self.assertRaisesRegex(ws.WorkspaceError, "digest"):
+            self.stage()
+        self.digest = sha256(self.bundle.read_bytes()).hexdigest()
+        with self.assertRaises((subprocess.CalledProcessError, ws.WorkspaceError)):
+            self.stage()
+        self.assertEqual(set(self.home.iterdir()), {self.source, self.bundle})
+
+    def test_size_and_time_limits_before_import(self):
+        with patch.object(ws, "MAX_BUNDLE_BYTES", 1), self.assertRaisesRegex(ws.WorkspaceError, "size"):
+            self.stage()
+        with patch.object(ws.time, "monotonic", side_effect=[0, 301]), self.assertRaisesRegex(
+                ws.WorkspaceError, "timed out"):
+            self.stage()
+        self.assertEqual(set(self.home.iterdir()), {self.source, self.bundle})
