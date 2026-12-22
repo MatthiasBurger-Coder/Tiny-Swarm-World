@@ -1,0 +1,188 @@
+{
+  "project": "Tiny-Swarm-World",
+  "skills": {
+    "three-amigos-requirement-gatekeeper": "review",
+    "root-cause-analysis": "diagnosis",
+    "rca-three-amigos-resolution": "review",
+    "execution-profile-router": "intake",
+    "workflow-executor": "transitions",
+    "requirement-engineering": "requirements",
+    "quality-gate": "verification",
+    "git-branch-strategy": "start",
+    "git-commit-preparation": "commit",
+    "git-clean": "cleanup",
+    "architecture-hexagonal": "architecture",
+    "issue-completion-auditor": "trace",
+    "github-sub-issues": "issue"
+  },
+  "routes": {
+    "intake": {
+      "files": [
+        "workflows/ai-assisted-software-lifecycle/references/intake.md"
+      ],
+      "requires": []
+    },
+    "transitions": {
+      "files": [
+        "workflows/ai-assisted-software-lifecycle/references/transition-model.md"
+      ],
+      "requires": []
+    },
+    "budget": {
+      "files": [
+        "workflows/ai-assisted-software-lifecycle/references/budget.md",
+        "workflows/ai-assisted-software-lifecycle/references/retry.md"
+      ],
+      "requires": []
+    },
+    "review": {
+      "files": [
+        "workflows/ai-assisted-software-lifecycle/WORKFLOW.md",
+        "workflows/ai-assisted-software-lifecycle/references/verification-scope.md"
+      ],
+      "requires": []
+    },
+    "five-amigos": {
+      "files": [
+        "workflows/five-amigos-round-table/WORKFLOW.md",
+        "workflows/five-amigos-round-table/templates/report-template.md"
+      ],
+      "requires": [
+        "review"
+      ]
+    },
+    "requirements": {
+      "files": [
+        "workflows/requirements-to-evidence/references/identity.md",
+        "workflows/requirements-to-evidence/references/elicitation.md",
+        "workflows/requirements-to-evidence/references/quality.md"
+      ],
+      "requires": []
+    },
+    "issue": {
+      "files": [
+        "workflows/requirements-to-evidence/references/enrichment.md",
+        "workflows/requirements-to-evidence/references/issue-dictionary.md"
+      ],
+      "requires": [
+        "intake"
+      ]
+    },
+    "specification": {
+      "files": [
+        "workflows/requirements-to-evidence/references/issue-master.md",
+        "workflows/requirements-to-evidence/references/example-mapping.md"
+      ],
+      "requires": []
+    },
+    "trace": {
+      "files": [
+        "workflows/requirements-to-evidence/references/trace-links.md",
+        "workflows/requirements-to-evidence/references/impact.md",
+        "workflows/requirements-to-evidence/references/qualification.md",
+        "workflows/ai-assisted-software-lifecycle/references/reuse.md"
+      ],
+      "requires": []
+    },
+    "defect": {
+      "files": [
+        "workflows/ai-assisted-software-lifecycle/references/defect-risk.md"
+      ],
+      "requires": []
+    },
+    "diagnosis": {
+      "files": [
+        "workflows/ai-assisted-software-lifecycle/references/diagnosis-depth.md",
+        "workflows/ai-assisted-software-lifecycle/references/diagnosis.md"
+      ],
+      "requires": [
+        "defect"
+      ]
+    },
+    "feature": {
+      "files": [
+        "workflows/ai-assisted-software-lifecycle/references/option-assessment.md"
+      ],
+      "requires": []
+    },
+    "planning": {
+      "files": [
+        "workflows/agile-work-management/WORKFLOW.md",
+        "workflows/requirements-to-evidence/references/slices.md",
+        "workflows/requirements-to-evidence/references/prioritization.md"
+      ],
+      "requires": []
+    },
+    "architecture": {
+      "files": [
+        "workflows/architecture-design/WORKFLOW.md"
+      ],
+      "requires": []
+    },
+    "documentation": {
+      "files": [
+        "workflows/documentation-as-code/WORKFLOW.md"
+      ],
+      "requires": []
+    },
+    "start": {
+      "files": [
+        "workflows/git-delivery/references/branch-plan.md",
+        "workflows/git-delivery/references/permissions.md",
+        "workflows/git-delivery/references/reservations.md",
+        "workflows/git-delivery/references/worktree.md",
+        "workflows/git-delivery/references/task-binding.md"
+      ],
+      "requires": []
+    },
+    "commit": {
+      "files": [
+        "workflows/git-delivery/references/delta.md",
+        "workflows/git-delivery/references/commits.md"
+      ],
+      "requires": []
+    },
+    "finish": {
+      "files": [
+        "workflows/git-delivery/references/publication.md",
+        "workflows/git-delivery/references/delivery-state.md",
+        "workflows/git-delivery/operator-handoff.md"
+      ],
+      "requires": []
+    },
+    "release": {
+      "files": [
+        "workflows/git-delivery/references/release.md",
+        "workflows/git-delivery/references/hotfix.md"
+      ],
+      "requires": []
+    },
+    "cleanup": {
+      "files": [
+        "workflows/git-delivery/references/cleanup.md"
+      ],
+      "requires": []
+    },
+    "verification": {
+      "files": [
+        "workflows/ai-assisted-software-lifecycle/references/verification-scope.md",
+        "workflows/requirements-to-evidence/references/qualification.md"
+      ],
+      "requires": []
+    },
+    "adoption": {
+      "files": [
+        "workflows/ai-assisted-software-lifecycle/references/capability-ownership.md",
+        "workflows/ai-assisted-software-lifecycle/references/capability-catalog.md"
+      ],
+      "requires": []
+    },
+    "learning": {
+      "files": [
+        "workflows/ai-assisted-software-lifecycle/references/learning.md",
+        "workflows/ai-assisted-software-lifecycle/references/efficiency.md"
+      ],
+      "requires": []
+    }
+  }
+}

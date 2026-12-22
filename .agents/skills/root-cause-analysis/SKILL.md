@@ -9,7 +9,15 @@ description: >-
 
 # Root Cause Analysis
 
-Führe die Analyse als Hub-and-Spoke-Workflow mit genau den fünf unten definierten Phasen. Der Hub koordiniert, hält Scope, Evidenzregister und Rundenzähler und prüft Übergaben. Log-Auswertung, Tracing und tiefe Code-Recherche liegen bei den Workern. Der Abschluss ist ein Bericht im Chat.
+Use the [pinned guidance](../../capabilities/routes.json) for this decision.
+Run `python3 -B .agents/capabilities/resolver.py root-cause-analysis --read-only`
+from the project root within local permissions. Reuse an already verified
+selection. Local gates below remain mandatory. If unavailable, record the
+shared evidence gap and keep local restrictions.
+The shared diagnosis route owns common phase transitions. The following
+local adapter binds worker inputs, gate IDs, limits and handoffs.
+
+Der Hub koordiniert, hält Scope, Evidenzregister und Rundenzähler und prüft Übergaben. Log-Auswertung, Tracing und tiefe Code-Recherche liegen bei den Workern. Der Abschluss ist ein Bericht im Chat.
 
 Bei TSW-Issues ordne die Befunde den Anforderungs-IDs aus der
 [Issue-Completion-Disziplin](../../../documentation/handbook/05-development/process/issue-completion-discipline.md)
