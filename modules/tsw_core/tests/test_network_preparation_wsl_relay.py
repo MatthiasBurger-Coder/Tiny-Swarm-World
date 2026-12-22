@@ -137,3 +137,90 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             proof[0]["NeedDaemonReload"] = "yes"
             with self.assertRaisesRegex(RuntimeError, "Unverified"):
                 exec("bridges = " + checks, scope)
+
+
+class RelayObservationTests(unittest.IsolatedAsyncioTestCase):
+    def test_only_protected_root_files_supply_proof(self):
+        from pathlib import Path
+        from types import SimpleNamespace
+
+        assets = ROOT / "modules/tsw_windows_wsl/access"
+        contents = {
+            "/run/tsw566-n26-https/table": b"1",
+            "/etc/systemd/system/tsw566-n26-https.service": (assets / "https.service").read_bytes(),
+            "/usr/local/lib/tsw566-n26-https.py": (assets / "https.py").read_bytes(),
+        }
+        runtime = "/run/tsw566-n26-https"
+        overrides = {}
+
+        def metadata(path):
+            name = str(path)
+            mode = 0o100600 if name in contents else 0o40700 if name == runtime else 0o40755
+            fields = dict(st_uid=0, st_mode=mode, st_nlink=1)
+            fields.update(overrides.get(name, {}))
+            return SimpleNamespace(**fields)
+
+        with (patch.object(Path, "lstat", metadata),
+              patch.object(Path, "read_bytes", lambda path: contents[str(path)])):
+            self.assertEqual(wsl_relay.relay_files(), ("1", WslRelay.unit, WslRelay.script))
+            for name, changes in (
+                ("/usr/local", {"st_mode": 0o40777}),
+                (runtime, {"st_mode": 0o40755}),
+                (runtime + "/table", {"st_nlink": 2}),
+                ("/usr/local/lib/tsw566-n26-https.py", {"st_uid": 1000}),
+                ("/etc/systemd/system/tsw566-n26-https.service", {"st_mode": 0o120777}),
+            ):
+                overrides = {name: changes}
+                with self.subTest(path=name), self.assertRaises(RuntimeError):
+                    wsl_relay.relay_files()
+
+    async def test_real_observer_routes_privileged_reads_and_rechecks_identity(self):
+        proof = evidence()
+        snapshot = nft_fixture()
+        snapshot["nftables"].extend(proof[-1]["nftables"])
+        service = "\n".join(f"{key}={value}" for key, value in proof[0].items())
+        route = '[{"dev":"eth0","gateway":"192.0.2.1"}]'
+        address = '[{"addr_info":[{"family":"inet","local":"192.0.2.2","prefixlen":24}]}]'
+        reads = ["wsl\n", service, route, address, service, route, address]
+
+        async def privileged(args):
+            if args[0] == "python3":
+                self.assertEqual(args[1:5], ("-I", "-S", "-B", "-c"))
+                self.assertIn("def relay_files()", args[5])
+                return json.dumps(proof[2:5])
+            self.assertEqual(args, ("nft", "-j", "list", "table", "ip", "tsw566_n26_https"))
+            return json.dumps(proof[-1])
+
+        with patch(PACKAGE + ".runtime.privileged", side_effect=privileged):
+            with patch(PACKAGE + ".runtime.command", side_effect=reads):
+                self.assertEqual(await wsl_relay.project(snapshot), nft_fixture())
+            for index, replacement, error in (
+                (0, "kvm", RuntimeError),
+                (2, route.replace("eth0", "eth1"), RuntimeError),
+                (3, "[]", NetworkPreparationFailure),
+                (4, service.replace("MainPID=22", "MainPID=23"), RuntimeError),
+                (6, address.replace("192.0.2.2", "192.0.2.3"), RuntimeError),
+            ):
+                changed = reads.copy()
+                changed[index] = replacement
+                with (self.subTest(index=index), patch(PACKAGE + ".runtime.command", side_effect=changed),
+                      self.assertRaises(error)):
+                    await wsl_relay.project(snapshot)
+
+    async def test_malformed_snapshot_fails_before_privileged_read(self):
+        with patch(PACKAGE + ".runtime.privileged") as read:
+            for snapshot in (None, {}, {"nftables": [{}]}, {"nftables": [{"table": {}, "rule": {}}]}):
+                with self.assertRaises(NetworkPreparationFailure):
+                    await wsl_relay.project(snapshot)
+            read.assert_not_awaited()
+
+    def test_malformed_live_table_never_counts_as_proof(self):
+        for change in (
+            lambda rows: rows[0]["table"].update(handle=True),
+            lambda rows: rows[3]["rule"]["expr"][4]["counter"].update(bytes=-1),
+            lambda rows: rows.append({"chain": {"table": "foreign"}}),
+        ):
+            proof = evidence()
+            change(proof[-1]["nftables"])
+            with self.assertRaises(NetworkPreparationFailure):
+                WslRelay.verify(evidence()[-1]["nftables"], proof)
