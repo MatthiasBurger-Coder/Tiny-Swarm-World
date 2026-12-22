@@ -1,3 +1,4 @@
+#requires -Version 7.3
 # Windows owner account. Check-only unless -Apply is present.
 [CmdletBinding()]
 param(
@@ -13,6 +14,9 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/setup_adapters.ps1"
+. "$PSScriptRoot/provision.ps1"
+. "$PSScriptRoot/provision_adapters.ps1"
 
 function Get-TswDigest([byte[]]$Data) {
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -21,8 +25,8 @@ function Get-TswDigest([byte[]]$Data) {
 }
 
 function Get-TswBundle {
-    $cmd = @('-d',$Distro,'-u',$LinuxUser,'--cd',$Repository,'--exec','/usr/bin/python3','-I','-B',
-        'modules/tsw_windows_wsl/wsl_access.py','--export','--distro',$Distro,'--ca-sha256',$CaSha256.ToLowerInvariant())
+    $cmd = @('-d',$Distro,'-u',$LinuxUser,'--cd',$Repository,'--exec','/usr/bin/python3','-I','-S','-B',
+        'modules/tsw_windows_wsl/access_runtime.py','--export','--distro',$Distro,'--ca-sha256',$CaSha256.ToLowerInvariant())
     if ($TlsRoot) { $cmd += @('--tls-root',$TlsRoot) }
     $lines = & wsl.exe @cmd
     if ($LASTEXITCODE -ne 0 -or @($lines).Count -ne 1) { throw 'WSL public export failed' }
@@ -112,8 +116,7 @@ function Set-TswTrust([byte[]]$RootBytes, [byte[]]$CrlBytes) {
     }
 }
 
-function Confirm-TswChain([string]$LeafDigest) {
-    $name = 'portainer.tsw.local'
+function Confirm-TswChain([string]$Name, [string]$LeafDigest) {
     $tcp = [Net.Sockets.TcpClient]::new($name,443)
     $stream = [Net.Security.SslStream]::new($tcp.GetStream(),$false)
     $chain = [Security.Cryptography.X509Certificates.X509Chain]::new()
@@ -137,6 +140,7 @@ function Confirm-TswServices {
     do {
         $failed = @()
         foreach ($service in $expected.Keys) {
+            Confirm-TswChain "$service.tsw.local" $bundle.leaf_sha256
             $code = curl.exe -q --noproxy '*' --connect-timeout 4 --max-time 10 -sS -o NUL -w '%{http_code}' "https://$service.tsw.local/"
             $rc = $LASTEXITCODE
             Write-Output "$service curl=$rc HTTP=$code"
@@ -151,9 +155,22 @@ function Confirm-TswServices {
 if ($TrustMachineRoot -and -not $Apply) { throw 'Machine trust requires -Apply and explicit approval' }
 if ($env:OS -ne 'Windows_NT') { throw 'Run on the Windows host' }
 $expected = @{portainer=200; nexus=200; infisical=200; 'service-access'=200; traefik=401}
+$target = @{ Distro = $Distro; LinuxUser = $LinuxUser; Repository = $Repository }
+$inventory = Get-TswGuestInventory
+Assert-TswOwnedGuest $inventory $inventory.Record
+if ($inventory.Record.Status -cne 'verified' -or $inventory.Record.Distro -cne $Distro -or
+    $inventory.Record.LinuxUser -cne $LinuxUser) {
+    throw 'Require the verified dedicated guest and operator from provisioning'
+}
+$revision = Get-TswWindowsRevision
+if (!(Test-TswRunningGuest $target) -or !(Test-TswGuestCheckout $target $revision)) {
+    throw 'Require a running guest, matching revision and verified bridge ownership before trust changes'
+}
+$curlVersion = curl.exe -q --version
+if ($LASTEXITCODE -or !($curlVersion -match 'Schannel')) { throw 'Windows Schannel curl required' }
 $bundle = Get-TswBundle
 Confirm-TswRoute $bundle.guest
 Set-TswTrust ([Convert]::FromBase64String($bundle.ca)) ([Convert]::FromBase64String($bundle.crl))
-Confirm-TswChain $bundle.leaf_sha256
 Confirm-TswServices
-Write-Output "Windows HTTPS verified. CRL next update $($bundle.expires)"
+Confirm-TswRoute $bundle.guest
+Write-Output "Windows HTTPS verified at $revision. CRL next update $($bundle.expires)"

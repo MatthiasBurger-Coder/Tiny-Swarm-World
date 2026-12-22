@@ -28,13 +28,11 @@ from tiny_swarm_world.infrastructure.composition_platform import build_host_envi
 from tiny_swarm_world.infrastructure.composition_setup import setup_host_factory
 from tiny_swarm_world.infrastructure.project_paths import default_project_paths
 
+from .access import binding
 
-# Reviewed archive f57d3055 and Classic 2ef39737. The installed config is
-# serialized by PowerShell, so compare its contents before checking its digest.
-MANIFEST = "5319e9bafe8dc87986cd15d7a01ffe31b454662daf0f6ea8c6dde277e504ab18"
+MANIFEST = binding.MEMBERS["host-bindings.json"]
 FILES = {
-    "tws-wsl-bridge.ps1": "6f0c2a7a5ce2bcefda7eebc99a9849cefcdd518aef7362cf6df3d72d4acf8f49",
-    "tws-wsl-bridge-service.ps1": "cbb30b1039399a89ca8527d497b6e84bf84f7295b8be2a9b8046b7ffd038a1e5",
+    **{Path(name).name: value for name, value in binding.MEMBERS.items() if name.endswith(".ps1")},
     "ports.yaml": "80df9f74d029110c4464ffe73bdfeca3d7ae4a38f152ba7f7502ffae2aa8c9c1",
 }
 CONFIG = "tws-wsl-bridge.config.json"
@@ -48,9 +46,7 @@ def digest(path: Path) -> str:
     return sha256(path.read_bytes()).hexdigest()
 
 
-def expected_config(distro: str) -> dict[str, object]:
-    return dict(distro=distro, listenAddress="127.0.0.1", hostsAddress="127.0.0.1",
-                firewallRulePrefix="Tiny Swarm World", discoveryIntervalMinutes=1, hostNames=[])
+expected_config = binding.config
 
 
 def bundle_matches(directory: Path, distro: str, hashes: object) -> bool:
@@ -78,6 +74,7 @@ def inspect_bridge() -> bool:
     manifest = Path(os.environ["TSW_HOST_BINDINGS_PATH"])
     if not distro or not manifest.is_absolute() or digest(manifest) != MANIFEST:
         return False
+    binding.verify(manifest.parent, distro)
     bridge = WindowsNetworkPreparation(
         WindowsCommandRunner(executable="/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"),
         paths.repository_root, paths.config_root,

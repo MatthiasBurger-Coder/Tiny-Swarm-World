@@ -38,6 +38,7 @@ Cross-references from other parts do not change that ownership.
 * link:{handbook-root}handbook/07-evidence-release/evidence/cred09-source-precedence-completion.md[cred09-source-precedence-completion.md]
 * link:{handbook-root}handbook/07-evidence-release/evidence/credential-transition-verification.md[credential-transition-verification.md]
 * link:{handbook-root}handbook/07-evidence-release/evidence/incus-7.8-native-listener-qualification.md[Incus 7.8 native Linux listener qualification]
+* link:{handbook-root}handbook/07-evidence-release/evidence/incus-7.8-wsl-listener-qualification.md[Incus 7.8 listener qualification on Ubuntu 24.04 WSL2]
 * link:{handbook-root}handbook/07-evidence-release/evidence/issue-566-wsl-feasibility.md[WSL-01 technical feasibility and compatibility assessment]
 * link:{handbook-root}handbook/07-evidence-release/evidence/issue-363-credential-cookie-form-20261003.md[issue-363-credential-cookie-form-20261003.md]
 * link:{handbook-root}handbook/07-evidence-release/evidence/issue-363-final-source-applicability-20261003.md[issue-363-final-source-applicability-20261003.md]

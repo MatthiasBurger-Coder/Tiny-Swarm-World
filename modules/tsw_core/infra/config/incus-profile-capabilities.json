@@ -14,6 +14,13 @@
       "fixture_source_revision": "b4eab50a76c3d44ef416f20a43e3b408a80950c8",
       "fixture_sha256": "e47958d35dce872985778a4a1017a21a508dadbb4b0a6b5214a370afb5394878",
       "host": "native-linux"
+    },
+    {
+      "client_version": "7.8",
+      "server_version": "7.8",
+      "fixture_source_revision": "77324695eb7874fdf5a8bbd9193107e80f04fcfa",
+      "fixture_sha256": "2e411d0bb2daa4d337fab859377a49d376577decd8c47acb0004fde5dfee7c6f",
+      "host": "wsl2-ubuntu-24.04-amd64"
     }
   ]
 }

@@ -1,6 +1,5 @@
 """Isolated guest provisioning tests. No real Incus, systemd or trust changes."""
 import datetime
-import hashlib
 import importlib.util
 import json
 import os
@@ -18,7 +17,7 @@ if HAS_CRYPTO:
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
     from modules.tsw_windows_wsl import wsl_access as access
-    from modules.tsw_windows_wsl.access import authority, binding, install_units
+    from modules.tsw_windows_wsl.access import authority, install_units
 
 
 class NetworkTests(unittest.TestCase):
@@ -59,6 +58,18 @@ class NetworkTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_CRYPTO, "Requires guest python3-cryptography")
 class GuestTests(unittest.TestCase):
+    def test_guest_dns_rejects_mixed_answers_and_missing_routes(self):
+        local = (2, 1, 6, "", ("127.0.0.1", 443))
+        with patch.object(socket, "getaddrinfo", return_value=[local]) as lookup:
+            access.check_guest_dns()
+            self.assertEqual(lookup.call_count, 5)
+            lookup.return_value = [local, (2, 1, 6, "", ("192.0.2.1", 443))]
+            with self.assertRaisesRegex(ValueError, "Unexpected guest DNS"):
+                access.check_guest_dns()
+            lookup.side_effect = socket.gaierror()
+            with self.assertRaisesRegex(ValueError, "lookup failed"):
+                access.check_guest_dns()
+
     def test_controller_drift_and_dirty_tree_block_elevation(self):
         cp = {"intent": {"profile": {"controller_revision": "a" * 40}}}
         with patch.object(access.subprocess, "check_output",
@@ -83,21 +94,6 @@ class GuestTests(unittest.TestCase):
                          dict(intent={**cp["intent"], "catalog_ports": [443, 54443]})):
             with self.assertRaises(ValueError):
                 access.pinned({**cp, **override}, rows)
-
-    def test_binding_repeat_and_changed_guest(self):
-        raw = {name: name.encode() for name in binding.MEMBERS}
-        hashes_by_name = {name: hashlib.sha256(data).hexdigest() for name, data in raw.items()}
-        def archive(args, **kwargs):
-            return raw[args[-1].split(":", 1)[1]]
-        with tempfile.TemporaryDirectory() as folder, patch.object(binding, "MEMBERS", hashes_by_name), \
-                patch.object(binding.subprocess, "check_output", side_effect=archive):
-            root = Path(folder)
-            binding.prepare(root, "A", False)
-            self.assertFalse(list(root.iterdir()))
-            binding.prepare(root, "A", True)
-            self.assertIn("verified", binding.prepare(root, "A", True))
-            with self.assertRaises(ValueError):
-                binding.prepare(root, "B", True)
 
     def test_transient_startup_retries_but_trust_failure_stops(self):
         with patch.object(access.time, "sleep"), patch.object(authority, "public_bundle",

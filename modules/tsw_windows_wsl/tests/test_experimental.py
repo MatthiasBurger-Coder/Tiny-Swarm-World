@@ -6,10 +6,54 @@ import unittest
 from unittest.mock import Mock, patch
 
 from modules.tsw_windows_wsl import experimental as exp
+from modules.tsw_windows_wsl.access import binding
 from tiny_swarm_world.infrastructure import composition_platform
 
 
 class ExperimentalTests(unittest.TestCase):
+    def test_binding_repeat_and_changed_guest(self):
+        from tiny_swarm_world.infrastructure.host_bindings import windows_bridge_binding
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            with self.assertRaisesRegex(ValueError, "Explicit guest"):
+                binding.prepare(root, "auto", True)
+            binding.prepare(root, "A", False)
+            self.assertFalse(list(root.iterdir()))
+            binding.prepare(root, "A", True)
+            target = root / ".tiny-swarm-world/wsl-host-binding"
+            manifest = target / "host-bindings.json"
+            with patch.dict(os.environ, {"TSW_HOST_BINDINGS_PATH": str(manifest)}, clear=True):
+                resolved = windows_bridge_binding(root)
+            self.assertEqual(resolved.config, target / binding.CONFIG)
+            self.assertEqual(set(resolved.identity_assets), {target / name for name in (*binding.MEMBERS, binding.CONFIG)})
+            self.assertEqual(json.loads(resolved.config.read_text())["listenAddress"], "127.0.0.1")
+            self.assertIn("verified", binding.prepare(root, "A", True))
+            with self.assertRaises(ValueError):
+                binding.prepare(root, "B", True)
+            resolved.script.chmod(0o666)
+            with self.assertRaisesRegex(ValueError, "ownership"):
+                binding.prepare(root, "A", True)
+            resolved.script.chmod(0o600)
+            extra = resolved.script.with_name("extra.ps1")
+            extra.write_text("foreign")
+            with self.assertRaisesRegex(ValueError, "Unexpected"):
+                binding.prepare(root, "A", True)
+            self.assertEqual(extra.read_text(), "foreign")
+
+    def test_failed_staging_and_foreign_target(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            parent = root / ".tiny-swarm-world"
+            with patch.object(binding, "verify", side_effect=ValueError("drift")), self.assertRaises(ValueError):
+                binding.prepare(root, "A", True)
+            self.assertEqual(list(parent.iterdir()), [])
+            target = parent / "wsl-host-binding"
+            target.symlink_to(root)
+            with self.assertRaises(ValueError):
+                binding.prepare(root, "A", True)
+            self.assertTrue(target.is_symlink())
+
     def test_setup_and_recovery_export_only_missing_traefik_names(self):
         from tiny_swarm_world.domain.configuration.configuration_contract import TRAEFIK_SECRET_NAME_DEFAULTS
 

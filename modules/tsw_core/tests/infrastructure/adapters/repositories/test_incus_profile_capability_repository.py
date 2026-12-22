@@ -31,6 +31,34 @@ class CapabilityRepositoryTests(unittest.TestCase):
                     self.assertTrue(matrix.admits('6.0.5', '6.0.5'))
                     self.assertEqual(matrix.admits('7.8', '7.8'), kind is HostEnvironmentKind.NATIVE_LINUX)
 
+    def test_shipped_pair_selects_only_the_evidence_for_the_observed_host(self):
+        root = Path(__file__).resolve().parents[6]
+        repository = IncusProfileCapabilityRepository(root)
+        target = 'tiny_swarm_world.infrastructure.adapters.repositories.incus_profile_capability_repository'
+        with patch(target + '.HostEnvironmentDetector') as detector, patch('platform.machine') as arch, \
+                patch('platform.freedesktop_os_release') as release:
+            for kind, system, version, machine, admitted in (
+                (HostEnvironmentKind.NATIVE_LINUX, 'ubuntu', '26.04', 'x86_64', 'native-linux'),
+                (HostEnvironmentKind.WSL2, 'ubuntu', '24.04', 'x86_64', 'wsl2-ubuntu-24.04-amd64'),
+                (HostEnvironmentKind.WSL2, 'ubuntu', '26.04', 'x86_64', None),
+                (HostEnvironmentKind.WSL2, 'debian', '24.04', 'x86_64', None),
+                (HostEnvironmentKind.WSL2, 'ubuntu', '24.04', 'aarch64', None),
+                (HostEnvironmentKind.WSL1_UNSUPPORTED, 'ubuntu', '24.04', 'x86_64', None),
+                (HostEnvironmentKind.SANDBOX_UNVERIFIED, 'ubuntu', '24.04', 'x86_64', None),
+            ):
+                with self.subTest(kind=kind, system=system, version=version, machine=machine):
+                    detector.return_value.detect.return_value.environment = kind
+                    arch.return_value = machine
+                    release.return_value = {'ID': system, 'VERSION_ID': version}
+                    matrix = repository.load()
+                    self.assertTrue(matrix.admits('6.0.5', '6.0.5'))
+                    self.assertFalse(matrix.admits('7.8', '7.8.0'))
+                    selected = [row.host for row in matrix.admitted_versions if row.client_version == '7.8']
+                    self.assertEqual(selected, [admitted] if admitted else [])
+            detector.return_value.detect.return_value.environment = HostEnvironmentKind.WSL2
+            release.side_effect = OSError
+            self.assertFalse(repository.load().admits('7.8', '7.8'))
+
     def test_c_empty_k_populated_are_read_only_exact_pair_assets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

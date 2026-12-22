@@ -62,6 +62,18 @@ class ProfileIntentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ProfileCapabilityMatrix.model_validate_json(json.dumps(raw))
 
+    def test_same_pair_requires_disjoint_ordered_host_evidence(self):
+        raw = admitted_fixture().model_dump(mode='json')
+        row = raw['admitted_versions'][0]
+        native = dict(row, host='native-linux')
+        guest = dict(row, host='wsl2-ubuntu-24.04-amd64', fixture_sha256='e' * 64)
+        raw['admitted_versions'] = [native, guest]
+        self.assertEqual(len(ProfileCapabilityMatrix.model_validate_json(json.dumps(raw)).admitted_versions), 2)
+        for invalid in ([row, guest], [native, native], [guest, native], [dict(row, host='wsl1')]):
+            raw['admitted_versions'] = invalid
+            with self.assertRaises(ValueError):
+                ProfileCapabilityMatrix.model_validate_json(json.dumps(raw))
+
     def test_candidate_matrix_compares_short_versions_exactly(self):
         raw = admitted_fixture().model_dump(mode='json')
         raw['admitted_versions'][0].update(client_version='7.8', server_version='7.8')

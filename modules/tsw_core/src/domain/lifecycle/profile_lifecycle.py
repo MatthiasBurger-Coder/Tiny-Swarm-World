@@ -24,7 +24,7 @@ class ProfileCapabilityEntry(Contract):
     server_version: INCUS_VERSION
     fixture_source_revision: Revision
     fixture_sha256: SHA256
-    host: Literal['native-linux'] | None = None
+    host: Literal['native-linux', 'wsl2-ubuntu-24.04-amd64'] | None = None
 
 
 class ProfileCapabilityMatrix(Contract):
@@ -34,9 +34,12 @@ class ProfileCapabilityMatrix(Contract):
 
     @model_validator(mode='after')
     def unique_admissions(self) -> Self:
-        keys = [(row.client_version, row.server_version) for row in self.admitted_versions]
+        keys = [(row.client_version, row.server_version, row.host or '') for row in self.admitted_versions]
         if keys != sorted(set(keys)):
             raise ValueError('Capability admissions must be unique and ordered.')
+        unrestricted = {(client, server) for client, server, host in keys if not host}
+        if any(host and (client, server) in unrestricted for client, server, host in keys):
+            raise ValueError('An unrestricted pair cannot also have host-specific admissions.')
         return self
 
     def admits(self, client: str, server: str) -> bool:

@@ -1,6 +1,7 @@
 """Read only the reviewed capability asset; no environment/version guessing."""
 from pathlib import Path
 import json
+import platform
 
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
 from tiny_swarm_world.domain.host_environment import HostEnvironmentKind
@@ -17,6 +18,20 @@ def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+def _qualified_host() -> str | None:
+    kind = HostEnvironmentDetector().detect().environment
+    if kind is HostEnvironmentKind.NATIVE_LINUX:
+        return 'native-linux'
+    if kind is HostEnvironmentKind.WSL2 and platform.machine() == 'x86_64':
+        try:
+            release = platform.freedesktop_os_release()
+        except OSError:
+            return None
+        if release.get('ID') == 'ubuntu' and release.get('VERSION_ID') == '24.04':
+            return 'wsl2-ubuntu-24.04-amd64'
+    return None
+
+
 class IncusProfileCapabilityRepository:
     def __init__(self, root: Path):
         self.path = root / 'modules/tsw_core/infra/config/incus-profile-capabilities.json'
@@ -28,10 +43,10 @@ class IncusProfileCapabilityRepository:
             raw = self.path.read_bytes()
             json.loads(raw, object_pairs_hook=_unique)
             matrix = ProfileCapabilityMatrix.model_validate_json(raw)
-            if (any(entry.host is not None for entry in matrix.admitted_versions)
-                    and HostEnvironmentDetector().detect().environment is not HostEnvironmentKind.NATIVE_LINUX):
+            if any(entry.host is not None for entry in matrix.admitted_versions):
+                host = _qualified_host()
                 return matrix.model_copy(update={
-                    'admitted_versions': tuple(entry for entry in matrix.admitted_versions if entry.host is None),
+                    'admitted_versions': tuple(entry for entry in matrix.admitted_versions if entry.host in (None, host)),
                 })
             return matrix
         except (OSError, ValueError):
