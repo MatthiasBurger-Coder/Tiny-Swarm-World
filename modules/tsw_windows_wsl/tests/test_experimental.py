@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,54 @@ from unittest.mock import Mock, patch
 from modules.tsw_windows_wsl import experimental as exp
 from modules.tsw_windows_wsl.access import binding
 from tiny_swarm_world.infrastructure import composition_platform
+from tiny_swarm_world.infrastructure.adapters.preflight import windows_wsl_bridge_state as heartbeat
+
+
+class HeartbeatTests(unittest.TestCase):
+    def setUp(self):
+        self.inventory = dict(ownership="owned", action=None, blockers=[], distro="guest",
+                              observed_address="192.0.2.1", bridge_ready=True, routing_ready=True, agent_ready=True)
+        now = datetime.now(UTC)
+        self.state = dict(
+            generatedAt=(now - timedelta(seconds=2)).isoformat(), agentStatus="ready", driftReasons=[],
+            wslIp=self.inventory["observed_address"], listenAddress="127.0.0.1",
+            contractVersion=2, agentMode="windows-service", serviceName="TinySwarmWorldWslBridge",
+            bundleId="A" * 64, bundleHashes={name: "B" * 64 for name in heartbeat.WINDOWS_WSL_BRIDGE_BUNDLE_FILES},
+            mappings=[dict(listenPort=p, connectPort=p) for p in exp.PORTS],
+        )
+        self.updated = dict(self.state, generatedAt=now.isoformat())
+        self.pending = dict(self.state, generatedAt=(now - timedelta(seconds=1)).isoformat(),
+                            agentStatus="degraded", driftReasons=["reconcile_in_progress"])
+
+    def check_reads(self, expected, *states, waits=0):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            path.touch()
+            with patch.object(exp, "WINDOWS_WSL_BRIDGE_STATE", path), \
+                    patch.object(Path, "read_text", side_effect=[json.dumps(s) for s in states]) as read, \
+                    patch.object(heartbeat, "_current_wsl_ipv4", return_value="192.0.2.1"), \
+                    patch.object(heartbeat.time, "sleep") as sleep, patch.object(exp, "bundle_matches", return_value=True):
+                self.assertIs(exp.verify_heartbeat(Path(tmp), self.inventory, "guest"), expected)
+                self.assertEqual(read.call_count, len(states))
+                self.assertEqual(sleep.call_count, waits)
+
+    def test_only_transient_reconcile_can_settle(self):
+        self.check_reads(True, self.pending, self.pending, self.updated, self.updated, waits=2)
+        self.check_reads(False, *([self.pending] * 5), waits=4)
+        self.check_reads(False, dict(self.pending, driftReasons=["foreign_mapping"]))
+        self.check_reads(False, dict(self.pending, wslIp="192.0.2.2"))
+
+    def test_changed_generation_requires_a_stable_recheck(self):
+        self.check_reads(True, self.state, self.updated, self.updated, self.updated)
+        self.check_reads(True, self.state, self.pending, self.pending, self.updated, self.updated, waits=1)
+        self.check_reads(False, self.state, self.updated, self.updated, self.state)
+        self.check_reads(False, self.state, dict(self.updated, driftReasons=["foreign_mapping"]))
+        self.check_reads(False, self.state, dict(self.updated, mappings=[]))
+        self.check_reads(False, self.state, self.updated, dict(self.updated, contractVersion=1))
+
+    def test_inventory_blockers_remain_fatal(self):
+        self.inventory["blockers"] = ["collision"]
+        self.check_reads(False, self.state)
 
 
 class ExperimentalTests(unittest.TestCase):

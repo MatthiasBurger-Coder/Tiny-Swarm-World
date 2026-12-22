@@ -90,19 +90,32 @@ def inspect_bridge() -> bool:
         return False
     links = json.loads(subprocess.check_output(["/usr/sbin/ip", "-j", "-4", "addr"], timeout=5))
     inventory = asyncio.run(bridge.inspect(links))
-    # Protected inventory compares all routes with the pinned registry.
-    # Independently check the heartbeat and installed bundle on every phase.
-    status = windows_wsl_bridge_status(paths.repository_root, PORTS, reconcile_retry_attempts=0)
-    if not status.prepared or not ready(inventory, distro, status.current_wsl_ip):
-        return False
-    state = json.loads(WINDOWS_WSL_BRIDGE_STATE.read_text(encoding="utf-8-sig"))
-    return (
-        sorted((m["listenPort"], m["connectPort"]) for m in state["mappings"]) == [(p, p) for p in PORTS]
-        and state["generatedAt"] == status.generated_at and state["agentStatus"] == "ready"
-        and state["wslIp"] == status.current_wsl_ip and state["driftReasons"] == []
-        and state["listenAddress"] == "127.0.0.1"
-        and bundle_matches(WINDOWS_WSL_BRIDGE_STATE.parent / "bundle", distro, state["bundleHashes"])
-    )
+    return verify_heartbeat(paths.repository_root, inventory, distro)
+
+
+def verify_heartbeat(root: Path, inventory: dict, distro: str) -> bool:
+    # Windows releases the inventory mutex before these reads. A service tick
+    # can publish a pending heartbeat and then a new generation between them.
+    for _ in range(2):
+        status = windows_wsl_bridge_status(
+            root, PORTS, state_path=WINDOWS_WSL_BRIDGE_STATE, reconcile_retry_attempts=4,
+        )
+        if not status.prepared or not ready(inventory, distro, status.current_wsl_ip):
+            return False
+        state = json.loads(WINDOWS_WSL_BRIDGE_STATE.read_text(encoding="utf-8-sig"))
+        mappings = sorted((m["listenPort"], m["connectPort"]) for m in state["mappings"])
+        if (mappings != [(p, p) for p in PORTS] or state["wslIp"] != status.current_wsl_ip
+                or state["listenAddress"] != "127.0.0.1"
+                or not bundle_matches(WINDOWS_WSL_BRIDGE_STATE.parent / "bundle", distro, state["bundleHashes"])):
+            return False
+        confirmed = state["agentStatus"] == "ready" and state["driftReasons"] == []
+        if state["generatedAt"] == status.generated_at:
+            return confirmed
+        if not confirmed and not (
+            state["agentStatus"] == "degraded" and state["driftReasons"] == ["reconcile_in_progress"]
+        ):
+            return False
+    return False
 
 
 class ExperimentalHost(PortHostPreparation):

@@ -262,7 +262,7 @@ share a second ID. Each records the environment, status and reason.
 |---|---|
 | `bridge_verified` | Host verification passed. Check service readiness separately. |
 | `unsupported_host` | Check the selected WSL2 distribution and interop signals. |
-| `bridge_unverified` | Check the manifest, pinned bundle, current address, mappings and heartbeat. Repeat `--check`. |
+| `bridge_unverified` | Check the manifest, pinned bundle, current address, mappings and heartbeat. Repeat `--check`. The guest already waits up to four half-second intervals per heartbeat check during `reconcile_in_progress` and rechecks a changed generation once. Persistent drift or instability blocks verification. |
 | `live_consent_missing` | Confirm authorization before using both live flags. |
 | `dispatch_error` | Stop and inspect the host detector and local Python environment. |
 
