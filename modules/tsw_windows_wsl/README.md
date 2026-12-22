@@ -5,7 +5,8 @@ Experimental operator tools for a dedicated Ubuntu WSL2 NAT distribution.
 ## Status
 
 Start with the [installation and restart checklist](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md).
-The [Windows wrapper](../../setup_wsl.ps1) supports preview and host diagnosis.
+The [Windows wrapper](../../setup_wsl.ps1) supports preview, host diagnosis
+and approved global WSL resource settings.
 Distribution provisioning, bridge installation and live setup remain separate.
 The original Tiny-Swarm-World-WSL commit
 `c794e7fa335da0a54622efb270b4762bd0aa9039` contained only a README.
@@ -32,6 +33,7 @@ $target = @{
 | Mode | Contract |
 |---|---|
 | `-Preflight` | Read Windows readiness and print JSON. Exit 1 for blockers, 0 for pass or warnings. |
+| `-PlanResources` | Preview the full Classic allocation. Add `-ApproveGlobalConfig` only after reviewing the global impact. |
 | `-DryRun` | Validate input and print the check sequence without inspecting the host or invoking Git or WSL. |
 | `-Diagnose` | Inspect the session, check that the distribution is running, compare checkouts and invoke the existing guest `--check`. |
 | `-Resume` | Exit 3 until #574 reconciles Windows checkpoints with the authoritative Linux journal. Never infer consent to recover. |
@@ -89,8 +91,46 @@ and public TCP ingress from the shared registry. The adapter verifies its
 SHA-256 and source hashes. After a source change, review the projection,
 refresh affected hashes and the adapter digest, then run the projection test.
 CPU threads, physical RAM and free bytes on the Windows profile drive are
-initial bounds only. Guest storage, Windows reserves and effective WSL limits
-belong to #570. Use `-Diagnose` for the existing #588 guest and bridge checks.
+initial bounds only. Use `-Diagnose` for the existing #588 guest and bridge checks.
+
+### Resource planning (#570)
+
+Run `./setup_wsl.ps1 -PlanResources` before creating a distribution. Inspect
+`Preflight`, `Services`, `HostHeadroom`, `GuestCapacity`, `Shortages` and
+`Changes`. Exit 1 blocks application for any readiness blocker, shortage
+or ambiguous configuration. All services in the Classic `service-access`
+manifest stay selected. Resolve insufficient overrides manually and repeat.
+
+The Windows planning policy leaves two logical CPUs, 4 GiB RAM and 10 GiB
+free disk for the host. Missing CPU and memory settings target the Classic
+recommendation within those bounds, with memory rounded down to whole GiB.
+`PlannedAllocation` includes an estimated 1 GiB for kernel memory and
+10 GiB for Ubuntu and filesystem overhead. `GuestCapacity` subtracts
+these allowances before comparison with Classic. Budget for the full
+swap limit on the profile drive, defaulting to 25% of RAM rounded up
+to whole GiB. With default swap the minimum example is 10 threads,
+21 GiB RAM and 176 GiB free, including 6 GiB swap.
+
+The new VHD can grow up to the smaller of its configured limit and
+remaining backing space. A distribution location on another drive
+blocks planning because preflight measures only the profile drive.
+These estimates cannot guarantee runtime capacity. Recheck free disk
+and usable memory inside Ubuntu after installation.
+
+`ConfiguredLimits` uses existing settings or [WSL defaults](https://learn.microsoft.com/en-us/windows/wsl/wsl-config)
+of all logical processors, half physical RAM and a 1 TiB VHD. These are
+startup limits shared across WSL2 workloads, with a separate VHD per distro.
+The report uses bytes. The UTF-8 reader accepts positive sizes in bytes or
+binary MB, GB and TB and rejects duplicate resource keys or sections.
+
+Only after reviewing the proposed settings for **all WSL2 distributions**
+run `./setup_wsl.ps1 -PlanResources -ApproveGlobalConfig`. This recalculates
+the plan and adds missing settings in the Windows profile's `.wslconfig`.
+Existing files get a sibling backup named in `Backup`. Keep it private.
+Repeat application leaves matching settings untouched. Failed verification
+restores the original or removes a newly created file if still unchanged.
+Inspect the file and backup on failure. Setup never stops workloads.
+Coordinate a WSL restart separately before relying on changed limits.
 
 ### Merged dispatch check for #567
 

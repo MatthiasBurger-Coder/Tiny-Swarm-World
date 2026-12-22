@@ -1,13 +1,19 @@
-# No host access during planning. Only explicitly selected inspection modes can run.
+# Validate mode and consent before accessing the host.
 function New-TswSetupPlan {
     param([hashtable]$Options)
 
-    $modes = @('DryRun', 'Preflight', 'Diagnose', 'Resume', 'Update', 'Repair' |
+    $modes = @('DryRun', 'Preflight', 'PlanResources', 'Diagnose', 'Resume', 'Update', 'Repair' |
         Where-Object { $Options[$_] })
     if ($modes.Count -ne 1) {
         return @{ Code = 2; Message = 'Select exactly one setup mode.' }
     }
     $mode = $modes[0]
+    if ($mode -eq 'PlanResources') {
+        return @{ Code = 0; Mode = $mode; Approved = [bool]$Options['ApproveGlobalConfig'] }
+    }
+    if ($Options['ApproveGlobalConfig']) {
+        return @{ Code = 2; Message = 'Global approval requires -PlanResources.' }
+    }
     if ($mode -eq 'Preflight') {
         return @{ Code = 0; Mode = $mode }
     }
@@ -38,6 +44,9 @@ function Invoke-TswSetupPlan {
     param([hashtable]$Plan, [hashtable]$Adapters)
 
     if ($Plan.Code -ne 0) { return $Plan }
+    if ($Plan.Mode -eq 'PlanResources') {
+        return Invoke-TswResourcePlan $Plan $Adapters
+    }
     if ($Plan.Mode -eq 'Preflight') {
         $stage = 'Classic baseline'
         try {

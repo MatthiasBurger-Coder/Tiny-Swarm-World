@@ -6,6 +6,8 @@ param(
     [string]$Repository,
     [switch]$DryRun,
     [switch]$Preflight,
+    [switch]$PlanResources,
+    [switch]$ApproveGlobalConfig,
     [switch]$Diagnose,
     [switch]$Resume,
     [switch]$Update,
@@ -17,9 +19,12 @@ $ErrorActionPreference = 'Stop'
 $moduleRoot = Join-Path $PSScriptRoot 'modules/tsw_windows_wsl'
 . "$moduleRoot/setup_plan.ps1"
 . "$moduleRoot/host_preflight.ps1"
+. "$moduleRoot/resource_plan.ps1"
+. "$moduleRoot/resource_config.ps1"
 $plan = New-TswSetupPlan @{
     Distro = $Distro; LinuxUser = $LinuxUser; Repository = $Repository
     Preflight = $Preflight
+    PlanResources = $PlanResources; ApproveGlobalConfig = $ApproveGlobalConfig
     DryRun = $DryRun; Diagnose = $Diagnose; Resume = $Resume; Update = $Update; Repair = $Repair
 }
 if ($plan.Code -ne 0) {

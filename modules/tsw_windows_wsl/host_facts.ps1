@@ -1,5 +1,5 @@
 function Get-TswClassicBaseline {
-    $digest = '47955C35D78C7CABE9A9BE776341FCEE1F74490A924D3699A83EBA5D080B9D22'
+    $digest = '8797D1897CE26D68037F24901C26EFFD6DE17A45A2C5BDE16595F52375E7528A'
     if ((Get-FileHash -LiteralPath "$PSScriptRoot/classic.json").Hash -ne $digest) {
         throw 'Unreviewed Classic projection'
     }

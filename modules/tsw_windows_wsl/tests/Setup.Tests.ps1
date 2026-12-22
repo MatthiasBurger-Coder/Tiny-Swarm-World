@@ -2,6 +2,8 @@ BeforeAll {
     . "$PSScriptRoot/../setup_plan.ps1"
     . "$PSScriptRoot/../host_preflight.ps1"
     . "$PSScriptRoot/../host_facts.ps1"
+    . "$PSScriptRoot/../resource_plan.ps1"
+    . "$PSScriptRoot/../resource_config.ps1"
     . "$PSScriptRoot/../setup_adapters.ps1"
     . "$PSScriptRoot/../session_registration.ps1"
     $wrapper = "$PSScriptRoot/../../../setup_wsl.ps1"
@@ -59,7 +61,7 @@ Describe 'WSL setup contracts' {
 
     It 'rejects missing and conflicting modes before inspection' {
         (New-TswSetupPlan $options).Code | Should -Be 2
-        $modes = 'DryRun', 'Preflight', 'Diagnose', 'Resume', 'Update', 'Repair'
+        $modes = 'DryRun', 'Preflight', 'PlanResources', 'Diagnose', 'Resume', 'Update', 'Repair'
         foreach ($first in $modes) {
             foreach ($second in $modes) {
                 if ($first -eq $second) { continue }
@@ -194,6 +196,140 @@ Describe 'Read-only Windows preflight' {
             Session = { $calls.Add('session') }
             Running = { $calls.Add('guest') }
             Verify = { $calls.Add('verify') }
+        }
+    }
+
+    Context 'Classic resource planning' {
+        BeforeEach {
+            $sample.CpuThreads = 10
+            $sample.MemoryBytes = 21GB
+            $sample.FreeDiskBytes = 176GB
+            $configPath = Join-Path $TestDrive "$([guid]::NewGuid()).wslconfig"
+            $inventory.ReadConfig = { Read-TswConfig $configPath }
+            $inventory.ProfileDrive = { param($location) $null -eq $location }
+            $inventory.SaveConfig = { param($snapshot, $changes)
+                $calls.Add('save')
+                Save-TswConfig $snapshot $changes
+            }
+            $resources = New-TswSetupPlan @{ PlanResources = $true }
+        }
+
+        It 'previews the minimum and global impact without writing' {
+            $result = Invoke-TswSetupPlan $resources $inventory
+            $result.Code | Should -Be 0
+            $report = $result.Report
+            $report.GuestCapacity.CpuThreads | Should -Be 8
+            $report.GuestCapacity.FreeDiskBytes | Should -Be 150GB
+            $report.ConfiguredLimits.MemoryBytes | Should -Be (10GB + 512MB)
+            $report.ConfiguredLimits.SwapBytes | Should -Be 6GB
+            $report.Changes.memory | Should -Be '17GB'
+            $report.GuestCapacity.MemoryBytes | Should -Be 16GB
+            $report.HostHeadroom.MemoryBytes | Should -Be 4GB
+            $report.GlobalImpact | Should -Match 'all WSL2 distributions'
+            ($calls -join '/') | Should -Be 'inventory'
+            Test-Path -LiteralPath $configPath | Should -BeFalse
+        }
+
+        It 'targets the Classic recommendation on ample hosts' {
+            $sample.CpuThreads = 32
+            $sample.MemoryBytes = 64GB
+            $sample.FreeDiskBytes = 2TB
+            $report = (Invoke-TswSetupPlan $resources $inventory).Report
+            $report.GuestCapacity.CpuThreads | Should -Be 12
+            $report.GuestCapacity.MemoryBytes | Should -Be 24GB
+            $report.GuestCapacity.FreeDiskBytes | Should -Be (1TB - 10GB)
+        }
+
+        It 'blocks all shortages together without reducing the manifest' {
+            $sample.CpuThreads--
+            $sample.MemoryBytes -= 1GB
+            $sample.FreeDiskBytes -= 2GB
+            $resources.Approved = $true
+            $result = Invoke-TswSetupPlan $resources $inventory
+            $result.Code | Should -Be 1
+            $result.Report.Shortages.CpuThreads | Should -Be 1
+            $result.Report.Shortages.MemoryBytes | Should -Be 1GB
+            $result.Report.Shortages.FreeDiskBytes | Should -Be 1GB
+            $result.Report.Services | Should -Be (Get-TswClassicBaseline).Services
+            $calls | Should -Not -Contain 'save'
+        }
+
+        It 'respects existing settings and reports VHD and host conflicts' {
+            [IO.File]::WriteAllText($configPath, "[wsl2]`nmemory=16384MB`nprocessors=9`ndefaultVhdSize=149GB")
+            $report = (Invoke-TswSetupPlan $resources $inventory).Report
+            $report.Status | Should -Be 'blocker'
+            $report.ConfiguredLimits.MemoryBytes | Should -Be 16GB
+            $report.Shortages.MemoryBytes | Should -Be 1GB
+            $report.Shortages.FreeDiskBytes | Should -Be 11GB
+            $report.Shortages.CpuThreads | Should -Be 1
+            $report.Changes.Count | Should -Be 0
+        }
+
+        It 'blocks a VHD that leaves no space for Ubuntu and honors disabled swap' {
+            [IO.File]::WriteAllText($configPath, "[wsl2]`ndefaultVhdSize=150GB`nswap=0")
+            $report = (Invoke-TswSetupPlan $resources $inventory).Report
+            $report.Status | Should -Be 'blocker'
+            $report.Shortages.FreeDiskBytes | Should -Be 10GB
+            $report.ConfiguredLimits.SwapBytes | Should -Be 0
+        }
+
+        It 'blocks unmeasured installation storage before writing' {
+            [IO.File]::WriteAllText($configPath, "[general]`ndistributionInstallPath=Z:\WSL")
+            $resources.Approved = $true
+            $result = Invoke-TswSetupPlan $resources $inventory
+            $result.Code | Should -Be 1
+            $result.Report.Check | Should -Match 'installation drive'
+            $calls | Should -Not -Contain 'save'
+        }
+
+        It 'rejects duplicate or malformed settings and unrelated consent' {
+            foreach ($setting in "memory=16GB`nMemory=17GB", 'memory=16GiB', 'processors=2GB', '[wsl2]') {
+                { ConvertFrom-TswConfig "[wsl2]`n$setting" } | Should -Throw
+            }
+            (New-TswSetupPlan @{ Preflight = $true; ApproveGlobalConfig = $true }).Code | Should -Be 2
+        }
+
+        It 'honors readiness blockers even with consent' {
+            $sample.PendingRestart = $true
+            $resources.Approved = $true
+            (Invoke-TswSetupPlan $resources $inventory).Code | Should -Be 1
+            $calls | Should -Not -Contain 'save'
+        }
+
+        It 'backs up the original, preserves unrelated keys and repeats without a write' {
+            $original = "# keep`n[wsl2]`nswap=0`n[experimental]`ndnsTunneling=true"
+            [IO.File]::WriteAllText($configPath, $original)
+            $approved = New-TswSetupPlan @{ PlanResources = $true; ApproveGlobalConfig = $true }
+            $result = Invoke-TswSetupPlan $approved $inventory
+            $result.Code | Should -Be 0
+            [IO.File]::ReadAllText((Join-Path $TestDrive $result.Report.Backup)) | Should -BeExactly $original
+            [IO.File]::ReadAllText($configPath) | Should -BeExactly $original.Replace("swap", "processors=8`nmemory=17GB`nswap")
+            (Invoke-TswSetupPlan $approved $inventory).Report.Action | Should -Be 'unchanged'
+            ($calls -join '/') | Should -Be 'inventory/save/inventory'
+        }
+
+        It 'refuses a stale snapshot even when only the UTF-8 BOM changed' {
+            [IO.File]::WriteAllText($configPath, "$([char]0xfeff)[wsl2]")
+            $snapshot = Read-TswConfig $configPath
+            [IO.File]::WriteAllText($configPath, '[wsl2]')
+            { Save-TswConfig $snapshot @{ memory = '16GB' } } | Should -Throw
+            [IO.File]::ReadAllText($configPath) | Should -BeExactly '[wsl2]'
+        }
+
+        It 'restores previous content or absence after failed post-write verification' {
+            Mock Confirm-TswConfig { throw 'injected' } -ParameterFilter {
+                $Path -eq $configPath -and $Expected -match 'memory='
+            }
+            Mock Confirm-TswConfig {}
+            $resources.Approved = $true
+            (Invoke-TswSetupPlan $resources $inventory).Code | Should -Be 1
+            Test-Path -LiteralPath $configPath | Should -BeFalse
+            [IO.File]::WriteAllText($configPath, '# original')
+            (Invoke-TswSetupPlan $resources $inventory).Code | Should -Be 1
+            [IO.File]::ReadAllText($configPath) | Should -BeExactly '# original'
+            Should -Invoke Confirm-TswConfig -Times 2 -Exactly -ParameterFilter {
+                $Path -eq $configPath -and $Expected -match 'memory='
+            }
         }
     }
 

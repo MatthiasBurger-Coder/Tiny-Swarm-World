@@ -36,6 +36,11 @@ Windows checkout in PowerShell 7.3 or later. Review the
 and resolve blockers before continuing. The command displays suggestions
 without applying them. Repeat after any approved changes.
 
+Run `./setup_wsl.ps1 -PlanResources` and review the
+[Classic resource plan](../../../../modules/tsw_windows_wsl/README.md#resource-planning-570).
+Resolve shortages and review global changes with other WSL2 users before
+approval. Confirm changed limits after a coordinated WSL restart.
+
 Open **Windows PowerShell** and an **interactive Bash terminal inside the
 selected distribution**. Keep Bash open during verification. WSL may stop
 an idle distribution. In PowerShell, set the exact registered name once
