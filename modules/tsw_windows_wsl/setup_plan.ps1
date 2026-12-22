@@ -2,7 +2,8 @@
 function New-TswSetupPlan {
     param([hashtable]$Options)
 
-    $modes = @('DryRun', 'Preflight', 'PlanResources', 'EnableFeatures', 'Provision', 'Diagnose', 'Resume', 'Update', 'Repair' |
+    $modes = @('DryRun', 'PreviewLinux', 'PrepareLinux', 'Install', 'Preflight', 'PlanResources',
+        'EnableFeatures', 'Provision', 'Diagnose', 'Resume', 'Update', 'Repair' |
         Where-Object { $Options[$_] })
     if ($modes.Count -ne 1) {
         return @{ Code = 2; Message = 'Select exactly one setup mode.' }
@@ -43,7 +44,7 @@ function New-TswSetupPlan {
     if ($Options.Distro -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\z' -or
         $Options.LinuxUser -cnotmatch '^[a-z_][a-z0-9_-]{0,31}\z' -or
         $Options.LinuxUser -ceq 'root' -or
-        $Options.Repository -cnotmatch '^/home/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+\z') {
+        $Options.Repository -cnotmatch '^/home/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-][A-Za-z0-9_. -]*(?<! ))+\z') {
         return @{ Code = 2; Message = 'Specify a distribution, non-root Linux user and absolute checkout under /home.' }
     }
     return @{
@@ -79,9 +80,9 @@ function Invoke-TswSetupPlan {
         }
     }
     if ($Plan.Mode -eq 'DryRun') {
-        return @{ Code = 0; Message = "Preview for $($Plan.Distro): inspect session ownership, compare revisions, verify WSL2 and bridge with --check. No changes." }
+        return @{ Code = 0; Message = "Preview for $($Plan.Distro): compare revisions, preview Linux preparation, prepare with approval, verify WSL2 and bridge, run preflight and installer preview, confirm installation. No changes." }
     }
-    if ($Plan.Mode -ne 'Diagnose') {
+    if ($Plan.Mode -notin 'Diagnose', 'PreviewLinux', 'PrepareLinux', 'Install') {
         return @{ Code = 2; Message = 'Invalid plan.' }
     }
 
@@ -91,11 +92,19 @@ function Invoke-TswSetupPlan {
         if ($revision -isnot [string] -or $revision -cnotmatch '^[0-9a-f]{40}\z') {
             throw 'revision'
         }
-        foreach ($stage in 'Session', 'Running', 'Verify') {
+        $checks = @('Running')
+        if ($Plan.Mode -in 'Diagnose', 'Install') { $checks = @('Session', 'Running', 'Verify') }
+        foreach ($stage in $checks) {
             $ok = & $Adapters[$stage] $Plan $revision
             if ($ok -isnot [bool] -or !$ok) { throw 'blocked' }
         }
-        return @{ Code = 0; Message = "WSL2 host and bridge verified at $revision." }
+        if ($Plan.Mode -eq 'Diagnose') {
+            return @{ Code = 0; Message = "WSL2 host and bridge verified at $revision." }
+        }
+        $stage = $Plan.Mode
+        $code = & $Adapters.Linux $Plan $revision
+        if ($code -isnot [int]) { throw 'Missing exit status' }
+        return @{ Code = $code; Message = "$stage at $revision exited with $code." }
     } catch {
         return @{ Code = 1; Message = "Blocked at $stage. No automatic repair." }
     }
