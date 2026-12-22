@@ -9,6 +9,12 @@ description: >-
 
 # RCA-driven Three Amigos resolution
 
+Use the [pinned guidance](../../capabilities/routes.json) for this decision.
+Run `python3 -B .agents/capabilities/resolver.py rca-three-amigos-resolution`
+from the project root within local permissions. Reuse an already verified
+selection. Local gates below remain mandatory. If unavailable, record the
+shared evidence gap and keep local restrictions.
+
 Read the [resolution record contract](references/resolution-record.md). Use one
 incident ID and preserve the RCA evidence IDs across the run. The lead owns the
 record, handoffs, and gate decisions. Capture the requested scope and whether

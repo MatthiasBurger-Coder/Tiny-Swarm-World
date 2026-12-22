@@ -5,6 +5,12 @@ description: Use for EPIC lifecycle work, requirement drift detection, functiona
 
 # Skill: Requirement Engineering
 
+Use the [pinned guidance](../../capabilities/routes.json) for this decision.
+Run `python3 -B .agents/capabilities/resolver.py requirement-engineering`
+from the project root within local permissions. Reuse an already verified
+selection. Local gates below remain mandatory. If unavailable, record the
+shared evidence gap and keep local restrictions.
+
 ## Purpose
 
 Keep requirements, EPIC assumptions, architecture documentation, workflows, skills and roles synchronized with verified repository behavior.
