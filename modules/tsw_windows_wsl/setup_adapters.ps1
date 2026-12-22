@@ -11,6 +11,12 @@ function Get-TswWindowsRevision {
     return $head
 }
 
+function Get-TswWorkspaceArguments($Target, $Revision, $Minimum, $Source) {
+    return @('--distribution', $Target.Distro, '--user', $Target.LinuxUser, '--cd', '/',
+        '--exec', '/usr/bin/python3', '-I', '-S', '-B', '-', $Target.Distro, $Target.LinuxUser,
+        $Target.Repository, $Revision, [string]$Minimum, $Source)
+}
+
 function Test-TswRunningGuest($Target) {
     $names = & "$env:SystemRoot/System32/wsl.exe" --list --running --quiet 2>$null
     if ($LASTEXITCODE) { return $false }

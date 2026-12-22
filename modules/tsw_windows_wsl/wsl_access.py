@@ -11,9 +11,11 @@ import time
 
 HERE = Path(__file__).resolve().parent
 if __package__:
+    from . import workspace
     from .access import authority, binding, https, nodes, require
 else:
     sys.path.insert(0, str(HERE))
+    import workspace
     from access_runtime import PYTHON, SITE
 
     if Path(sys.executable) != PYTHON or not sys.flags.isolated or not sys.dont_write_bytecode:
@@ -78,6 +80,9 @@ def run(args):
             and "wsl2" in Path("/proc/sys/kernel/osrelease").read_text().lower()
             and Path("/proc/1/comm").read_text().strip() == "systemd", "Select the exact WSL2 systemd guest as its owner")
     require(Path.cwd().resolve() == HERE.parents[1], "Run from the reviewed checkout root")
+    if args.apply:
+        workspace.check_state(Path.cwd())
+        workspace.probe(Path.cwd())
     if args.prepare_binding:
         require(not args.export and not args.initialize_crl, "Separate binding from TLS provisioning")
         print(binding.prepare(Path.cwd(), args.distro, args.apply))
@@ -86,8 +91,9 @@ def run(args):
     require(not args.initialize_crl or args.apply, "First CRL requires --apply")
     require(not any(os.environ.get(key) for key in ("TSW_TRAEFIK_CA_CERT_PATH", "TSW_TRAEFIK_TLS_CERT_PATH",
                 "TSW_TRAEFIK_TLS_KEY_PATH", "TSW_TRAEFIK_CA_KEY_PATH")), "External issuer requires separate provisioning")
-    state_home = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
-    tls = args.tls_root or Path(os.environ.get("TSW_LOCAL_TLS_STATE_ROOT", state_home / "tiny-swarm-world/tls/traefik"))
+    tls = args.tls_root or workspace.tls_root()
+    if args.apply:
+        workspace.check_tls(tls)
     guest, gateway = https.addresses()
     if args.export:
         check_guest_dns()

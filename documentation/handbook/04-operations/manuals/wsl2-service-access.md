@@ -76,6 +76,34 @@ overlapping Incus subnet, active competing Incus daemon or unexpected
 bridge target. Obtain a handover before pausing an old deployment. Never
 flush the firewall, reset the guest or remove another distribution.
 
+### Stage the Linux workspace
+
+After provisioning, use a clean, reviewed Windows checkout on a drive
+visible to the selected WSL2 guest. The guest needs system Python 3,
+Git, `wslpath` and `findmnt`. The following PowerShell command starts
+the selected guest if necessary and writes to the operator's home.
+
+```powershell
+git rev-parse HEAD
+./modules/tsw_windows_wsl/stage_workspace.ps1 -Distro TSW-Ubuntu -LinuxUser tswoperator -Repository /home/tswoperator/Tiny-Swarm-World
+```
+
+The [staging command](../../../../modules/tsw_windows_wsl/stage_workspace.ps1)
+uses the Windows wrapper's revision and Classic free-space minimum.
+Choose an existing parent directory under the operator's physical home.
+It clones committed HEAD into a new ext4 checkout or verifies an existing
+clean checkout at that exact commit. It never resets an existing checkout.
+Stop on mismatches, redirections, unsafe ownership or failed 0600 probes.
+Keep the ignored `.tiny-swarm-world` directory private. The binding step
+below writes `.tiny-swarm-world/wsl-host-binding/host-bindings.json`.
+Keep TLS under the same operator's Linux home. Repeat qualification if
+the environment or mounts change. Leave package setup to Linux preparation.
+
+Record both full Git revisions, UTC time, exit status and the qualification
+message for [#572](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/572).
+Repeat staging to check reuse. Omit credentials and file contents.
+Run the following inventory from the staged checkout.
+
 **Bash**, from the clean Git root on the Linux filesystem, with the
 approved installation environment loaded. Keep secrets out of commands,
 history, transcripts and Git. Do not copy a previous installation's state.
