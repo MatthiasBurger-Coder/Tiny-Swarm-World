@@ -4,18 +4,34 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import time
 
 HERE = Path(__file__).resolve().parent
 if __package__:
-    from .access import authority, binding, https, nodes
+    from .access import authority, binding, https, nodes, require
 else:
     sys.path.insert(0, str(HERE))
-    from access import authority, binding, https, nodes
+    from access_runtime import PYTHON, SITE
 
-require = authority.require
+    if Path(sys.executable) != PYTHON or not sys.flags.isolated or not sys.dont_write_bytecode:
+        sys.exit("Use the protected access_runtime.py launcher")
+    from access import authority, binding, https, nodes, require
+
+    require(Path(authority.cryptography.__file__).resolve().is_relative_to(SITE)
+            and authority.cryptography.__version__ == "51.0.1", "Unexpected WSL cryptography package")
+
+
+def check_guest_dns():
+    for service in ("portainer", "nexus", "infisical", "service-access", "traefik"):
+        name = f"{service}.tsw.local"
+        try:
+            records = socket.getaddrinfo(name, 443, type=socket.SOCK_STREAM)
+        except socket.gaierror as error:
+            raise ValueError(f"Guest DNS lookup failed for {name}") from error
+        require({record[4][0] for record in records} == {"127.0.0.1"}, f"Unexpected guest DNS for {name}")
 
 
 def export_when_ready(tls, expected):
@@ -74,6 +90,7 @@ def run(args):
     tls = args.tls_root or Path(os.environ.get("TSW_LOCAL_TLS_STATE_ROOT", state_home / "tiny-swarm-world/tls/traefik"))
     guest, gateway = https.addresses()
     if args.export:
+        check_guest_dns()
         bundle = export_when_ready(tls, args.ca_sha256)
         print(json.dumps(dict(bundle, guest=guest, gateway=gateway, distro=args.distro)))
         return

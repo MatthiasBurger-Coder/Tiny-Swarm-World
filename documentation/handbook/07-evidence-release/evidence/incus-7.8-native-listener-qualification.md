@@ -23,4 +23,6 @@ deployment.
   listener and cleanup evidence, and the native Linux restriction.
 
 The [profile capability matrix](../../../../modules/tsw_core/infra/config/incus-profile-capabilities.json)
-keeps 7.8 scoped to native Linux.
+keeps this evidence scoped to native Linux. A subsequent
+[Ubuntu 24.04 amd64 WSL2 trial](incus-7.8-wsl-listener-qualification.md)
+has a separate host entry and fixture.

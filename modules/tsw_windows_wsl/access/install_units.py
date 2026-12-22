@@ -7,12 +7,10 @@ import sys
 import time
 
 if __package__:
-    from . import https, nodes
-    from .authority import require
+    from . import https, nodes, require
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from access import https, nodes
-    from access.authority import require
+    from access import https, nodes, require
 
 SOURCE = Path(__file__).resolve().parent
 PREFIX = "tsw566-n26-"

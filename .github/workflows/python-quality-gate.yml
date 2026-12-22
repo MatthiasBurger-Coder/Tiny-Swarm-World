@@ -26,7 +26,7 @@ jobs:
         shell: pwsh
         run: |
           Import-Module Pester -MinimumVersion 5.0 -ErrorAction Stop
-          $result = Invoke-Pester -Path ./modules/tsw_windows_wsl/tests/Setup.Tests.ps1 -PassThru
+          $result = Invoke-Pester -Path ./modules/tsw_windows_wsl/tests -PassThru
           if ($result.Result -ne 'Passed' -or !$result.PassedCount -or $result.SkippedCount) { exit 1 }
 
   quality:

@@ -26,7 +26,7 @@ has not been qualified. Record a blocked step instead of marking it passed.
 Use the scripts only from a reviewed checkout. The guest application
 step runs a privileged helper from that checkout. Its systemd services
 persist across guest restarts. The Windows check invokes the selected
-guest and can start it. Neither script resets an installation.
+guest after checking that it is running. Keep it active throughout.
 
 ## 1. Inventory
 
@@ -107,27 +107,52 @@ at mode 0700. Resolve group/world-writable checkout paths before setup.
 
 Use the [Linux prerequisites](../../03-user-guide/user_guide/installation.adoc#wsl2-installation).
 The following commands replace the manual archive extraction. The scripts
-use Ubuntu's system Python (3.12 or newer), `python3-cryptography` 42 or
-newer, Git, OpenSSL, curl, iproute2 and nftables. Install missing packages
-from the approved Ubuntu repositories. Keep the project virtual
-environment separate. Use the same reviewed revision on both sides.
+use Ubuntu 24.04 amd64 system Python 3.12, Git, OpenSSL, curl, iproute2
+and nftables. Use approved Ubuntu packages for those prerequisites and
+the same reviewed revision on both sides. Certificate operations use
+the separate root-owned access environment. System Python launches the
+integrity check and runs the privileged unit installer.
+
+**Once per dedicated guest, after approval.** Review the four PyPI wheel
+pins in [access_runtime.py](../../../../modules/tsw_windows_wsl/access_runtime.py).
+Download as the owner into a new directory. Stage only those wheels in
+a new protected directory. The offline installer rechecks the hashes and
+uses the pip wheel only during provisioning. Keep project dependencies separate.
+
+```bash
+launcher=(/usr/bin/python3 -I -S -B modules/tsw_windows_wsl/access_runtime.py)
+wheels=$(mktemp -d)
+"${launcher[@]}" --download "$wheels/files"
+sudo -v
+stage=$(sudo mktemp -d /root/tsw-access.XXXXXXXX)
+sudo install -m 0600 "$wheels/files/"*.whl "$stage/"
+sudo "${launcher[@]}" --install-from "$stage"
+```
+
+Stop on any error. Repeating installation verifies the existing environment
+without overwriting it. The WSL maintainer reviews all wheel releases and
+hashes together, advances the versioned directory for upgrades, and retests
+both launchers. After a system Python change, verify ownership and archive
+the previous environment before reprovisioning. Roll back the checkout and
+matching environment together. Keep access blocked if verification fails.
 
 **Bash, repository root.** Check that the distribution name printed in
 step 1 matches the Windows selection. Set these variables again after login.
 
 ```bash
-access=(/usr/bin/python3 -I -B modules/tsw_windows_wsl/wsl_access.py --distro "${WSL_DISTRO_NAME:?}")
-/usr/bin/python3 -I -c 'import cryptography; print(cryptography.__version__)'
+access=(/usr/bin/python3 -I -S -B modules/tsw_windows_wsl/access_runtime.py --distro "${WSL_DISTRO_NAME:?}")
 "${access[@]}" --prepare-binding
 ```
 
-The preview validates the [four archive hashes](../../07-evidence-release/evidence/issue-566-wsl-feasibility.md#external-binding-review).
-Stop if the pinned Git object is unavailable. Use a trusted full checkout.
+The preview validates the [module assets](../../../../modules/tsw_windows_wsl/README.md#wsl-06-bridge-decision)
+against pinned hashes. No historical Git objects are required.
 On an existing binding, the script checks the effective config and three
 fixed files instead. Applying stages only missing binding state under
 `.tiny-swarm-world/wsl-host-binding`. It selects the named distro and
 loopback for both Windows addresses. A different target blocks the run.
-This step does not execute the archived scripts.
+Staging executes no bridge scripts. Stop on older assets or existing
+bridge firewall rules. Preserve them for the original owner. This bridge
+creates no inbound firewall exceptions.
 
 ```bash
 "${access[@]}" --prepare-binding --apply
@@ -142,7 +167,10 @@ export TSW_LXC_PROXY_LISTEN_ADDRESS=127.0.0.1
 sudo -v && ./modules/tsw_native_linux/boostrap/prepare_linux.sh --dry-run
 ```
 
-Review each proposed change. Once approved, run
+Record the original service ownership, exact proxy tuples, hosts block
+and firewall inventory privately. Stop on unknown owners, duplicate ports
+or any request to widen access. Review and approve the named guest,
+service registration, hosts changes and forwarding before running
 `sudo -v && ./modules/tsw_native_linux/boostrap/prepare_linux.sh`.
 Use the distribution owner's interactive Windows credential
 dialog for registration. A group membership change requires a new login.
@@ -151,8 +179,11 @@ in the installation guide. Check the actual client **and** server with
 `incus version`. The tested guest used Ubuntu 26.04, Incus 6.0.5/6.0.5
 and the approved local Ubuntu image. Check the
 [capability matrix](../../../../modules/tsw_core/infra/config/incus-profile-capabilities.json)
-on this revision. The 7.8 pair is restricted to native Linux. Do not
-downgrade an existing daemon or edit the admission matrix to pass.
+on this revision. The matching 7.8 pair has a separate
+[Ubuntu 24.04 amd64 WSL2 listener qualification](../../07-evidence-release/evidence/incus-7.8-wsl-listener-qualification.md).
+Check both versions and the guest release. This qualification covers the
+profile listener only. It grants no permission to replace another guest's
+bridge. Never downgrade a daemon or edit the matrix to force admission.
 
 **Bash, after preparation.** Require the same guest, fresh heartbeat,
 protected bridge bundle and the complete reviewed port registry. The
@@ -257,6 +288,9 @@ tls=${TSW_LOCAL_TLS_STATE_ROOT:-${XDG_STATE_HOME:-$HOME/.local/state}/tiny-swarm
 guest_ip=$(ip -4 -o addr show dev eth0 scope global | awk '{split($4,a,"/"); print a[1]}')
 incus list
 sudo ss -ltnp 'sport = :443 or sport = :54443'
+for service in portainer nexus infisical service-access traefik; do
+  getent ahosts "$service.tsw.local"
+done
 incus exec swarm-manager -- docker node ls
 incus exec swarm-manager -- docker service ls
 openssl x509 -in "$tls/ca.crt" -noout -subject -dates -fingerprint -sha256
@@ -286,7 +320,7 @@ Windows gateway enters the redirect. Test that path **from Windows**.
 ## 4. Guest forwarding
 
 If the verified path already works, skip unit installation. Otherwise
-use [wsl_access.py](../../../../modules/tsw_windows_wsl/wsl_access.py)
+use [access_runtime.py](../../../../modules/tsw_windows_wsl/access_runtime.py)
 and its [support files](../../../../modules/tsw_windows_wsl/access/).
 They implement the relay without a second catalog listener on 443.
 Use only one installation per shared network. The unit names identify the
@@ -358,8 +392,10 @@ The rule counter must advance on a Windows HTTPS request. Never open
 
 ## 5. Trust and revocation
 
-**Windows PowerShell, from a trusted copy of the repository root.**
+**PowerShell 7.3+ on Windows, from a clean checkout of the guest revision.**
 Use the Windows owner with Schannel curl, certutil and WSL interop.
+The current verifier requires the verified #569 registration for
+`TSW-Ubuntu` and `tswoperator`. Preserve any previous experiment separately.
 Obtain the Linux user and root path from `id -un` and `pwd -P` in Bash.
 Use a Linux checkout path without spaces. Use the exact lowercase
 64-character certificate and CRL SHA-256 values confirmed in step 4
@@ -382,12 +418,15 @@ $Script = './modules/tsw_windows_wsl/windows_access.ps1'
 If the Linux deployment uses a nondefault TLS directory, add
 `$Access.TlsRoot = Read-Host 'Absolute guest TLS directory'` before
 running the script. The inspection invokes the guest's read-only public
-export. It verifies the named distribution, Windows service, 443 mapping,
-loopback names and isolation of port 54443. A missing root or list stops
+export after the same ownership and revision checks used by `-Diagnose`.
+Require only IPv4 loopback answers for the five service names on both
+sides, one Windows 443 mapping to the guest and isolation of port 54443.
+Resolve any guest DNS drift before trust installation. A missing root or list stops
 the first inspection. Resolve any other error before applying.
 
 With approval to trust this dedicated issuer for the current Windows user,
-run the following. Record the store, root thumbprint and CRL store ID.
+run the following. Record the store, root thumbprint and CRL store ID,
+including which entries were already present. Preserve pre-existing entries.
 
 ```powershell
 & $Script @Access -Apply
@@ -472,7 +511,10 @@ wsl.exe -d $Distro
 
 In Bash restore the environment and repeat steps 3 and 4 **without manual
 node starts**. From a second Windows terminal verify the bridge target
-against the new address, online chain, probes, logins and marker again.
+against the new address. Repeat `& $Script @Access` without `-Apply` and
+the probes, logins and marker check. Compare the proxy inventory on
+repeat. Require one tuple per approved port and no stale targets.
+If the address stayed the same, record live address rotation as untested.
 Recheck the node UUIDs, replica counts and absence of unexpected listeners.
 Record UTC times, Git revision, versions, intervention list and sanitized
 before/after results. A distribution restart does not prove a Windows

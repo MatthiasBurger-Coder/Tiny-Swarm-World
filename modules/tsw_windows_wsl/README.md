@@ -221,16 +221,37 @@ The cause of that transition is unknown.
 
 | Where | Command or script | Boundary |
 |---|---|---|
-| Guest before preparation | [wsl_access.py](wsl_access.py) with `--prepare-binding` | Preview the pinned archive, then stage it with `--apply` |
+| Guest before preparation | [access_runtime.py](access_runtime.py) with `--prepare-binding` | Preview the module assets, then stage them with `--apply` |
 | Windows owner after bridge preparation | [windows_session.ps1](windows_session.ps1) with `-Distro` | Inspect, hold a foreground session, or opt into a per-user logon task |
 | Guest deployment | [Experimental host verification](#experimental-host-verification) | Use the same reviewed checkout and protected environment |
-| Guest after deployment | [wsl_access.py](wsl_access.py) with `--ca-sha256` | Check ownership, provision the two units and optionally initialize the dedicated test CRL |
+| Guest after deployment | [access_runtime.py](access_runtime.py) with `--ca-sha256` | Check ownership, provision the two units and optionally initialize the dedicated test CRL |
 | Windows owner | [windows_access.ps1](windows_access.ps1) | Verify both SHA-256 values, install missing approved trust with `-Apply`, check HTTPS |
 
 Use the [guest commands](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md#4-guest-forwarding)
 and [Windows commands](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md#5-trust-and-revocation)
 in order. Both tools default to inspection. The guest export is public
 material only. No native Linux entry point calls these scripts.
+
+## WSL-06 bridge decision
+
+[Issue #571](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/571)
+uses the current verified #569 guest. The
+[historical tree](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/tree/f57d30553475b1ab415429359e0e712ea7a0950a)
+provides provenance. All runtime inputs come from this checkout.
+
+| Historical member | Decision |
+|---|---|
+| `host-bindings.json` | Retain the [manifest](bridge/host-bindings.json) and relative paths under a private staging root. Never set a repository-wide default. |
+| `tws-wsl-bridge.ps1` | Revise the [bridge](bridge/modules/tsw_windows_wsl/bootstrap/tws-wsl-bridge.ps1) for loopback only. Refuse existing bridge firewall rules, preserve scheduled tasks and validate old proxy ownership before publishing a new address. |
+| `tws-wsl-bridge-service.ps1` | Retain the [service loop](bridge/modules/tsw_windows_wsl/bootstrap/tws-wsl-bridge-service.ps1) and protected installed bundle. |
+| `tws-wsl-bridge.config.json` | Replace automatic distro selection and wildcard binding with [generated configuration](access/binding.py) for the named guest. |
+
+Use the [preparation procedure](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md#2-prepare).
+Never invoke the payload directly. Earlier N26 state needs owner review.
+The #573 handoff consists of the staged `TSW_HOST_BINDINGS_PATH`, selected
+guest and matching revision after a fresh successful `--check`. Repeat
+the check whenever the guest address changes. Clean Windows HTTPS and
+restart qualification remain open.
 
 ## Verification
 
@@ -240,14 +261,15 @@ through the entry script. They need no WSL installation.
 
 ```powershell
 Invoke-Pester -Path ./modules/tsw_windows_wsl/tests/Setup.Tests.ps1
+Invoke-Pester -Path ./modules/tsw_windows_wsl/tests/Bridge.Tests.ps1
 ```
 
-From the repository root in the selected Linux guest, use the system
-Python with Ubuntu's cryptography package for the access tests. Use
+From the repository root in the dedicated Noble guest, use the protected
+access environment from the [service access manual](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md) for the access tests. Use
 the project environment for the experimental entry tests.
 
 ```bash
-/usr/bin/python3 -B -m unittest modules.tsw_windows_wsl.tests.test_wsl_access
+/opt/tsw-wsl-access-1/bin/python3 -B -m unittest modules.tsw_windows_wsl.tests.test_wsl_access modules.tsw_windows_wsl.tests.test_access_runtime
 .tiny-swarm-world/install-venv/bin/python -B -m unittest modules.tsw_windows_wsl.tests.test_experimental modules.tsw_windows_wsl.tests.test_entry
 ```
 
@@ -279,7 +301,7 @@ The [scoped decision](../../documentation/handbook/02-architecture/arc42/09_deci
 allows an explicit Linux-side experiment for the prepared WSL2 service-access
 fixture. Standard Classic setup retains its native-only binding.
 
-Use the reviewed external manifest and scripts from the WSL-01 ledger,
+Use the staged manifest and scripts from the [module binding](#wsl-06-bridge-decision),
 the Classic port registry, an explicit distro and loopback addresses.
 Keep the protected Windows service running. Use a clean candidate checkout,
 its own editable Python environment, the staged preparation and preflight,
