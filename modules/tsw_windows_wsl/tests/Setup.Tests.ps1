@@ -12,6 +12,15 @@ BeforeAll {
 }
 
 Describe 'WSL adapter boundaries' {
+    It 'passes the Windows pin, capacity and source as separate isolated guest arguments' {
+        $target = @{ Distro = 'Selected'; LinuxUser = 'operator'; Repository = '/home/operator/tsw' }
+        $arguments = Get-TswWorkspaceArguments $target ('a' * 40) (150GB) 'D:\Windows checkout'
+        $arguments.Count | Should -Be 18
+        ($arguments[0..11] -join ' ') | Should -BeExactly '--distribution Selected --user operator --cd / --exec /usr/bin/python3 -I -S -B -'
+        ($arguments[12..16] -join ' ') | Should -BeExactly "Selected operator /home/operator/tsw $('a' * 40) 161061273600"
+        $arguments[17] | Should -BeExactly 'D:\Windows checkout'
+    }
+
     It 'ignores registry metadata but requires one unambiguous WSL2 registration' {
         Set-StrictMode -Version Latest
         $metadata = [pscustomobject]@{ Metadata = 1 }

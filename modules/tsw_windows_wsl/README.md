@@ -51,7 +51,8 @@ Use trusted, clean Windows and Linux checkouts of the same reviewed commit.
 Run the PowerShell scripts from the Windows-local checkout. Windows can
 classify the WSL network share as remote and block unsigned scripts under
 `RemoteSigned`. Keep the execution policy in place.
-Prepare the guest on ext4 with the editable installation in
+[Stage and qualify the guest checkout](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md#stage-the-linux-workspace)
+before binding or package setup. Prepare the guest on ext4 with the editable installation in
 `.tiny-swarm-world/install-venv` and the [reviewed binding](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md)
 in `.tiny-swarm-world/wsl-host-binding`. Keep the selected guest active
 throughout diagnosis. A guest that stops after the running check could

@@ -58,6 +58,29 @@ class NetworkTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_CRYPTO, "Requires guest python3-cryptography")
 class GuestTests(unittest.TestCase):
+    def test_apply_checks_storage_before_binding_or_tls_work(self):
+        args = unittest.mock.Mock(distro="Guest", apply=True, prepare_binding=True,
+                                  export=False, initialize_crl=False, tls_root=Path("/mnt/d/tls"),
+                                  ca_sha256="a" * 64)
+        with (
+            patch.dict(os.environ, {"WSL_DISTRO_NAME": "Guest"}, clear=True),
+            patch.object(os, "geteuid", return_value=1000),
+            patch.object(Path, "read_text", side_effect=["wsl2", "systemd"] * 2),
+            patch.object(access.workspace, "check_state", side_effect=[ValueError("state"), None]),
+            patch.object(access.workspace, "probe"),
+            patch.object(access.workspace, "check_tls", side_effect=ValueError("tls")) as tls,
+            patch.object(access.binding, "prepare") as prepare,
+            patch.object(https, "addresses") as addresses,
+        ):
+            with self.assertRaisesRegex(ValueError, "state"):
+                access.run(args)
+            args.prepare_binding = False
+            with self.assertRaisesRegex(ValueError, "tls"):
+                access.run(args)
+            tls.assert_called_once_with(args.tls_root)
+            prepare.assert_not_called()
+            addresses.assert_not_called()
+
     def test_guest_dns_rejects_mixed_answers_and_missing_routes(self):
         local = (2, 1, 6, "", ("127.0.0.1", 443))
         with patch.object(socket, "getaddrinfo", return_value=[local]) as lookup:
