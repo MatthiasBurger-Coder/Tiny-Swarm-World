@@ -3,7 +3,7 @@ from argparse import ArgumentParser, Namespace
 import json
 
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
-from tiny_swarm_world.domain.lifecycle.product_upgrade import PRODUCT_UPGRADE_TARGETS
+from tiny_swarm_world.domain.lifecycle.product_upgrade import PRODUCT_UPGRADE_TARGETS, wsl_successor
 from tiny_swarm_world.infrastructure import composition
 
 
@@ -13,7 +13,10 @@ def validate_product_args(parser: ArgumentParser, args: Namespace):
         if args.adoption_manifest is not None:
             parser.error('--adoption-manifest requires product upgrade')
         return
-    if args.to not in PRODUCT_UPGRADE_TARGETS or args.preview == args.live:
+    if wsl_successor(args.to) is not None:
+        if not args.preview or args.live or args.recover or args.adoption_manifest:
+            parser.error('Reviewed WSL successor permits initial preview only. Activation requires separate approval.')
+    elif args.to not in PRODUCT_UPGRADE_TARGETS or args.preview == args.live:
         parser.error(f"product upgrade requires --to {' or '.join(PRODUCT_UPGRADE_TARGETS)} and exactly one of --preview or --live")
     if (args.preview and args.approve_live) or args.confirm or args.preflight or args.service_profile_explicit:
         parser.error('product upgrade cannot combine preview/approval, confirmation, preflight or preset overrides')
@@ -36,13 +39,18 @@ async def run_product_upgrade(args):
         else:
             service = composition.build_product_upgrade(adoption_file=args.adoption_manifest)
             result = await _run_request(args, service, consent)
-    except LifecycleStateError as error:
-        result = _failure_result(service, error, args.to)
-    except ValueError:
-        # Technical details/configuration/credentials never enter operator evidence.
-        result = {'status': 'blocked', 'diagnostics': ['Product operation blocked; preserve source and checkpoint. Inspect release, inventory, host/resources and --recover --preview.']}
-    except OSError:
-        result = {'status': 'failed', 'diagnostics': ['Product storage unavailable; preserve staged state and inspect recovery.']}
+    except (ValueError, OSError) as error:
+        if wsl_successor(args.to) is not None:
+            result = {'status': 'failed' if isinstance(error, OSError) else 'blocked',
+                      'activation_allowed': False,
+                      'diagnostics': ['WSL preview unavailable. Preserve the original installation and journal. '
+                                      'Check source, published target, profile, storage and host requirements.']}
+        elif isinstance(error, LifecycleStateError):
+            result = _failure_result(service, error, args.to)
+        elif isinstance(error, OSError):
+            result = {'status': 'failed', 'diagnostics': ['Product storage unavailable; preserve staged state and inspect recovery.']}
+        else:
+            result = {'status': 'blocked', 'diagnostics': ['Product operation blocked; preserve source and checkpoint. Inspect release, inventory, host/resources and --recover --preview.']}
     print(json.dumps(result, sort_keys=True, indent=None if args.json else 2))
     if result['status'] not in {'preview', 'verification_required', 'completed', 'no_op'}:
         raise SystemExit(2 if result['status'] == 'refused' else 1)

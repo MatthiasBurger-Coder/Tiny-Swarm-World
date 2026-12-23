@@ -2,6 +2,27 @@
 import logging
 
 
+def inspect_wsl_product_transition(root, lease):
+    """Read the retained session's product evidence under the caller's installation lease."""
+    from tiny_swarm_world.infrastructure.composition_lifecycle import build_installation_lifecycle_service
+    from tiny_swarm_world.infrastructure.adapters.lifecycle.product_installation import PreparedProductInstallation
+    from tiny_swarm_world.infrastructure.adapters.lifecycle.product_journal import JsonProductJournal
+    from tiny_swarm_world.infrastructure.adapters.lifecycle.product_source import OfficialProductSource
+    from tiny_swarm_world.infrastructure.adapters.lifecycle.wsl_successor import verify_session_transition
+    from tiny_swarm_world.infrastructure.process.runner import SubprocessProcessRunner
+
+    lease.require_active()
+    lifecycle = build_installation_lifecycle_service(root)
+    journal = JsonProductJournal(lifecycle.manifests.path.parent / 'product-upgrade.json')
+    checkpoint = journal.load()
+    if checkpoint is None:
+        raise ValueError('Activation without a product journal.')
+    installation = PreparedProductInstallation(root, lifecycle.manifests, lifecycle.catalog,
+                                                OfficialProductSource(), SubprocessProcessRunner())
+    verify_session_transition(installation, checkpoint, lifecycle.manifests.load())
+    lease.require_active()
+
+
 def build_product_upgrade(*, adoption_file=None, runtime_factory, platform_factory, deployment_factory):
     from tiny_swarm_world.application.services.product_upgrade import ProductUpgradeService
     from tiny_swarm_world.infrastructure.composition_lifecycle import build_installation_lifecycle_service, profile_runtime_factory

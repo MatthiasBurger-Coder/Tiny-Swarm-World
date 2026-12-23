@@ -40,7 +40,7 @@ class ProductAdmissionTests(unittest.TestCase):
         self.installation._host_and_resources = Mock()
 
     def command(self, args, **kwargs):
-        if tuple(args[:2]) == ('git', 'status'):
+        if tuple(args[:3]) == ('git', '--no-optional-locks', 'status'):
             return ''
         if tuple(args) == ('git', 'rev-parse', '--show-toplevel'):
             return self.top_level

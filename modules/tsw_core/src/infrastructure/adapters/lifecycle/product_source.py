@@ -9,6 +9,7 @@ from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
 from tiny_swarm_world.domain.lifecycle.models import ProductIdentity
 from tiny_swarm_world.domain.lifecycle.product_upgrade import (
     PRODUCT_UPGRADE_TARGETS, RC6_RELEASES, ProductRelease, SOURCE_REVISION, TARGET_REVISION,
+    WSL_BETA_SOURCE, wsl_successor,
 )
 from tiny_swarm_world.infrastructure.adapters.lifecycle.product_layout import configuration_member
 
@@ -29,30 +30,44 @@ class OfficialProductSource:
             raise LifecycleStateError('Official release unavailable; publishing a release is a separate operation.') from None
 
     def resolve(self, target):
-        if target not in PRODUCT_UPGRADE_TARGETS:
+        successor = wsl_successor(target)
+        if successor is None and target not in PRODUCT_UPGRADE_TARGETS:
             raise LifecycleStateError('Unsupported product target. Downgrade is unsupported.')
         rc6 = target in RC6_RELEASES
         try:
             release = self._get(API + '/releases/tags/' + target).json()
-            if release['draft'] or (release['prerelease'] and not rc6) or release['tag_name'] != target:
+            if release['draft'] or (release['prerelease'] and not rc6 and successor is None) or release['tag_name'] != target:
+                raise ValueError
+            if successor and (release['draft'] is not False or not release.get('published_at')
+                              or release['target_commitish'] != successor.product.revision):
                 raise ValueError
             reference = self._get(API + '/git/ref/tags/' + target).json()['object']
             if reference['type'] == 'tag':
                 reference = self._get(API + '/git/tags/' + reference['sha']).json()['object']
             revision = reference['sha']
             expected_revision = release['target_commitish'] if rc6 else TARGET_REVISION
+            if successor:
+                expected_revision = successor.product.revision
             if reference['type'] != 'commit' or re.fullmatch('[0-9a-f]{40}', revision) is None or revision != expected_revision:
                 raise ValueError
             base = RAW + '/' + revision + '/'
             project = tomllib.loads(self._get(base + 'pyproject.toml').text)['project']
             lock = self._get(base + 'requirements.lock').content
             source_revision = TARGET_REVISION if rc6 else SOURCE_REVISION
+            if successor:
+                source_revision = WSL_BETA_SOURCE.product.revision
             comparison = self._get(API + '/compare/' + source_revision + '...' + revision).json()
             if comparison['status'] != 'ahead':
                 raise ValueError
             if rc6 and project['version'] != target:
                 raise ValueError
             configuration = self._configuration_changes(revision, source_revision=source_revision, relocate=rc6)
+            if successor:
+                if (comparison['merge_base_commit']['sha'] != source_revision or configuration
+                        or project['version'] != successor.package_version
+                        or 'sha256:' + hashlib.sha256(lock).hexdigest() != successor.product.dependency_lock):
+                    raise ValueError
+                return successor, ()
             return ProductRelease(product=ProductIdentity(release=target, revision=revision,
                 dependency_lock='sha256:' + hashlib.sha256(lock).hexdigest()), package_version=project['version']), configuration
         except (ValueError, KeyError, TypeError):
@@ -64,12 +79,22 @@ class OfficialProductSource:
             payload = self._get(API + '/git/trees/' + commit + '?recursive=1').json()
             if payload['truncated']:
                 raise ValueError
+            if source_revision == WSL_BETA_SOURCE.product.revision:
+                root = 'modules/tsw_core/infra'
+                subtrees = [(row['type'], row['mode'], row['sha']) for row in payload['tree'] if row['path'] == root]
+                if (subtrees != [('tree', '040000', 'c4d9425787e505a689db4ba06f5e1b670d7ba9be')]
+                        or any(row['path'].startswith(root + '/') and row['type'] not in {'tree', 'blob'}
+                               for row in payload['tree'])):
+                    raise ValueError('Unreviewed WSL infrastructure subtree.')
             entries = {item['path']: item for item in payload['tree']
                        if item['path'].startswith(('infra/', 'modules/tsw_core/infra/')) and item['type'] == 'blob'}
             if any(item['mode'] == '120000' for item in entries.values()):
                 raise ValueError
             trees.append(entries)
         before, after = trees
+        if source_revision == WSL_BETA_SOURCE.product.revision:
+            if not before or not all(path.startswith('modules/tsw_core/infra/') for path in before):
+                raise ValueError('Missing physical infrastructure tree.')
         if relocate:
             return self._relocated_changes(before, after)
         if set(before) - set(after):

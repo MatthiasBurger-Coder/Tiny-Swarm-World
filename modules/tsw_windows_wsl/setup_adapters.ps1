@@ -174,6 +174,11 @@ if [ "$5" = PreviewLinux ] || [ "$5" = PrepareLinux ]; then
     exec /usr/bin/python3 -B -S -m modules.tsw_windows_wsl.stages "$5" "$4"
 fi
 python=.tiny-swarm-world/install-venv/bin/python
+if [ "$5" = Update ]; then
+    export TSW_WSL_MANAGEMENT_REVISION="$4"
+    shift 6
+    exec "$python" -B -m modules.tsw_windows_wsl.update "$@"
+fi
 if [ "$5" = SessionInventory ]; then
     test "$#" = 6
     exec "$python" -B -m modules.tsw_windows_wsl.session_inventory "$4" "$6"
@@ -209,7 +214,23 @@ exec "$python" -B -m modules.tsw_windows_wsl --check
     $wslArgs = @('--distribution', $Target.Distro, '--user', $Target.LinuxUser,
         '--cd', $Target.Repository, '--exec', '/bin/sh', '-c', ($probe -replace "`r", ''),
         'tsw-check', $Target.Distro, $Target.LinuxUser, $Target.Repository, $Revision, $Action, $CheckId)
-    if ($Action -cin 'LinkSession','LinkServices') {
+    if ($Action -ceq 'Update') {
+        if ($Target.ApproveRelayInspection -isnot [bool] -or !$Target.ApproveRelayInspection) {
+            throw 'Relay inspection requires approval'
+        }
+        $wslArgs += @($Target.InstallationRepository, $Target.SourceRevision, $Target.TargetRevision, '--inspect-relay')
+        if ($Target['SuccessorPreview']) {
+            if ($Target['ApplyUpdate'] -or $Target['RecoverUpdate'] -or $Target['AdoptionManifest'] -or
+                $Target['SessionCorrelation'] -isnot [string] -or $Target['SessionCorrelation'] -cnotmatch '^[a-f0-9]{64}\z') {
+                throw 'Expected an attested initial successor preview'
+            }
+            $wslArgs += @('--session-correlation', $Target.SessionCorrelation)
+        }
+        if ($Target.ApplyUpdate) { $wslArgs += '--apply' }
+        if ($Target.RecoverUpdate) { $wslArgs += '--resume' }
+        if ($Target.AdoptionManifest) { $wslArgs += @('--inventory', $Target.AdoptionManifest) }
+        if ($Target['InfrastructureRoot']) { $wslArgs += @('--infrastructure', $Target.InfrastructureRoot) }
+    } elseif ($Action -cin 'LinkSession','LinkServices') {
         $wslArgs += $Target.InstallationRepository
     } elseif ($Action -cin 'RecoverServices','VerifyServices') {
         $wslArgs += @($Target.InstallationRepository, $Target.Correlation, $Target.Services, $Target.Logon)
@@ -260,6 +281,13 @@ function New-TswSetupAdapters {
         StateRoot = { Get-TswGuestRoot }
         Registration = { param($target) Get-TswRegistrationId $target.Distro }
         Revision = { Get-TswWindowsRevision }
+        UpdateSnapshot = { param($target)
+            if ($target['SuccessorPreview']) {
+                & "$PSScriptRoot/windows_session.ps1" -Distro $target.Distro -UpdateSnapshot -SuccessorPlan $target
+            } else {
+                & "$PSScriptRoot/windows_session.ps1" -Distro $target.Distro -UpdateSnapshot
+            }
+        }
         Session = { param($target)
             & "$PSScriptRoot/windows_session.ps1" -Distro $target.Distro | Out-Null
             return $true

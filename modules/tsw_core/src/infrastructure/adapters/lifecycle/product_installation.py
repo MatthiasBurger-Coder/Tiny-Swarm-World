@@ -24,6 +24,11 @@ class PreparedProductInstallation:
         except (ProcessRunnerError, OSError, ValueError):
             raise LifecycleStateError('Product operation failed; preserve checkpoint and staged files, then inspect --recover --preview.') from None
 
+    def preview_wsl_successor(self, target):
+        from tiny_swarm_world.infrastructure.adapters.lifecycle.product_admission import preview_wsl_successor
+
+        return preview_wsl_successor(self, target)
+
     def plan(self, target):
         from tiny_swarm_world.infrastructure.adapters.lifecycle.product_admission import plan
 

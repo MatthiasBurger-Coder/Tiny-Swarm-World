@@ -783,12 +783,12 @@ class ActualProductRefusalEntryTests(unittest.IsolatedAsyncioTestCase):
         for fault, expected in (('dirty', 'SOURCE_DIRTY'), ('origin', 'SOURCE_ORIGIN'), ('root', 'SOURCE_ROOT')):
             root = Path('/synthetic-owned-source')
             def command(command):
-                if command[:2] == ('git', 'status'):
+                if command[:3] == ('git', '--no-optional-locks', 'status'):
                     return ' M changed.py' if fault == 'dirty' else ''
                 if command[:3] == ('git', 'rev-parse', '--show-toplevel'):
                     return '/different-root' if fault == 'root' else str(root)
                 return 'https://unofficial.invalid/repository' if fault == 'origin' else OFFICIAL_REPOSITORY
-            installation = SimpleNamespace(root=root, _command=command)
+            installation = SimpleNamespace(root=root, state=root / '.tiny-swarm-world/product', _command=command)
             installation.plan = lambda target: _clean_source(installation, allow_external=True)
             journal = Mock()
             journal.load.return_value = None
@@ -831,7 +831,7 @@ class ActualProductRefusalEntryTests(unittest.IsolatedAsyncioTestCase):
             journal.load.return_value = None
             installation = PreparedProductInstallation(root, manifests, Mock(), releases, Mock())
             def command(command):
-                if command[:2] == ('git', 'status'):
+                if command[:3] == ('git', '--no-optional-locks', 'status'):
                     return ''
                 if command[:3] == ('git', 'rev-parse', '--show-toplevel'):
                     return str(root)

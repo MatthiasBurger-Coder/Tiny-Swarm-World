@@ -42,7 +42,7 @@ $target = @{
 | `-Install` | Require diagnosis, Linux preflight, installer preview and explicit confirmation before WSL setup. |
 | `-Diagnose` | Inspect the session, check that the distribution is running, compare checkouts and invoke the existing guest `--check`. |
 | `-Resume` | Validate the original handoff and read the Linux creation journal and manifest. A committed installation returns without replay. |
-| `-Update` | Exit 3 until #575 supplies a supported source and target pair. |
+| `-Update` | [Identify Beta-1 snapshots](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md#identify-the-beta-1-development-revision) on refusal. Only the [historical 0.4.0 to 0.5.0 pair](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md#historical-prepared-git-transition) supports preview. Other pairs exit 3. |
 | `-Repair` | Show the original pending setup or completion action. Type `recover` to approve the displayed action. |
 
 Linux stages forward the guest exit code, including 130 for declined deployment.

@@ -20,6 +20,12 @@ class WorkspaceError(ValueError):
     """Only fixed, non-sensitive diagnostics may cross the wrapper boundary."""
 
 
+class CheckoutRevisionMismatch(WorkspaceError):
+    def __init__(self, observed: str):
+        super().__init__("Guest checkout revision mismatch")
+        self.observed = observed
+
+
 def require(condition, message):
     if not condition:
         raise WorkspaceError(message)
@@ -105,14 +111,25 @@ def verify_packages():
         require(spec and spec.origin and Path(spec.origin).resolve() == expected, "Unexpected package origin")
 
 
-def verify_checkout(root, revision):
+def verify_checkout(root, revision, *, upgrade_source=False):
     directory(root)
     directory(root / ".git")
     git = ("/usr/bin/git", "--no-optional-locks", "-C", root, "-c", "core.fsmonitor=false")
-    require(command(*git, "rev-parse", "--show-toplevel") == str(root)
-            and command(*git, "rev-parse", "--verify", "HEAD") == revision, "Guest checkout revision mismatch")
+    require(command(*git, "rev-parse", "--show-toplevel") == str(root), "Guest checkout root mismatch")
+    observed = command(*git, "rev-parse", "--verify", "HEAD")
+    if observed != revision:
+        raise CheckoutRevisionMismatch(observed)
     require(not command(*git, "status", "--porcelain", "--untracked-files=normal"), "Dirty guest checkout")
     for name in (".tiny-swarm-world", ".tiny-swarm"):
+        if upgrade_source and name == ".tiny-swarm":
+            # The published 0.4.0 tree includes archived evidence under an ignored directory.
+            require(revision == "346f4a43dbdc43380e7bc703ab185bc06746965b"
+                    and command(*git, "rev-parse", "--verify", "HEAD:.tiny-swarm")
+                    == "0a83cb5ff8a0e9f8de6ea0003cd440d4c10d8b1f"
+                    and not command(*git, "ls-files", "--", name, ":(exclude).tiny-swarm/evidence/")
+                    and command(*git, "check-ignore", "--no-index", "--", name + "/") == name + "/",
+                    "Unsafe upgrade source state")
+            continue
         require(not command(*git, "ls-files", "--", name)
                 and command(*git, "check-ignore", "--", name + "/") == name + "/", "Unsafe Git state exclusion")
 

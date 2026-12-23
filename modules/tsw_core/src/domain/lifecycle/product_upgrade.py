@@ -40,6 +40,31 @@ class ProductRelease(Contract):
         return self
 
 
+WSL_BETA_SOURCE = ProductRelease(
+    product=ProductIdentity(release='0.6.3', revision='1780746861b9e09ed3abf4717ee63229a1819a15',
+                            dependency_lock='sha256:ac9474784f50b87087e5e24a5a3163118aaf1f2845597d07f7dfa86eb713ff08'),
+    package_version='0.6.3', supported_manifest_schemas=(1, 2))
+
+# Publication review supplies exact release, revision, lock and reader metadata.
+# Preview entries never extend PRODUCT_UPGRADE_TARGETS (live and recovery).
+WSL_SUCCESSORS: tuple[ProductRelease, ...] = ()
+
+
+def wsl_successor(tag: str) -> ProductRelease | None:
+    import re
+
+    matches = [item for item in WSL_SUCCESSORS if item.product.release == tag]
+    if not matches:
+        return None
+    target = matches[0]
+    if (len(matches) != 1 or tag in PRODUCT_UPGRADE_TARGETS or tag == SOURCE_RELEASE
+            or not re.fullmatch(r'[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*', tag)
+            or target.product.revision in {SOURCE_REVISION, TARGET_REVISION, WSL_BETA_SOURCE.product.revision}
+            or target.product.config_schema != 1 or 2 not in target.supported_manifest_schemas):
+        raise ValueError('Invalid or ambiguous WSL successor policy.')
+    return target
+
+
 class ProductConfigurationSource(Contract):
     kind: Literal['external-infra'] = 'external-infra'
     reference: Identifier
@@ -112,6 +137,11 @@ class ProductCheckpoint(Contract):
 
 
 def admit_release_pair(source: ProductRelease, target: ProductRelease) -> None:
+    successor = wsl_successor(target.product.release)
+    if successor is not None:
+        if source != WSL_BETA_SOURCE or target != successor:
+            raise ValueError('WSL successor differs from the reviewed transition.')
+        return
     if target.product.release in RC6_RELEASES:
         if (source.product.release != TARGET_RELEASE or source.product.revision != TARGET_REVISION
                 or source.package_version != '0.2.0' or target.package_version != target.product.release

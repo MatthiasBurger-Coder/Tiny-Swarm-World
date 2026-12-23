@@ -100,6 +100,7 @@ Describe 'WSL setup contracts' {
             Baseline = { $calls.Add('Baseline'); throw 'unexpected baseline' }
             Revision = { $calls.Add('Revision'); 'a' * 40 }
             Session = { $calls.Add('Session'); $true }
+            UpdateSnapshot = { $calls.Add('Snapshot'); 'A' * 64 }
             Running = { $calls.Add('Running'); $true }
             Verify = { param($target, $pin)
                 $calls.Add('Verify')
@@ -168,13 +169,225 @@ Describe 'WSL setup contracts' {
         }
     }
 
-    It 'blocks operations without a supported lifecycle contract' {
-        foreach ($mode in 'Update') {
-            $request = $options.Clone()
-            $request[$mode] = $true
-            (Invoke-TswSetupPlan (New-TswSetupPlan $request) $fake).Code | Should -Be 3
+    It 'rejects unknown, reversed and unapproved updates before host inspection' {
+        $options.Update = $true
+        $source = '346f4a43dbdc43380e7bc703ab185bc06746965b'
+        $target = 'b3de7fa16e24c5702d61f855851c6c3255871489'
+        foreach ($pair in @(@('', ''), @($target, $source), @($source, $source), @(('a' * 40), $target))) {
+            $options.SourceRevision, $options.TargetRevision = $pair
+            (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 3
+        }
+        $options.SourceRevision = $source
+        $options.InstallationRepository = '/home/operator/installed'
+        (New-TswSetupPlan $options).Code | Should -Be 2
+        $options.ApproveRelayInspection = $true
+        $options.RecoverUpdate = $true
+        $options.AdoptionManifest = '/home/operator/inventory.json'
+        (New-TswSetupPlan $options).Code | Should -Be 2
+        $options.Update = $false
+        $options.Install = $true
+        (New-TswSetupPlan $options).Code | Should -Be 2
+        $calls.Count | Should -Be 0
+    }
+
+    It 'requires ordinal revision matches and never prints untrusted input' {
+        $options.Update = $true
+        $options.ApproveRelayInspection = $true
+        $options.InstallationRepository = '/home/operator/installed'
+        $options.SourceRevision = '346f4a43dbdc43380e7bc703ab185bc06746965b'
+        $options.TargetRevision = 'b3de7fa16e24c5702d61f855851c6c3255871489'
+        (New-TswSetupPlan $options).Code | Should -Be 0
+        foreach ($field in 'SourceRevision', 'TargetRevision') {
+            $pin = $options[$field]
+            foreach ($value in @(($pin + [char]0x200B), ($pin + [char]0), ($pin + "`n"),
+                    $pin.ToUpperInvariant(), "untrusted`ntext")) {
+                $request = $options.Clone()
+                $request[$field] = $value
+                $result = Invoke-TswSetupPlan (New-TswSetupPlan $request) $fake
+                $result.Code | Should -Be 3
+                $result.Message | Should -Match 'unknown revision'
+                $result.Message.Contains($value) | Should -BeFalse
+            }
+        }
+        $options.SourceRevision = '1780746861b9e09ed3abf4717ee63229a1819a15'
+        $result = Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake
+        $result.Code | Should -Be 3
+        $result.Message | Should -Match 'Requested package 0\.6\.3 .* -> release 0\.5\.0'
+        $result.Message | Should -Match 'Manifest not checked'
+        $calls.Count | Should -Be 0
+    }
+
+    It 'distinguishes Beta-1 revisions without admitting any pair or inspecting the host' {
+        $labels = Get-Content -Raw "$PSScriptRoot/revision_labels.json" | ConvertFrom-Json -AsHashtable
+        $options.Update = $true
+        foreach ($from in $labels.Keys) {
+            foreach ($to in $labels.Keys) {
+                $options.SourceRevision = $from
+                $options.TargetRevision = $to
+                $result = Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake
+                $result.Code | Should -Be 3
+                $result.Message.Contains("Requested $($labels[$from]) -> $($labels[$to]).") | Should -BeTrue
+            }
+            foreach ($near in @($from.Substring(0, 8), ($from + [char]0x200B), $from.ToUpperInvariant())) {
+                $options.SourceRevision = $options.TargetRevision = $near
+                $result = Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake
+                $result.Code | Should -Be 3
+                $result.Message | Should -Match 'Requested unknown revision -> unknown revision'
+            }
         }
         $calls.Count | Should -Be 0
+    }
+
+    It 'hands off only an initial preview for a reviewed successor SHA' {
+        Mock Get-TswSuccessorPreviewPins { 'd' * 40 }
+        $options.Update = $true
+        $options.SourceRevision = '1780746861b9e09ed3abf4717ee63229a1819a15'
+        $options.TargetRevision = 'd' * 40
+        $options.InstallationRepository = '/home/operator/installed'
+        $options.InfrastructureRoot = '/home/operator/infra'
+        $options.ApproveRelayInspection = $true
+        foreach ($field in 'ApplyUpdate','RecoverUpdate','AdoptionManifest') {
+            $bad = $options.Clone()
+            $bad[$field] = $true
+            (Invoke-TswSetupPlan (New-TswSetupPlan $bad) $fake).Code | Should -Be 3
+        }
+        foreach ($pin in @(('D' * 40), ('d' * 8), (('d' * 40) + [char]0x200B))) {
+            $bad = $options.Clone()
+            $bad.TargetRevision = $pin
+            (Invoke-TswSetupPlan (New-TswSetupPlan $bad) $fake).Code | Should -Be 3
+        }
+        $calls.Count | Should -Be 0
+        $plan = New-TswSetupPlan $options
+        $plan.Code | Should -Be 0
+        $plan.SuccessorPreview | Should -BeTrue
+        { Get-TswGuestArguments $plan ('a' * 40) Update '-' } | Should -Throw '*attested*'
+        $fake.UpdateSnapshot = {
+            $calls.Add('Snapshot')
+            @{ Snapshot = 'A' * 64; Correlation = 'b' * 64; Services = 'c' * 64 }
+        }
+        $fake.Linux = { param($guestPlan, $revision)
+            $calls.Add('Linux')
+            $guestPlan.SessionCorrelation | Should -BeExactly ('b' * 64)
+            0
+        }
+        $probe = $plan.Clone()
+        $probe.SessionCorrelation = 'b' * 64
+        $argv = Get-TswGuestArguments $probe ('a' * 40) Update '-'
+        $argv[18] | Should -BeExactly $options.SourceRevision
+        $argv[19] | Should -BeExactly $options.TargetRevision
+        $argv | Should -Contain '--inspect-relay'
+        $argv | Should -Contain $options.InfrastructureRoot
+        $argv | Should -Not -Contain '--apply'
+        $argv | Should -Not -Contain '--resume'
+        $argv | Should -Contain '--session-correlation'
+        (Invoke-TswSetupPlan $plan $fake).Code | Should -Be 0
+        ($calls -join ',') | Should -Be 'Revision,Snapshot,Running,Verify,Snapshot,Linux,Snapshot'
+        $plan.ContainsKey('SessionCorrelation') | Should -BeFalse
+        $calls.Clear()
+        $fake.UpdateSnapshot = {
+            $calls.Add('Snapshot')
+            $correlation = if ($calls.Contains('Verify')) { 'd' * 64 } else { 'b' * 64 }
+            @{ Snapshot = 'A' * 64; Correlation = $correlation; Services = 'c' * 64 }
+        }
+        (Invoke-TswSetupPlan $plan $fake).Code | Should -Be 1
+        $calls | Should -Not -Contain 'Linux'
+    }
+
+    It 'rechecks session and bridge on interruption, recovery and repeat without registering anything' {
+        $options.Update = $true
+        $options.SourceRevision = '346f4a43dbdc43380e7bc703ab185bc06746965b'
+        $options.TargetRevision = 'b3de7fa16e24c5702d61f855851c6c3255871489'
+        $options.InstallationRepository = '/home/operator/old checkout'
+        $options.ApproveRelayInspection = $true
+        $options.ApplyUpdate = $true
+        $options.RecoverUpdate = $false
+        $options.AdoptionManifest = ''
+        $fake.Linux = { $calls.Add('Linux'); 130 }
+        $plan = New-TswSetupPlan $options
+        (Invoke-TswSetupPlan $plan $fake).Code | Should -Be 130
+        $fake.Linux = { $calls.Add('Linux'); 0 }
+        foreach ($recover in $true, $false) {
+            $options.RecoverUpdate = $recover
+            $plan = New-TswSetupPlan $options
+            $argv = Get-TswGuestArguments $plan ('a' * 40) Update '-'
+            $argv[17] | Should -BeExactly $options.InstallationRepository
+            $argv | Should -Contain '--inspect-relay'
+            $argv | Should -Contain '--apply'
+            ($argv -contains '--resume') | Should -Be $recover
+            (Invoke-TswSetupPlan $plan $fake).Code | Should -Be 0
+        }
+        ($calls -join ',') | Should -Be (('Revision,Snapshot,Running,Verify,Snapshot,Linux,Snapshot,' * 3).TrimEnd(','))
+        $fake.UpdateSnapshot = { throw 'foreign task' }
+        (Invoke-TswSetupPlan $plan $fake).Code | Should -Be 1
+        $calls[-1] | Should -Be 'Revision'
+    }
+
+    It 'blocks a different valid session after verification before Linux runs' {
+        $plan = @{ Mode = 'Update'; Code = 0 }
+        $fake.Verify = { $calls.Add('Verify'); $true }
+        $fake.UpdateSnapshot = { if ($calls.Contains('Verify')) { 'B' * 64 } else { 'A' * 64 } }
+        $fake.Linux = { $calls.Add('Linux'); 0 }
+        (Invoke-TswSetupPlan $plan $fake).Code | Should -Be 1
+        $calls | Should -Not -Contain 'Linux'
+    }
+
+    It 'reports drift after Linux once and preserves failure or interruption codes' {
+        $plan = @{ Mode = 'Update'; Code = 0 }
+        $fake.Verify = { $true }
+        foreach ($exitCode in 0, 130, 2, 'throw') {
+            $calls.Clear()
+            $fake.UpdateSnapshot = {
+                $calls.Add('Snapshot')
+                if (!$calls.Contains('Linux')) { return 'A' * 64 }
+                if ($exitCode -eq 2) { throw 'private' }
+                return 'B' * 64
+            }
+            $fake.Linux = {
+                $calls.Add('Linux')
+                if ($exitCode -eq 'throw') { throw 'private' }
+                return $exitCode
+            }
+            $result = Invoke-TswSetupPlan $plan $fake
+            $expected = if ($exitCode -in 130, 2) { $exitCode } else { 1 }
+            $result.Code | Should -Be $expected
+            $result.Message | Should -Match 'Linux may have committed'
+            $result.Message | Should -Not -Match 'private'
+            ($calls -join ',') | Should -Be 'Revision,Snapshot,Running,Snapshot,Linux,Snapshot'
+        }
+    }
+
+    It 'requires a single root task across visible folders when the session is managed' {
+        function Get-ScheduledTask { param($ErrorAction) $inventory }
+        $root = [pscustomobject]@{ TaskName = 'Selected'; TaskPath = '\' }
+        $nested = [pscustomobject]@{ TaskName = 'Selected'; TaskPath = '\Other\' }
+        $inventory = @([pscustomobject]@{ TaskName = 'Different'; TaskPath = '\' })
+        Get-TswUpdateTask Selected | Should -BeNullOrEmpty
+        $inventory += $root
+        (Get-TswUpdateTask Selected).TaskPath | Should -BeExactly '\'
+        $inventory += $nested
+        { Get-TswUpdateTask Selected } | Should -Throw '*Ambiguous*'
+        $inventory = @($nested)
+        { Get-TswUpdateTask Selected } | Should -Throw '*Ambiguous*'
+    }
+
+    It 'distinguishes a missing optional task, replacement, state and registration changes' {
+        function Export-ScheduledTask { param($TaskName, $TaskPath, $ErrorAction) $definition }
+        $definition = '<Task/>'
+        $guest = [pscustomobject]@{ DistributionName = 'Selected'; Version = 2; PSChildName = [guid]::NewGuid() }
+        $task = [pscustomobject]@{ TaskName = 'Test'; State = 'Running' }
+        $empty = Get-TswUpdateSnapshot @($guest) Selected $null
+        $before = Get-TswUpdateSnapshot @($guest) Selected $task
+        $before | Should -Match '^[A-F0-9]{64}$'
+        $empty | Should -Not -Be $before
+        (Get-TswUpdateSnapshot @($guest) Selected $task) | Should -BeExactly $before
+        $task.State = 'Ready'
+        (Get-TswUpdateSnapshot @($guest) Selected $task) | Should -Not -Be $before
+        $task.State = 'Running'
+        $definition = '<Task changed="true"/>'
+        (Get-TswUpdateSnapshot @($guest) Selected $task) | Should -Not -Be $before
+        $guest.PSChildName = [guid]::NewGuid()
+        (Get-TswUpdateSnapshot @($guest) Selected $null) | Should -Not -Be $empty
+        { Get-TswUpdateSnapshot @($guest, $guest) Selected $null } | Should -Throw
     }
 
     It 'rejects unsafe targets' {
