@@ -30,6 +30,33 @@ function Assert-TswSessionRegistration([object[]]$Entries, [string]$Distro) {
     }
 }
 
+function Get-TswUpdateTask([string]$TaskName) {
+    $tasks = @(Get-ScheduledTask -ErrorAction Stop | Where-Object TaskName -eq $TaskName)
+    if (!$tasks.Count) { return }
+    if ($tasks.Count -ne 1 -or $tasks[0].TaskPath -cne '\') {
+        throw 'Ambiguous session task registration'
+    }
+    return $tasks[0]
+}
+
+function Get-TswUpdateSnapshot([object[]]$Entries, [string]$Distro, $Task) {
+    Assert-TswSessionRegistration $Entries $Distro
+    $guest = $Entries | Where-Object {
+        $_.PSObject.Properties['DistributionName'] -and $_.DistributionName -ceq $Distro
+    }
+    $id = [guid]$guest.PSChildName
+    if ($id -eq [guid]::Empty) { throw 'Missing distribution identity' }
+    $identity = "$id|absent"
+    if ($null -ne $Task) {
+        $xml = Export-ScheduledTask -TaskPath '\' -TaskName $Task.TaskName -ErrorAction Stop
+        if ($xml -isnot [string] -or [string]::IsNullOrWhiteSpace($xml) -or !$Task.State) {
+            throw 'Cannot inspect session task'
+        }
+        $identity = "$id|$($Task.State)|$xml"
+    }
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($identity)))
+}
+
 function Assert-TswSessionConsent([bool]$Apply, [bool]$StartNodes, [bool]$ApproveRootObservations) {
     if (($StartNodes -or $ApproveRootObservations) -and !($Apply -and $StartNodes -and $ApproveRootObservations)) {
         throw 'Node startup requires -Apply -StartNodes -ApproveRootObservations'

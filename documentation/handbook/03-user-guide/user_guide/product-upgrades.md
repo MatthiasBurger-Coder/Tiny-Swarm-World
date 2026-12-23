@@ -6,6 +6,52 @@ Linux installations and needs exact-candidate live qualification.
 The existing `0.6.0` and `0.6.1` targets remain available for their original operations.
 The historical **0.4.0 → 0.5.0 (RC-5)** path retains its pinned release policy.
 
+## WSL2 successor review on the Beta-1 line
+
+No successor is currently approved. The controller recognizes the prepared
+source `1780746861b9e09ed3abf4717ee63229a1819a15` by its revision, tree,
+package and dependency lock. Its package version `0.6.3` also appears on
+earlier commits. The Beta-1 draft precedes this source. Preserve the
+installation, its original Git metadata and its profile journal.
+
+The Linux release review must pin a published successor in
+`WSL_SUCCESSORS` with its exact tag, commit, package, dependency digest
+and schema 2 reader support. The list is empty. A reviewed entry permits
+only an initial `product upgrade --to <reviewed-tag> --preview --json`
+from a separate management checkout. The controller requires a clean
+direct WSL2 installation with a committed schema 2 profile, a matching
+published tag and forward ancestry, and unchanged infrastructure assets.
+The source normally requires the official repository. Changing the remote
+URL alone cannot establish provenance.
+
+Only the initial WSL2 successor preview accepts the reviewed Git bundle
+for `17807468`. It must have exactly 11,646,287 bytes and SHA-256
+`18f9553db6dcdc8da8f7e6de7252d39f0b836e80f0cd9d5eeb00ddec560cbdf4`.
+The local, included and effective Git configuration must identify the
+same single physical bundle on a Windows drive mounted under `/mnt`.
+The controller checks file identity and contents before and after the
+preview. A rebuilt bundle with different bytes, a link or an additional
+origin URL blocks this path. Keep the original file and Git configuration
+intact. The result reports `source_origin` as `verified-wsl-bundle` or
+`official` and `activation_allowed` as false. This exception cannot
+authorize an executable plan, recovery or a session start. It never
+changes the requirement for an official published target.
+
+The source check also compares the 1,788 tracked files and their Git
+executable bits against the pinned tree independently of index flags.
+Unexpected Python sources, standalone bytecode, shared objects, path
+files or symlinks under `modules/` block preview. Preserve local changes
+for review. A matching working tree
+alone establishes neither the historical transfer route nor release approval.
+
+Activation needs a separate decision and a compatible session helper.
+The existing task binds the original creation manifest. A pending product
+journal or activation prevents this helper from authorizing a new session.
+Keep the original creation journal intact. A future session review must
+verify the completed transition, target manifest, active code and private
+configuration before authorizing a new binding. No Windows task change,
+live switch, recovery or repeat is enabled by the preview policy.
+
 ## RC-6 upgrade candidate
 
 Use a directly installed official RC-5 checkout with its verified manifest,

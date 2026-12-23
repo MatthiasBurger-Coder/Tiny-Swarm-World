@@ -72,6 +72,17 @@ class WorkspaceTests(unittest.TestCase):
             self.stage()
         self.assertTrue(self.state.exists())
 
+    def test_only_observe_head_after_root_matches(self):
+        self.stage()
+        self.command.side_effect = ["ext4", "ext4", "/different"]
+        with self.assertRaisesRegex(ws.WorkspaceError, "root mismatch"):
+            ws.verify_checkout(self.root, self.revision)
+        self.command.side_effect = ["ext4", "ext4", str(self.root), "b" * 40]
+        with self.assertRaises(ws.CheckoutRevisionMismatch) as mismatch:
+            ws.verify_checkout(self.root, self.revision)
+        self.assertEqual(mismatch.exception.observed, "b" * 40)
+        self.assertNotIn("b" * 40, str(mismatch.exception))
+
     def test_reject_windows_mount_and_foreign_owner_before_probe(self):
         with patch.object(ws, "probe") as probe:
             with self.assertRaises(ws.WorkspaceError):
@@ -90,6 +101,45 @@ class WorkspaceTests(unittest.TestCase):
             with self.assertRaisesRegex(ws.WorkspaceError, "exclusion"):
                 self.stage()
             self.assertFalse(self.root.exists())
+
+    def test_only_upgrade_source_accepts_pinned_archived_evidence(self):
+        self.stage()
+        self.head = "346f4a43dbdc43380e7bc703ab185bc06746965b"
+        tree = "0a83cb5ff8a0e9f8de6ea0003cd440d4c10d8b1f"
+        extra = ""
+        ignored = True
+
+        def historical(*args):
+            if args[-1] == "HEAD:.tiny-swarm":
+                return tree
+            if "ls-files" in args and ".tiny-swarm" in args:
+                if args[-1] == ":(exclude).tiny-swarm/evidence/":
+                    return extra
+                return ".tiny-swarm/evidence/357/report.md"
+            if args[-1] == ".tiny-swarm/":
+                return args[-1] if ignored and "--no-index" in args else ""
+            return self.guest(*args)
+
+        self.command.side_effect = historical
+        with self.assertRaises(ws.WorkspaceError):
+            ws.verify_checkout(self.root, self.head)
+        ws.verify_checkout(self.root, self.head, upgrade_source=True)
+        original_tree, original_head = tree, self.head
+        for field in ("extra", "ignored", "tree", "revision", "state", "dirty"):
+            with self.subTest(field=field), self.assertRaises(ws.WorkspaceError):
+                tree, self.head = original_tree, original_head
+                self.tracked = self.dirty = ""
+                extra = ".tiny-swarm/credentials" if field == "extra" else ""
+                ignored = field != "ignored"
+                if field == "tree":
+                    tree = "f" * 40
+                if field == "revision":
+                    self.head = "e" * 40
+                if field == "state":
+                    self.tracked = ".tiny-swarm-world/live"
+                if field == "dirty":
+                    self.dirty = "M tracked"
+                ws.verify_checkout(self.root, self.head, upgrade_source=True)
 
     def test_redirected_state_and_tls_are_never_written(self):
         with self.assertRaisesRegex(ws.WorkspaceError, "TLS"):

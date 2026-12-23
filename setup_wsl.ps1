@@ -20,6 +20,14 @@ param(
     [switch]$Diagnose,
     [switch]$Resume,
     [switch]$Update,
+    [string]$SourceRevision,
+    [string]$TargetRevision,
+    [string]$InstallationRepository,
+    [string]$AdoptionManifest,
+    [string]$InfrastructureRoot,
+    [switch]$RecoverUpdate,
+    [switch]$ApplyUpdate,
+    [switch]$ApproveRelayInspection,
     [switch]$Repair
 )
 
@@ -36,6 +44,10 @@ $moduleRoot = Join-Path $PSScriptRoot 'modules/tsw_windows_wsl'
 $plan = New-TswSetupPlan @{
     Distro = $Distro; LinuxUser = $LinuxUser; Repository = $Repository
     Preflight = $Preflight
+    SourceRevision = $SourceRevision; TargetRevision = $TargetRevision
+    InstallationRepository = $InstallationRepository; AdoptionManifest = $AdoptionManifest
+    InfrastructureRoot = $InfrastructureRoot
+    RecoverUpdate = $RecoverUpdate; ApplyUpdate = $ApplyUpdate; ApproveRelayInspection = [bool]$ApproveRelayInspection
     PreviewLinux = $PreviewLinux; PrepareLinux = $PrepareLinux; Install = $Install
     EnableFeatures = $EnableFeatures; ApproveFeatures = $ApproveFeatures
     Provision = $Provision; ApproveProvision = $ApproveProvision

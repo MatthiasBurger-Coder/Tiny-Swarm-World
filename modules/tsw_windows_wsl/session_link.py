@@ -36,6 +36,18 @@ def linked_creation(root: Path, lease, expected: str | None = None):
 
     lease.require_active()
     before = read_checkpoint(root)
+    # A product switch cannot inherit the original task's authorization.
+    # Refuse even a partially switched checkout with the old manifest still present.
+    state_root = root / ".tiny-swarm-world"
+    if any(path.exists() or path.is_symlink() for path in (
+            state_root / "installation/product-upgrade.json", state_root / "product/active")):
+        from tiny_swarm_world.infrastructure.composition_product import inspect_wsl_product_transition
+
+        try:
+            inspect_wsl_product_transition(root, lease)
+        except (OSError, ValueError, RuntimeError):
+            raise ValueError("Unverified product transition blocks session authorization") from None
+        raise ValueError("Verified product transition requires separate session authorization")
     state, checkpoint = recovery.inspect_creation(root, LEGACY_REVISION)
     if (state != "committed" or checkpoint is None or before is None
             or checkpoint.intent.profile.product_source_revision != LEGACY_REVISION

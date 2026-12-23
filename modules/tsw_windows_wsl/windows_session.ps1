@@ -2,6 +2,8 @@
 [CmdletBinding(DefaultParameterSetName='Inspect')]
 param(
     [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$')][string]$Distro,
+    [Parameter(ParameterSetName='Inspect')][switch]$UpdateSnapshot,
+    [Parameter(ParameterSetName='Inspect')][hashtable]$SuccessorPlan,
     [Parameter(ParameterSetName='Apply')][switch]$Apply,
     [Parameter(ParameterSetName='Apply')][switch]$StartNodes,
     [Parameter(ParameterSetName='Apply')][switch]$ApproveRootObservations,
@@ -20,6 +22,12 @@ $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
 $arguments = "--distribution $Distro --user nobody --cd / --exec /usr/bin/sleep infinity"
 
 . "$PSScriptRoot/session_registration.ps1"
+if ($null -ne $SuccessorPlan) {
+    if (!$UpdateSnapshot) { throw 'Successor inspection requires a snapshot' }
+    . "$PSScriptRoot/checkpoint.ps1"
+    . "$PSScriptRoot/setup_plan.ps1"
+    . "$PSScriptRoot/successor_session.ps1"
+}
 Assert-TswSessionConsent $Apply $StartNodes $ApproveRootObservations
 if ($LinkDigest -and !$StartNodes) { throw 'A session link requires explicit node startup approval' }
 if ($ApproveServiceRecovery -and !$LinkDigest) { throw 'Service recovery requires a reviewed session link' }
@@ -40,7 +48,11 @@ function Test-TswSessionOwner([string]$Account) {
 }
 
 function Get-TswSessionTask {
-    $tasks = @(Get-ScheduledTask -TaskPath '\' | Where-Object TaskName -eq $taskName)
+    if ($UpdateSnapshot) {
+        $tasks = @(Get-TswUpdateTask $taskName)
+    } else {
+        $tasks = @(Get-ScheduledTask -TaskPath '\' | Where-Object TaskName -eq $taskName)
+    }
     if ($tasks.Count -eq 0) { return }
     $task = $tasks[0]
     $expectedExecutable = $wsl
@@ -56,7 +68,8 @@ function Get-TswSessionTask {
         -not (Test-TswSessionOwner $task.Principal.UserId) -or
         $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or
         @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne $expectedExecutable -or
-        $task.Actions[0].Arguments -cne $expectedArguments -or @($task.Triggers).Count -ne 1 -or
+        ($null -eq $SuccessorPlan -and $task.Actions[0].Arguments -cne $expectedArguments) -or
+        @($task.Triggers).Count -ne 1 -or
         $task.Triggers[0].CimClass.CimClassName -ne 'MSFT_TaskLogonTrigger' -or
         -not (Test-TswSessionOwner $task.Triggers[0].UserId) -or
         $task.Settings.ExecutionTimeLimit -ne 'PT0S' -or
@@ -83,6 +96,17 @@ if ($bridge.distro -cne $Distro -or $bridge.listenAddress -ne '127.0.0.1' -or
     $bridge.hostsAddress -ne '127.0.0.1') { throw 'Bridge target or loopback binding differs' }
 $entries = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' |
     ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath })
+if ($UpdateSnapshot) {
+    if ($null -ne $SuccessorPlan) {
+        $link = Get-TswSuccessorLink $SuccessorPlan $existing $entries $Distro
+        return @{
+            Snapshot = Get-TswUpdateSnapshot $entries $Distro $existing
+            Correlation = $link.Correlation
+            Services = $link.Services
+        }
+    }
+    return Get-TswUpdateSnapshot $entries $Distro $existing
+}
 Assert-TswSessionRegistration -Entries $entries -Distro $Distro
 if ($Foreground) {
     if ($existing) { throw 'A managed session task already exists' }

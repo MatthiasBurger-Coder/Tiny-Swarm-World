@@ -231,6 +231,24 @@ class RetainedSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(before, (self.journal.path.read_bytes(), self.repository.path.read_bytes()))
         self.assertFalse((self.helper / ".tiny-swarm-world").exists())
 
+    def test_original_task_cannot_authorize_pending_or_switched_product(self):
+        state = self.root / ".tiny-swarm-world"
+        with self.lock.exclusive("platform") as lease:
+            _, digest = self.link.linked_creation(self.root, lease)
+            journal = state / "installation/product-upgrade.json"
+            journal.write_text('{"stage":"completed"}')
+            with self.assertRaisesRegex(ValueError, "Unverified product"):
+                self.link.linked_creation(self.root, lease, digest)
+            with patch("tiny_swarm_world.infrastructure.composition_product.inspect_wsl_product_transition") as verify:
+                with self.assertRaisesRegex(ValueError, "separate session authorization"):
+                    self.link.linked_creation(self.root, lease, digest)
+                verify.assert_called_once_with(self.root, lease)
+            journal.unlink()
+            (state / "product").mkdir()
+            (state / "product/active").symlink_to(state / "missing")
+            with self.assertRaisesRegex(ValueError, "session authorization"):
+                self.link.linked_creation(self.root, lease, digest)
+
     def test_incomplete_or_changed_journal_never_authorizes_start(self):
         with self.lock.exclusive("platform") as lease:
             _, digest = self.link.linked_creation(self.root, lease)

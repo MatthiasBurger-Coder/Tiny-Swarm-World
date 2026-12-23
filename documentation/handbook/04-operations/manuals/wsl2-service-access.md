@@ -784,3 +784,183 @@ reboot or unattended operation after idle shutdown.
   ledger, journal or previous deployment as a troubleshooting shortcut.
   Hand Windows bridge changes back to its owner. Verify unrelated Windows
   rules and the original distribution are unchanged.
+
+## Product upgrade on WSL2
+
+### Identify the Beta-1 development revision
+
+The following snapshots share package version `0.6.3` and the same
+dependency lock. On 2026-12-23 the Beta-1 draft pointed to `786b30f1`.
+The WSL controller at `17807468` already contains that commit. Moving
+back to the draft basis would discard later changes.
+
+| Commit in ancestry order | Role |
+|---|---|
+| `a0b89db716e96b088a1d7405df738a92c02384aa` | Tag `0.6.3` (RC-6.3) |
+| `786b30f135a0504ba5ab13ef55bc3096c2506709` | Beta-1 draft basis |
+| `1780746861b9e09ed3abf4717ee63229a1819a15` | WSL controller after #571 |
+| `46071658a0773693b9205290183a2d02e144d55a` | Windows session helper for #574 |
+| `9d1de0ae3213804aefcc7bb6321134643ddf5c6f` | #574 merge |
+
+Use `git rev-parse --verify HEAD` in each checkout. Diagnostics identify
+these snapshots by role and short commit only after an exact full match.
+None of these five commits forms an admitted pair for
+[WSL2 product upgrades](../../03-user-guide/user_guide/product-upgrades.md).
+The 0.6.3 target is available for the separate native Linux transition.
+The #571 to #574 changes include Windows session registration and
+checkpoints, guest recovery and Linux relay verification. The helper
+revision cannot substitute for the installed product revision. Preserve
+the task's script path and pinned checkout until a reviewed migration exists.
+
+### WSL successor preview
+
+The Windows preview list is empty. No Beta-1 successor can currently
+be requested. To qualify a future release, review the
+[Linux successor policy](../../03-user-guide/user_guide/product-upgrades.md#wsl2-successor-review-on-the-beta-1-line)
+first. Only reviewed target commits may appear in
+`Get-TswSuccessorPreviewPins` in the matching Windows management checkout.
+Use a matching prepared guest controller and retain the enrolled #574
+recovery helper. For the initial successor preview, Windows can verify the
+running recovery task from a separate management checkout. It checks the
+registered action, reviewed helper files and link checkpoint without
+executing the old helper. The guest checks the management revision and
+compares the link's creation journal hash before and after the preview.
+Stop if task ownership, the journal check or relay inspection fails.
+
+Use the `-Update` options below with the full `17807468` source revision
+from the table and the reviewed target commit. Keep
+`-ApproveRelayInspection` and supply the protected `-InfrastructureRoot`
+when applicable. Omit adoption, recovery and apply options. Windows
+checks the exact pair before host inspection. The guest independently
+maps the target commit to one reviewed Linux release, verifies the
+original schema 2 installation and requests only `--preview --json`.
+The guest rejects missing or ambiguous release mappings. No task,
+checkout or installation is switched by this preview.
+
+### Historical prepared-Git transition
+
+[WSL-10](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/575)
+uses the [published prepared-Git transition](../../03-user-guide/user_guide/product-upgrades.md#historical-rc-5-transition).
+This is the candidate for [#577](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/577).
+Windows qualification remains open. Both releases report package version
+`0.2.0`. Use the full commits below. A recent experimental installation,
+a session link, and native-only RC-6 releases are ineligible.
+
+Exit 3 identifies the requested pair before Windows inspects the guest.
+Supply the exact lowercase commits without whitespace or invisible characters.
+If the guest checkout differs, the guest reports the observed Git HEAD
+using a known release or package label. Unknown revisions stay masked.
+Neither refusal establishes the installed manifest version. Preserve the
+original checkout and journal. Changing the requested commit cannot make
+an installed 0.6.3 controller eligible for a downgrade.
+
+Keep the clean 0.4.0 installation on ext4 as the state anchor. Prepare
+a separate clean management checkout with the same commit as the Windows
+wrapper, its Python 3.12 installation environment and the reviewed binding.
+Use the running dedicated NAT guest. Require a healthy installed selection,
+release metadata access, a verified backup and at least 2 GiB free for staging.
+Stop concurrent writers. Keep both checkouts available through recovery.
+
+Windows compares the distribution registration and optional owner task
+before bridge verification, immediately before guest dispatch and on return.
+It checks for duplicate task names across visible folders and compares
+the task definition and state. An absent task must stay absent.
+It leaves registration, mappings and trust intact. The guest checks
+both #587 units, their installed bytes, invocation IDs and the relay
+table handle before preview, after preview and after application.
+`-ApproveRelayInspection` permits fixed WSL root reads of unit and script
+hashes, the relay handle and nft table inventory on every invocation.
+It grants no installation or repair consent. Linux owns release admission,
+dependency staging, migration, verification and activation. Component
+images remain unchanged.
+
+Changed or unreadable relay ownership after preview blocks application.
+If ownership cannot be confirmed after a successful command, the wrapper
+returns 1. A failed or interrupted command retains its nonzero exit code.
+Linux may already have committed. Inspect the journal and ownership before
+retrying. The checks compare observations within one invocation. A forced
+process termination can prevent the final observation.
+
+From the clean Windows checkout, adapt the paths and preview in PowerShell.
+
+```powershell
+$upgrade = @{
+    Update = $true
+    Distro = 'TSW-Ubuntu'
+    LinuxUser = 'tswoperator'
+    Repository = '/home/tswoperator/management'
+    InstallationRepository = '/home/tswoperator/installed'
+    SourceRevision = '346f4a43dbdc43380e7bc703ab185bc06746965b'
+    TargetRevision = 'b3de7fa16e24c5702d61f855851c6c3255871489'
+    ApproveRelayInspection = $true
+}
+./setup_wsl.ps1 @upgrade
+```
+
+For a missing source manifest, add `-AdoptionManifest` with the absolute path
+to a verified credential-free inventory under the operator home for the
+initial preview and application. For private overrides, also pass
+`-InfrastructureRoot` with the original owner-only ext4 copy under the
+operator home on both initial calls. The [provider-memory-v1 policy](../../03-user-guide/user_guide/product-upgrades.md#bound-effective-infrastructure)
+admits only typed node memory overrides and reserves another 128 MiB.
+Omit this argument for recovery and repeat so Linux uses its private binding.
+Review the current manifest, pinned pair,
+selection and migration impact. With live authorization, add `-ApplyUpdate`.
+This previews again before Linux asks for confirmation.
+
+### Upgrade acceptance and recovery
+
+1. Record the management commit, both release commits, prepared-Git path,
+   task principal and count, unit hashes and relay ownership. Capture selected
+   services, override fingerprints, persistent data markers and successful
+   authenticated Windows logins. Retain only sanitized results.
+2. Reverse the pair and use an unknown commit separately. Expect exit 3
+   before any host call. Check unchanged registrations and journal.
+3. On an isolated authorized fixture complete the upgrade. On a separate
+   equivalent fixture interrupt during staging after Linux records its journal.
+   Preserve the original checkout and private state. Inspect
+   `./setup_wsl.ps1 @upgrade -RecoverUpdate`, then use the same command with
+   `-ApplyUpdate` after approval. Omit adoption for recovery and repeat.
+4. Repeat `./setup_wsl.ps1 @upgrade -ApplyUpdate` on each completed fixture.
+   Require fresh verification and `no_op`. Compare step 1 after completion,
+   recovery and repeat. Require unchanged data, admitted overrides, selection,
+   working logins, one owned relay and no added session task. Report any
+   manual repair separately.
+
+The Linux journal at `.tiny-swarm-world/installation/product-upgrade.json`
+owns recovery. Preserve the staged environment, active pointer and original
+inventory. Stop on ownership drift. Recovery completes the pinned target.
+Automatic downgrade, reverse migration and data restore are unsupported.
+
+### Disposable Beta-1 revision test for #575
+
+The test exercises the Linux upgrade service on fresh WSL2 copies of
+`17807468` and activates `9d1de0ae`. Both snapshots report `0.6.3`.
+The released controller rejects this pair and requires native Linux for
+RC-6. This test grants no release approval. Keep the installed checkout,
+operator configuration and credentials outside the test directory.
+
+Use a private WSL2 Linux directory with a fresh empty home, a clean
+management checkout at the full #574 merge commit above, and a trusted
+local bare repository containing both commits. Verify the Git objects,
+the separate test script and the offline Python 3.12 dependencies against
+their trusted sources before execution. Use a copy of the locked packages
+without startup hooks or links. Python 3.12 needs offline venv and pip
+support. From the clean management checkout run
+
+```sh
+env -i HOME="$scratch/home" PATH=/usr/bin:/bin WSL_DISTRO_NAME="$WSL_DISTRO_NAME" \
+  /usr/bin/python3.12 -I -S -B "$scratch/qualify_beta_upgrade.py" \
+  "$scratch/snapshots.git" "$scratch/site-packages"
+```
+
+Copy the script from `modules/tsw_windows_wsl/tests/qualify_beta_upgrade.py`.
+The fixture supplies the pinned plan, local checkout, WSL2 resource
+checks and synthetic service identities. It uses a schema 2 catalog
+inventory without an installation profile, a test data marker and a
+private provider memory override. Each scenario requires a fresh preview,
+activation, matching launcher inventory and a verified `no_op` on repeat.
+The `staging` and `switched` cases inject an exception after journal
+persistence and require explicit recovery with a new service instance.
+These checks do not qualify the Windows update command, production
+admission, power loss, actual workloads, persistent volumes or logins.

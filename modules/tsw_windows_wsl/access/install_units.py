@@ -19,7 +19,11 @@ START = PREFIX + "nodes.service"
 
 
 def files(pins):
-    content = {nodes.PINS: (json.dumps(pins, sort_keys=True, indent=2) + "\n").encode()}
+    return {nodes.PINS: (json.dumps(pins, sort_keys=True, indent=2) + "\n").encode(), **unit_files()}
+
+
+def unit_files():
+    content = {}
     for name in ("https", "nodes"):
         for suffix, folder in ((".py", "/usr/local/lib"), (".service", "/etc/systemd/system")):
             content[Path(folder) / (PREFIX + name + suffix)] = (SOURCE / (name + suffix)).read_bytes()
