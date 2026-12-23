@@ -26,7 +26,19 @@ try {
     # The first check wakes the selected guest. Allow the bridge heartbeat to settle.
     $ready = $false
     foreach ($attempt in 1..6) {
-        try { $ready = Test-TswGuestCheckout $target $revision } catch { $ready = $false }
+        try {
+            $proof = 'C:\ProgramData\TinySwarmWorld\SessionInventory\result.json'
+            if (Test-Path -LiteralPath $proof) {
+                Assert-TswInventoryProtection
+                $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+                $login = Get-CimInstance Win32_Process -Filter "Name='winlogon.exe' AND SessionId=$session"
+                $epoch = $login.CreationDate.ToUniversalTime().Ticks
+                $argsList = Get-TswGuestArguments $target $revision SessionInventory "$session-$epoch"
+                $ready = (Invoke-TswGuestProcess -Arguments $argsList) -ceq 'inventory-verified'
+            } else {
+                $ready = Test-TswGuestCheckout $target $revision
+            }
+        } catch { $ready = $false }
         if ($ready) { break }
         Start-Sleep -Seconds 5
     }

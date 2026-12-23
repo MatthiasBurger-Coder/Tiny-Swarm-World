@@ -13,6 +13,17 @@ BeforeAll {
 }
 
 Describe 'WSL adapter boundaries' {
+    It 'keeps protected inventory separate from setup and node dispatch' {
+        $target = @{ Distro = 'Selected'; LinuxUser = 'operator'; Repository = '/home/operator/helper' }
+        $argv = Get-TswGuestArguments $target ('a' * 40) SessionInventory '1-245'
+        $argv[15] | Should -BeExactly 'SessionInventory'
+        $argv[16] | Should -BeExactly '1-245'
+        $argv[9] | Should -Match 'modules.tsw_windows_wsl.session_inventory'
+        $probe = Get-Content "$PSScriptRoot/../inventory_probe.ps1" -Raw
+        $probe | Should -Match '-Action inventory '
+        $probe | Should -Not -Match 'session_nodes|session_start|--user|Invoke-Expression'
+    }
+
     It 'rejects duplicate, unknown and loosely typed provisioning fields' {
         $path = Join-Path $TestDrive 'guest.json'
         $record = @{

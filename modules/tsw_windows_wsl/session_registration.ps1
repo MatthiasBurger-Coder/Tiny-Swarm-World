@@ -1,3 +1,25 @@
+function Assert-TswProtectedPath($Path) {
+    $item = Get-Item -LiteralPath $Path -Force
+    $acl = Get-Acl -LiteralPath $Path
+    $trusted = 'S-1-5-18','S-1-5-32-544'
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint -or
+        $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) {
+        throw 'Expected an administrator-owned physical path'
+    }
+    foreach ($rule in $acl.Access) {
+        if ($rule.AccessControlType -eq 'Allow' -and
+            $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $trusted -and
+            ([int]$rule.FileSystemRights -band (-bnot 0x1200a9))) { throw 'Unexpected write access' }
+    }
+}
+
+function Assert-TswInventoryProtection {
+    $root = 'C:\ProgramData\TinySwarmWorld'
+    foreach ($path in $root,"$root\SessionInventory","$root\SessionInventory\result.json") {
+        Assert-TswProtectedPath $path
+    }
+}
+
 function Assert-TswSessionRegistration([object[]]$Entries, [string]$Distro) {
     # Lxss may include metadata keys alongside the distribution registrations.
     $guests = @($Entries | Where-Object {

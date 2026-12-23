@@ -168,6 +168,10 @@ if [ "$5" = PreviewLinux ] || [ "$5" = PrepareLinux ]; then
     exec /usr/bin/python3 -B -S -m modules.tsw_windows_wsl.stages "$5" "$4"
 fi
 python=.tiny-swarm-world/install-venv/bin/python
+if [ "$5" = SessionInventory ]; then
+    test "$#" = 6
+    exec "$python" -B -m modules.tsw_windows_wsl.session_inventory "$4" "$6"
+fi
 if [ "$5" = LinkSession ]; then
     test "$#" = 7
     exec "$python" -B -m modules.tsw_windows_wsl.session_link "$4" "$1" "$7"

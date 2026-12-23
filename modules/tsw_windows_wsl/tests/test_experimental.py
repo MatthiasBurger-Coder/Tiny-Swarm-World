@@ -7,9 +7,26 @@ import unittest
 from unittest.mock import Mock, patch
 
 from modules.tsw_windows_wsl import experimental as exp
+from modules.tsw_windows_wsl import session_inventory
 from modules.tsw_windows_wsl.access import binding
 from tiny_swarm_world.infrastructure import composition_platform
 from tiny_swarm_world.infrastructure.adapters.preflight import windows_wsl_bridge_state as heartbeat
+
+
+class SessionInventoryTests(unittest.TestCase):
+    def test_only_fresh_same_session_proof_reaches_bridge_validation(self):
+        inventory = dict(schema_version=1, fingerprint="observed")
+        proof = dict(Logon="1-245", Started=100, Inventory=inventory)
+        with patch.object(session_inventory.time, "time", return_value=200), \
+                patch.object(exp, "inspect_bridge", return_value=True) as inspect:
+            for change in (dict(Logon="1-244"), dict(Started=79), dict(Started=201),
+                           dict(Started=True), dict(Inventory=dict(inventory, fingerprint=""))):
+                self.assertFalse(session_inventory.verify(proof | change, "1-245"))
+            inspect.assert_not_called()
+            self.assertTrue(session_inventory.verify(proof, "1-245"))
+            inspect.assert_called_once_with(inventory)
+            inspect.return_value = False
+            self.assertFalse(session_inventory.verify(proof, "1-245"))
 
 
 class HeartbeatTests(unittest.TestCase):

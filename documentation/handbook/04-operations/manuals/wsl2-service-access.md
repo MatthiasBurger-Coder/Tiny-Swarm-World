@@ -344,6 +344,22 @@ listeners. The Linux operator retains node control and journal access.
 This option stores no password and installs no sudoers rule. Without
 approval use the plain keepalive task.
 
+**Separate Windows inventory (#574, experimental).** If the limited logon
+task cannot identify the IP Helper process, an administrator signed in as
+the distribution owner can opt in from a trusted, clean checkout. Use
+`./modules/tsw_windows_wsl/inventory_task.ps1 -Distro $Distro -Apply` in
+elevated PowerShell 7.3 or later. This requires the protected bridge on
+drive C and the reviewed bundle. Inspect the new
+`TinySwarmWorld-SessionInventory` task before switching the keepalive.
+It runs at registration and owner logon with the highest privileges of
+that account. It reads the fixed bridge inventory and writes a protected
+result under `C:/ProgramData/TinySwarmWorld/SessionInventory`. The limited
+session task checks the Windows session, a 120-second freshness window,
+guest address and bridge heartbeat. Register the node task promptly after
+the inventory succeeds. A stale result blocks startup. To refresh, start
+the inventory task again as administrator. To roll back, restore keepalive
+and use the same inventory command with `-Remove` once the task is idle.
+
 **Existing installation without a wrapper handoff (#574, experimental).**
 Only a committed installation with controller and product revision
 `1780746861b9e09ed3abf4717ee63229a1819a15` qualifies for this link.
