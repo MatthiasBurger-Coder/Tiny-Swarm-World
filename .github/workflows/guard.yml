@@ -1,0 +1,41 @@
+name: Pinned PCG template profile
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  guard:
+    name: Template integrity and secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: candidate
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: MatthiasBurger-Coder/ai-capabilities
+          ref: c01fc2823abf70a2cbb06378f57b0131f22a0e42
+          path: assets
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: MatthiasBurger-Coder/Tiny-Swarm-World
+          ref: d550ae44ea0a020f7287dbba9635432e364ec3db
+          path: trusted
+          persist-credentials: false
+      - name: Evaluate untrusted request using the reviewed binding
+        env:
+          REQUEST_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          test "$(git -C candidate rev-parse HEAD)" = "$REQUEST_SHA"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 -o scanner.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  scanner.tgz' | sha256sum -c -
+          tar xzf scanner.tgz gitleaks
+          export PATH="$RUNNER_TEMP:$PATH"
+          export PCG_ROOT="$GITHUB_WORKSPACE/assets" PCG_TARGET="$GITHUB_WORKSPACE/candidate"
+          make -C "$GITHUB_WORKSPACE/trusted" guard

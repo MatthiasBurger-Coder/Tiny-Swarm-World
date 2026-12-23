@@ -1,0 +1,7 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "pcg-synthetic"
+description = "Inert acceptance marker for the template profile"
+regex = '''PCG_FIXTURE_[A-Z]{8}_ONLY'''

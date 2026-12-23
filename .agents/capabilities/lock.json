@@ -1,5 +1,28 @@
 {
   "files": {
+    "ci/Makefile.guard": "979b3e1908368207e3f49eb4bd928ec429da63ae0cd6997f2e16ad36e5931053",
+    "ci/github-workflow-guard.yml": "716631354185ec3acebd48bc6b798b6e797d4534379c2735b6749376ce933bbd",
+    "ci/pilot.md": "f6c02cd0fcab022bbbede98593a8db76569981a599d77d35cf6b8ce6c4e871d9",
+    "ci/pr-caller.yml": "3dcad6bd89dcd1d3ce9e3f06f562c8cfffc4240c0705ab0cada1f19beda8c243",
+    "guards/architecture.md": "0579e80d003dc91ad628e1b4a3efaf6b9aee529a0ebd8e55c4047cdeb934156e",
+    "guards/contract.md": "591ab07e99160cc3d7ce13caa581e18ceb30ee4767f2f7da2b5caa2a6d13bc71",
+    "guards/java/ArchitectureTest.java": "1147e63cf9776d05ff2051c23992c25325e28b83d3696ad42acccf94d8721098",
+    "guards/java/checkstyle.xml": "b172759a1042e125bf9c22433df06d7dd8fd28bb01780ed6cec4d598ea90005a",
+    "guards/java/pmd.xml": "431b8761d68317a94acf88009555ba6f2f624eebd1eb51b5c89d2f8e2968cb9f",
+    "guards/node/.dependency-cruiser.cjs": "e2e0e19f2fce68a8c1fa532e482e8851ff65a209e894677e98690d2c355ec381",
+    "guards/node/eslint.config.mjs": "ad2e49d66ff5fecb902a19c824ab21cce628a0579a61201e0670a7a20d90ff04",
+    "guards/python/.importlinter": "29f383649aedb1b747f65a4d79198f5cb790ceb5aa676f25ad725ddae39b8be7",
+    "guards/python/ruff.toml": "4aab69db1cca73763ec6e85fff6c38952e410537348925e662f5f30eebe56d6f",
+    "guards/run-guard.sh": "64441e24a53263a9013a75753a65756a57f1b9ae70a72d77a770b74b03750fdc",
+    "guards/rust/Cargo.toml": "c0d6ddf86eb2507b325125a00acb3bbf6486ce3c1a7e92e9970cc002b4c30a69",
+    "guards/rust/boundaries.json": "858f45a0b1d59b3907d416fc10e5953a0e325a93e75b04865668d236072e96b1",
+    "guards/rust/clippy.toml": "f8dfd6535c5ce59929f11bc3141451e3b1e11b595a7af845b3e54adc0c5b74d4",
+    "guards/rust/deny.toml": "a0ced862c7d335874b4265d823c5766af291e39588a37ce510c927bd604adb08",
+    "guards/security.md": "91d4d05bbb36b594ee797b07335e594a2d25db444bc3a8d838f8ebed02487c26",
+    "guards/suppress-check.sh": "911de32cda4d1e20b3cd92a2e3a815e0edf6a921a257cbe1a3b38440a8017e79",
+    "guidelines/CODING_GUIDELINE.md": "db1a8237f32562e75004fa3e751392234d1d2ac56a2196e7409c93969ee3f342",
+    "guidelines/rules.manifest.json": "3fad88442841f92b6c37a2a80f80f94d3f33487697f073eca5308d009685c483",
+    "skills/principal-coding-guard/SKILL.md": "68f2c8a80285cb3cd5170e9bb2572b595d968ea8b2bb717230888f200bb5dfba",
     "workflows/agile-work-management/WORKFLOW.md": "9d2aaa3dc5f2fb12c96a2db18b669777790f0eba8995d0efb5e5e4be5c541a00",
     "workflows/ai-assisted-software-lifecycle/WORKFLOW.md": "cb8db29807739186d6ffe13e7652cb45f5963c8c8c2cfab542092ac37e5913f7",
     "workflows/ai-assisted-software-lifecycle/references/budget.md": "1a7590b045512f4a1c4fb262d22a47266257eeb54321d426892274cd8610bf0c",
@@ -46,7 +69,7 @@
     "workflows/requirements-to-evidence/references/slices.md": "0d967a9c18dc715abd2c5acbdc3bb7805874dca19e8c46c4e0a3b49b5116faf0",
     "workflows/requirements-to-evidence/references/trace-links.md": "061907fc1f1266e0423728871b7579a5e9c35ff42d5f90c61ac91a5c65825022"
   },
-  "revision": "791182dfd3370782dfdc951f400b82728109266d",
+  "revision": "c01fc2823abf70a2cbb06378f57b0131f22a0e42",
   "schema": 1,
   "source": "MatthiasBurger-Coder/ai-capabilities"
 }

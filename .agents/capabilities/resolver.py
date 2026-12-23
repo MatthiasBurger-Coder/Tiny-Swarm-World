@@ -42,6 +42,8 @@ def check_revision(revision):
 
 
 def check_path(path):
+    if path == "guards/python/.importlinter" or re.fullmatch(r"(guards|guidelines|ci|skills/principal-coding-guard)/(?:[a-z]+/)?[.]?[A-Za-z0-9_-]+(?:[.][a-z]+)+", path):
+        return
     if not re.fullmatch(r"workflows/(?:[A-Za-z0-9_-]+/)+[A-Za-z0-9_-]+\.(md|adoc)", path):
         raise ValueError(f"invalid workflow path: {path}")
 
