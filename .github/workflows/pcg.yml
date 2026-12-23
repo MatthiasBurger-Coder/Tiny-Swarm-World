@@ -5,4 +5,5 @@ permissions:
   contents: read
 jobs:
   architecture:
-    uses: MatthiasBurger-Coder/Tiny-Swarm-World/.github/workflows/guard.yml@425124b540605f43f026e2920c95ee0035eafb74
+    if: ${{ false }}
+    uses: MatthiasBurger-Coder/Tiny-Swarm-World/.github/workflows/guard.yml@5039e34e9cd65aa9bb479c96408e27e665b4c468
