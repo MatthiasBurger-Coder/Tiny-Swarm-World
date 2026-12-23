@@ -68,7 +68,7 @@ def ready(inventory: dict, distro: str, address: str) -> bool:
     )
 
 
-def inspect_bridge() -> bool:
+def inspect_bridge(session_inventory: dict | None = None) -> bool:
     paths = default_project_paths()
     distro = os.environ["WSL_DISTRO_NAME"]
     manifest = Path(os.environ["TSW_HOST_BINDINGS_PATH"])
@@ -89,7 +89,14 @@ def inspect_bridge() -> bool:
     if config.is_symlink() or json.loads(config.read_text(encoding="utf-8-sig")) != expected_config(distro):
         return False
     links = json.loads(subprocess.check_output(["/usr/sbin/ip", "-j", "-4", "addr"], timeout=5))
-    inventory = asyncio.run(bridge.inspect(links))
+    if session_inventory is None:
+        inventory = asyncio.run(bridge.inspect(links))
+    else:
+        addresses = [item["local"] for link in links if link.get("ifname") == "eth0"
+                     for item in link.get("addr_info", ()) if item.get("family") == "inet"]
+        if addresses != [session_inventory["observed_address"]]:
+            return False
+        inventory = session_inventory
     return verify_heartbeat(paths.repository_root, inventory, distro)
 
 

@@ -43,9 +43,7 @@ function Get-TswGuestInventory {
         Target = $target; DefaultId = $defaultId
         ExpectedPath = Join-Path $root 'TSW-Ubuntu'
         Record = if (Test-Path -LiteralPath $state) {
-            $record = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json -AsHashtable
-            if ($record -isnot [hashtable] -or $record.Status -notin 'registered','verified') { throw 'Invalid state' }
-            $record
+            Read-TswGuestRecord $state
         }
     }
 }
@@ -64,13 +62,46 @@ function Import-TswUbuntu($Plan) {
     } finally { $stream.Dispose() }
 }
 
+function ConvertTo-TswGuestRecord($Record) {
+    $data = [ordered]@{
+        Version = 1; Revision = [string]$Record.Revision; Distro = 'TSW-Ubuntu'
+        Id = [string]$Record.Id; LinuxUser = 'tswoperator'; UbuntuSha256 = [string]$Record.UbuntuSha256
+        Status = [string]$Record.Status
+    }
+    $registration = [guid]::Empty
+    if ($data.Revision -cnotmatch '^[a-f0-9]{40}\z' -or $data.UbuntuSha256 -notmatch '^[a-f0-9]{64}\z' -or
+        $data.Status -cnotin 'registered','verified' -or ![guid]::TryParse($data.Id, [ref]$registration)) {
+        throw 'Invalid provisioning record'
+    }
+    if ($data.Status -ceq 'verified') {
+        $data.Ubuntu = '24.04'
+        $data.WslVersion = 2
+        $data.EffectiveResources = [ordered]@{}
+        foreach ($field in 'CpuThreads','MemoryBytes','FreeDiskBytes') {
+            $value = [long]$Record.EffectiveResources[$field]
+            if ($value -le 0) { throw 'Invalid guest capacity' }
+            $data.EffectiveResources[$field] = $value
+        }
+    }
+    return ConvertTo-Json $data -Compress
+}
+
+function Read-TswGuestRecord($Path) {
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.Length -gt 8192 -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Unsafe provisioning record'
+    }
+    $raw = [IO.File]::ReadAllText($Path)
+    $record = ConvertFrom-Json $raw -AsHashtable
+    if ($record -isnot [hashtable] -or !$raw.Equals((ConvertTo-TswGuestRecord $record))) {
+        throw 'Invalid provisioning record'
+    }
+    return $record
+}
+
 function Save-TswGuestRecord($Record, [bool]$Replace) {
     $path = Join-Path (Get-TswGuestRoot) 'guest.json'
-    $temp = "$path.$([guid]::NewGuid()).tmp"
-    try {
-        [IO.File]::WriteAllText($temp, ($Record | ConvertTo-Json))
-        [IO.File]::Move($temp, $path, $Replace)
-    } finally { [IO.File]::Delete($temp) }
+    Write-TswCheckpoint $path (ConvertTo-TswGuestRecord $Record) $Replace
 }
 
 function Get-TswUbuntuOperator {

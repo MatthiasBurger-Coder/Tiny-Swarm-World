@@ -33,13 +33,8 @@ function New-TswSetupPlan {
     if ($mode -eq 'Preflight') {
         return @{ Code = 0; Mode = $mode }
     }
-    if ($mode -in 'Resume', 'Update', 'Repair') {
-        $reason = @{
-            Resume = 'Resume requires reconciliation with the Linux journal (#574).'
-            Update = 'Update requires a supported revision pair (#575).'
-            Repair = 'Repair requires a reviewed recovery plan (#574).'
-        }
-        return @{ Code = 3; Message = $reason[$mode] }
+    if ($mode -eq 'Update') {
+        return @{ Code = 3; Message = 'Update requires a supported revision pair (#575).' }
     }
     if ($Options.Distro -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\z' -or
         $Options.LinuxUser -cnotmatch '^[a-z_][a-z0-9_-]{0,31}\z' -or
@@ -82,7 +77,7 @@ function Invoke-TswSetupPlan {
     if ($Plan.Mode -eq 'DryRun') {
         return @{ Code = 0; Message = "Preview for $($Plan.Distro): compare revisions, preview Linux preparation, prepare with approval, verify WSL2 and bridge, run preflight and installer preview, confirm installation. No changes." }
     }
-    if ($Plan.Mode -notin 'Diagnose', 'PreviewLinux', 'PrepareLinux', 'Install') {
+    if ($Plan.Mode -notin 'Diagnose', 'PreviewLinux', 'PrepareLinux', 'Install', 'Resume', 'Repair') {
         return @{ Code = 2; Message = 'Invalid plan.' }
     }
 
@@ -93,7 +88,7 @@ function Invoke-TswSetupPlan {
             throw 'revision'
         }
         $checks = @('Running')
-        if ($Plan.Mode -in 'Diagnose', 'Install') { $checks = @('Session', 'Running', 'Verify') }
+        if ($Plan.Mode -in 'Diagnose', 'Install', 'Resume', 'Repair') { $checks = @('Session', 'Running', 'Verify') }
         foreach ($stage in $checks) {
             $ok = & $Adapters[$stage] $Plan $revision
             if ($ok -isnot [bool] -or !$ok) { throw 'blocked' }
@@ -102,6 +97,9 @@ function Invoke-TswSetupPlan {
             return @{ Code = 0; Message = "WSL2 host and bridge verified at $revision." }
         }
         $stage = $Plan.Mode
+        if ($stage -ne 'PreviewLinux') {
+            return Invoke-TswHandoff $Plan $Adapters $revision
+        }
         $code = & $Adapters.Linux $Plan $revision
         if ($code -isnot [int]) { throw 'Missing exit status' }
         return @{ Code = $code; Message = "$stage at $revision exited with $code." }

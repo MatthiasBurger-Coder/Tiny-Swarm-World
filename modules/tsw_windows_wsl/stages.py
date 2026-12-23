@@ -30,12 +30,51 @@ def run(*command: str) -> None:
         raise SystemExit(code)
 
 
+def installation_state(revision: str):
+    # Preparation runs with system Python before dependencies exist.
+    from .recovery import decision
+    return decision(revision)
+
+
+def reconcile(mode: str, revision: str) -> bool:
+    state, checkpoint = installation_state(revision)
+    if state == "committed":
+        print("Linux installation already committed. No setup executed.")
+        return True
+    if state == "absent":
+        if mode == "Install":
+            return False
+        raise SystemExit("No Linux intent. Review preparation and explicitly select -Install.")
+    if mode != "Repair":
+        raise SystemExit("Incomplete Linux intent. Review -Repair on the original revision.")
+    action = ("verify the existing deployment and finish its commit marker" if state == "complete-marker"
+              else "resume the original service-access setup, including pending node and deployment changes")
+    print(f"TSW will {action} on {os.environ['WSL_DISTRO_NAME']} at {revision}. "
+          f"Stage {checkpoint.stage}, pending {checkpoint.pending_action or 'none'}. No reset or import.")
+    if input("Type recover to approve this plan: ") != "recover":
+        raise SystemExit(130)
+    run("/usr/bin/sudo", "-v")
+    qualify(revision)
+    if installation_state(revision) != (state, checkpoint):
+        raise SystemExit("Recovery plan changed. Review again.")
+    run(*ENTRY, "--live", "--approve-live", "--recover")
+    require_completion(revision)
+    return True
+
+
+def require_completion(revision: str) -> None:
+    if installation_state(revision)[0] != "committed":
+        raise SystemExit("Linux commitment unverified. Preserve state and inspect -Resume.")
+
+
 def main(mode: str, revision: str) -> None:
-    if mode not in ("PreviewLinux", "PrepareLinux", "Install") or not sys.stdin.isatty():
+    if mode not in ("PreviewLinux", "PrepareLinux", "Install", "Resume", "Repair") or not sys.stdin.isatty():
         raise SystemExit("Select a Linux stage from an interactive terminal.")
     qualify(revision)
-    if mode == "Install":
+    if mode in ("Install", "Resume", "Repair"):
         workspace.verify_packages()
+        if reconcile(mode, revision):
+            return
     run("/usr/bin/sudo", "-v")
     if mode == "PreviewLinux":
         run(PREPARE, "--dry-run", *PROFILE)
@@ -55,7 +94,10 @@ def main(mode: str, revision: str) -> None:
     run("/usr/bin/sudo", "-v")
     qualify(revision)
     # The entry repeats host verification immediately before opening the intent.
+    if installation_state(revision)[0] != "absent":
+        raise SystemExit("Installation changed during preview. Inspect -Resume.")
     run(*ENTRY, "--live", "--approve-live")
+    require_completion(revision)
 
 
 if __name__ == "__main__":

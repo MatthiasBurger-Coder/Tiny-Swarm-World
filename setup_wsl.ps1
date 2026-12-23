@@ -26,6 +26,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $moduleRoot = Join-Path $PSScriptRoot 'modules/tsw_windows_wsl'
+. "$moduleRoot/checkpoint.ps1"
+. "$moduleRoot/session_registration.ps1"
 . "$moduleRoot/setup_plan.ps1"
 . "$moduleRoot/host_preflight.ps1"
 . "$moduleRoot/resource_plan.ps1"

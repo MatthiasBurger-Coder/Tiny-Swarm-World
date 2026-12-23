@@ -1,4 +1,5 @@
 BeforeAll {
+    . "$PSScriptRoot/../checkpoint.ps1"
     . "$PSScriptRoot/../setup_plan.ps1"
     . "$PSScriptRoot/../host_preflight.ps1"
     . "$PSScriptRoot/../host_facts.ps1"
@@ -12,6 +13,38 @@ BeforeAll {
 }
 
 Describe 'WSL adapter boundaries' {
+    It 'keeps protected inventory separate from setup and node dispatch' {
+        $target = @{ Distro = 'Selected'; LinuxUser = 'operator'; Repository = '/home/operator/helper' }
+        $argv = Get-TswGuestArguments $target ('a' * 40) SessionInventory '1-245'
+        $argv[15] | Should -BeExactly 'SessionInventory'
+        $argv[16] | Should -BeExactly '1-245'
+        $argv[9] | Should -Match 'modules.tsw_windows_wsl.session_inventory'
+        $probe = Get-Content "$PSScriptRoot/../inventory_probe.ps1" -Raw
+        $probe | Should -Match '-Action inventory '
+        $probe | Should -Not -Match 'session_nodes|session_start|--user|Invoke-Expression'
+    }
+
+    It 'rejects duplicate, unknown and loosely typed provisioning fields' {
+        $path = Join-Path $TestDrive 'guest.json'
+        $record = @{
+            Revision = 'a' * 40; Id = [guid]::NewGuid().ToString()
+            UbuntuSha256 = 'b' * 64; Status = 'registered'
+        }
+        $verified = $record.Clone()
+        $verified.Status = 'verified'
+        $verified.EffectiveResources = @{ CpuThreads = 8; MemoryBytes = 16GB; FreeDiskBytes = 200GB }
+        Write-TswCheckpoint $path (ConvertTo-TswGuestRecord $verified) $false
+        (Read-TswGuestRecord $path).EffectiveResources.MemoryBytes | Should -Be 16GB
+        $json = ConvertTo-TswGuestRecord $record
+        Write-TswCheckpoint $path $json $true
+        (Read-TswGuestRecord $path).Id | Should -Be $record.Id
+        foreach ($bad in $json.Replace('"Version":1','"Version":1,"Version":1'),
+                $json.Replace('"Version":1','"Version":"1"'), $json.Replace('{','{"extra":0,')) {
+            Write-TswCheckpoint $path $bad $true
+            { Read-TswGuestRecord $path } | Should -Throw
+        }
+    }
+
     It 'passes the Windows pin, capacity, bundle and digest as separate isolated guest arguments' {
         $target = @{ Distro = 'Selected'; LinuxUser = 'operator'; Repository = '/home/operator/tsw' }
         $arguments = Get-TswWorkspaceArguments $target ('a' * 40) (150GB) 'D:\Windows checkout\HEAD.bundle' ('b' * 64)
@@ -59,7 +92,10 @@ Describe 'WSL setup contracts' {
     BeforeEach {
         $options = @{ Distro = 'Test-Guest'; LinuxUser = 'operator'; Repository = '/home/operator/tsw' }
         $calls = [System.Collections.Generic.List[string]]::new()
+        $stateRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString())
         $fake = @{
+            StateRoot = { $stateRoot }
+            Registration = { "test-id" }
             Facts = { $calls.Add('Facts'); throw 'unexpected inventory' }
             Baseline = { $calls.Add('Baseline'); throw 'unexpected baseline' }
             Revision = { $calls.Add('Revision'); 'a' * 40 }
@@ -102,7 +138,7 @@ Describe 'WSL setup contracts' {
         & pwsh -NoProfile -File $wrapper @arguments -Diagnose -Resume | Out-Null
         $LASTEXITCODE | Should -Be 2
         & pwsh -NoProfile -File $wrapper -Repair | Out-Null
-        $LASTEXITCODE | Should -Be 3
+        $LASTEXITCODE | Should -Be 2
     }
 
     It 'requires one successful WSL verification event with scalar fields' {
@@ -133,7 +169,7 @@ Describe 'WSL setup contracts' {
     }
 
     It 'blocks operations without a supported lifecycle contract' {
-        foreach ($mode in 'Resume', 'Repair', 'Update') {
+        foreach ($mode in 'Update') {
             $request = $options.Clone()
             $request[$mode] = $true
             (Invoke-TswSetupPlan (New-TswSetupPlan $request) $fake).Code | Should -Be 3
@@ -195,6 +231,66 @@ Describe 'WSL setup contracts' {
         }
     }
 
+    It 'reconciles an interrupted installation using the same handoff without replay' {
+        $fake.Registration = { '00000000-0000-0000-0000-000000000001' }
+        $fake.Linux = { throw 'interrupted after guest exit' }
+        $options.Install = $true
+        (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 1
+        $path = Join-Path $stateRoot 'Test-Guest.install.json'
+        [IO.File]::ReadAllText($path) | Should -Match 'started'
+        $options.Install = $false
+        $options.Resume = $true
+        $fake.Linux = { param($target) $calls.Add($target.Mode); 0 }
+        (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 0
+        $calls[-1] | Should -Be 'Resume'
+        $digest = (Get-FileHash -LiteralPath $path).Hash
+        (Get-TswSessionTarget $path 'Test-Guest' $digest).Repository | Should -Be $options.Repository
+        $fake.Registration = { 'other' }
+        (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 1
+        [IO.File]::WriteAllText($path, '{}')
+        { Get-TswSessionTarget $path 'Test-Guest' $digest } | Should -Throw
+        (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 1
+        @($calls | Where-Object { $_ -eq 'Resume' }).Count | Should -Be 1
+    }
+
+    It 'retains the last durable phase across failed preparation and install handoffs' {
+        foreach ($mode in 'PrepareLinux', 'Install') {
+            $request = $options.Clone()
+            $request[$mode] = $true
+            $plan = New-TswSetupPlan $request
+            $stage = if ($mode -eq 'Install') { 'install' } else { 'prepare' }
+            $path = Join-Path $stateRoot "Test-Guest.$stage.json"
+            $fake.Linux = { param($target) $calls.Add($target.Mode); 0 }
+            $fake.Running = { $false }
+            (Invoke-TswSetupPlan $plan $fake).Code | Should -Be 1
+            Test-Path -LiteralPath $path | Should -BeFalse
+            $fake.Running = { $true }
+            $fake.Linux = { throw 'interrupted' }
+            (Invoke-TswSetupPlan $plan $fake).Code | Should -Be 1
+            (Get-Content -Raw $path | ConvertFrom-Json).Phase | Should -Be 'started'
+            $fake.Linux = { 0 }
+            (Invoke-TswSetupPlan $plan $fake).Code | Should -Be 0
+            (Get-Content -Raw $path | ConvertFrom-Json).Phase | Should -Be 'returned'
+            $fake.Linux = { param($target) $calls.Add($target.Mode); 0 }
+            (Invoke-TswSetupPlan $plan $fake).Code | Should -Be 0
+            $expected = if ($mode -eq 'Install') { 'Resume' } else { 'PrepareLinux' }
+            $calls[-1] | Should -Be $expected
+        }
+    }
+
+    It 'blocks concurrent handoffs and missing repair state before Linux execution' {
+        $fake.Linux = { $calls.Add('unexpected'); 0 }
+        $options.Repair = $true
+        (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 1
+        $options.Repair = $false
+        $options.Install = $true
+        $lock = Open-TswSetupLock $stateRoot
+        try {
+            (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 1
+        } finally { $lock.Dispose() }
+        $calls | Should -Not -Contain 'unexpected'
+    }
+
     It 'never starts the installer on a failed verification' {
         $options.Install = $true
         $fake.Verify = { $false }
@@ -240,6 +336,8 @@ Describe 'Read-only Windows preflight' {
         $plan = New-TswSetupPlan @{ Preflight = $true }
         $calls = [System.Collections.Generic.List[string]]::new()
         $inventory = @{
+            StateRoot = { $TestDrive }
+            Revision = { "a" * 40 }
             Baseline = { Get-TswClassicBaseline }
             Facts = { $calls.Add('inventory'); $sample }
             Session = { $calls.Add('session') }
@@ -598,5 +696,118 @@ Describe 'Read-only Windows preflight' {
         $result = Invoke-TswSetupPlan $plan $inventory
         $result.Code | Should -Be 1
         ($result.Report | ConvertTo-Json -Depth 6) | Should -Not -Match 'private detail'
+    }
+}
+
+Describe 'Opt-in session observations' {
+    It 'requires both node and root observation consent and preserves plain keepalive' {
+        foreach ($apply in $true, $false) {
+            Assert-TswSessionConsent $apply $false $false
+            { Assert-TswSessionConsent $apply $true $false } | Should -Throw '*ApproveRootObservations*'
+            { Assert-TswSessionConsent $apply $false $true } | Should -Throw '*ApproveRootObservations*'
+        }
+        { Assert-TswSessionConsent $false $true $true } | Should -Throw
+        Assert-TswSessionConsent $true $true $true
+    }
+
+    It 'keeps the session controller under the selected operator and requires explicit approval' {
+        $target = @{ Distro = 'Selected'; LinuxUser = 'operator'; Repository = '/home/operator/tsw' }
+        { Get-TswGuestArguments $target ('a' * 40) SessionNodes '-' } | Should -Throw '*approval*'
+        $target.ApproveRootObservations = 'false'
+        { Get-TswGuestArguments $target ('a' * 40) SessionNodes '-' } | Should -Throw '*approval*'
+        $target.ApproveRootObservations = $true
+        $result = Get-TswGuestArguments $target ('a' * 40) SessionNodes '-'
+        $result[3] | Should -BeExactly 'operator'
+        $result[15] | Should -BeExactly 'SessionNodes'
+        $result[9] | Should -Match '--approve-session-start --approve-root-observations'
+    }
+
+    It 'reports historical checks only for the matching handoff and hides malformed content' {
+        $path = Join-Path $TestDrive 'guest.session-result'
+        $digest = 'F' * 64
+        foreach ($status in 'preflight-unverified','nodes-unverified','nodes-verified') {
+            Set-TswSessionResult $path $digest $status
+            Get-TswSessionResult $path $digest | Should -Match "reported $status"
+            Get-TswSessionResult $path ('E' * 64) | Should -Match 'unavailable'
+        }
+        [IO.File]::WriteAllText($path, 'untrusted')
+        Get-TswSessionResult $path $digest | Should -Be 'Last session check unavailable.'
+    }
+
+    It 'requires explicit approval before entering a scheduled start' {
+        { & "$PSScriptRoot/../session_start.ps1" -Distro Test-Guest -Digest ('F' * 64) } |
+            Should -Throw '*approval required*'
+    }
+}
+
+Describe 'Retained session link' {
+    BeforeEach {
+        $target = @{ Distro = 'Selected'; LinuxUser = 'operator'; Repository = '/home/operator/helper'
+                     InstallationRepository = '/home/operator/old checkout' }
+        $revision = 'a' * 40
+        $id = [guid]::NewGuid().ToString()
+        $proof = "1780746861b9e09ed3abf4717ee63229a1819a15 $('b' * 64)"
+        Mock Get-TswSessionOwnerSid { 'owner' }
+        $link = New-TswSessionLink $target $revision $id 'owner' $proof
+    }
+
+    It 'previews without installation state and binds approval to the complete handoff' {
+        $preview = Save-TswSessionLink $TestDrive $link ''
+        $preview.Enrolled | Should -BeFalse
+        $path = Join-Path $TestDrive "Selected.session-$($preview.Digest).json"
+        Test-Path $path | Should -BeFalse
+        $other = New-TswSessionLink $target $revision ([guid]::NewGuid()) 'owner' $proof
+        { Save-TswSessionLink $TestDrive $other $preview.Digest } | Should -Throw '*changed*'
+        foreach ($attempt in 1,2) {
+            (Save-TswSessionLink $TestDrive $link $preview.Digest).Enrolled | Should -BeTrue
+        }
+        Test-Path (Join-Path $TestDrive 'Selected.install.json') | Should -BeFalse
+        $plan = Get-TswSessionTarget $path 'Selected' $preview.Digest -Linked
+        $plan.Repository | Should -BeExactly $target.Repository
+        $plan.ApproveRootObservations = $true
+        { Get-TswGuestArguments $plan $revision SessionNodes '-' } | Should -Throw '*link evidence*'
+        $argv = Get-TswGuestArguments $plan $revision LinkedSessionNodes '-'
+        $argv[15] | Should -BeExactly 'LinkedSessionNodes'
+        $argv[17] | Should -BeExactly $target.InstallationRepository
+        $argv[18] | Should -BeExactly ('b' * 64)
+        $plan.Remove('Correlation')
+        { Get-TswGuestArguments $plan $revision LinkedSessionNodes '-' } | Should -Throw '*link evidence*'
+        { Get-TswSessionTarget $path 'Selected' $preview.Digest } | Should -Throw
+        Mock Get-TswSessionOwnerSid { 'different' }
+        { Get-TswSessionTarget $path 'Selected' $preview.Digest -Linked } | Should -Throw
+    }
+
+    It 'requires a service pin and separate opt-in for the recovery action' {
+        $serviceLink = New-TswSessionLink $target $revision $id 'owner' "$proof $('c' * 64)"
+        $preview = Save-TswSessionLink $TestDrive $serviceLink ''
+        $preview.ServiceRecoveryEligible | Should -BeTrue
+        $preview.Digest | Should -Not -Be (Save-TswSessionLink $TestDrive $link '').Digest
+        $null = Save-TswSessionLink $TestDrive $serviceLink $preview.Digest
+        $path = Join-Path $TestDrive "Selected.session-$($preview.Digest).json"
+        $plan = Get-TswSessionTarget $path 'Selected' $preview.Digest -Linked
+        $plan.ApproveRootObservations = $true
+        $plan.Logon = '1-42'
+        { Get-TswGuestArguments $plan $revision RecoverServices '-' } | Should -Throw '*approval*'
+        $plan.ApproveServiceRecovery = $true
+        $argv = Get-TswGuestArguments $plan $revision RecoverServices '-'
+        $argv[19] | Should -BeExactly ('c' * 64)
+        $argv[20] | Should -BeExactly '1-42'
+        $plan.Remove('Services')
+        { Get-TswGuestArguments $plan $revision RecoverServices '-' } | Should -Throw
+    }
+
+    It 'isolates node and service results' {
+        $path = Join-Path $TestDrive 'services'
+        Set-TswSessionResult $path ('A' * 64) 'services-verified'
+        Get-TswSessionResult $path ('A' * 64) -Services | Should -Match 'services-verified'
+        Get-TswSessionResult $path ('A' * 64) | Should -Match 'unavailable'
+    }
+
+    It 'refuses a different controller, untrusted proof, or aliased checkout' {
+        foreach ($bad in " $('b' * 64)", "$revision $('b' * 64)", "$proof extra") {
+            { New-TswSessionLink $target $revision $id 'owner' $bad } | Should -Throw
+        }
+        $target.InstallationRepository = $target.Repository
+        { New-TswSessionLink $target $revision $id 'owner' $proof } | Should -Throw
     }
 }

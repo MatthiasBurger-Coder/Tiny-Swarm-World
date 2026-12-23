@@ -23,8 +23,10 @@ function Assert-TswOwnedGuest($Inventory, $Record) {
 }
 
 function Invoke-TswProvision($Plan, $Adapters) {
+    $lock = $null
     $stage = 'Inspect Windows features and repeat -Preflight'
     try {
+        $lock = Open-TswSetupLock (& $Adapters.StateRoot)
         if ($Plan.Mode -eq 'EnableFeatures') { return Invoke-TswFeatureStep $Adapters }
         $stage = 'Review -PlanResources and apply pending changes separately'
         $resources = Invoke-TswResourcePlan @{ Approved = $false } $Adapters
@@ -32,6 +34,8 @@ function Invoke-TswProvision($Plan, $Adapters) {
         $allocation = $resources.Report
         if ($allocation.Changes.Count -or !(& $Adapters.ProfileDrive $null)) { throw 'Unready plan' }
 
+        $revision = & $Adapters.Revision
+        if ($revision -isnot [string] -or $revision -cnotmatch '^[0-9a-f]{40}\z') { throw 'Unknown revision' }
         $stage = 'Inspect TSW-Ubuntu ownership, registration and previous provisioning state'
         $inventory = & $Adapters.Inventory
         $record = $inventory.Record
@@ -45,16 +49,20 @@ function Invoke-TswProvision($Plan, $Adapters) {
             }
             $record = @{
                 Distro = 'TSW-Ubuntu'; Id = $created.Target.Id; LinuxUser = 'tswoperator'
+                Version = 1; Revision = $revision
                 UbuntuSha256 = $Plan.Digest; Status = 'registered'
             }
             Assert-TswOwnedGuest $created $record
             & $Adapters.SaveGuest $record $false
         } else {
             Assert-TswOwnedGuest $inventory $record
+            if ($record.Version -isnot [int] -and $record.Version -isnot [long]) { throw 'Invalid version' }
+            if ($record.Version -ne 1 -or $record.Revision -cne $revision) { throw 'Provisioning revision changed' }
             if ($record.UbuntuSha256 -ne $Plan.Digest) { throw 'Image changed' }
             if ($record.Status -eq 'verified') {
                 $record = @{
                     Distro = $record.Distro; Id = $record.Id; LinuxUser = $record.LinuxUser
+                    Version = 1; Revision = $revision
                     UbuntuSha256 = $Plan.Digest; Status = 'registered'
                 }
                 & $Adapters.SaveGuest $record $true
@@ -75,6 +83,7 @@ function Invoke-TswProvision($Plan, $Adapters) {
         if ($inventory.DefaultId -and $inventory.DefaultId -ne $final.DefaultId) { throw 'Default changed' }
         $handoff = @{
             Distro = $record.Distro; Id = $record.Id; LinuxUser = $record.LinuxUser
+            Version = 1; Revision = $revision
             UbuntuSha256 = $Plan.Digest; Status = 'verified'; Ubuntu = '24.04'; WslVersion = 2
             EffectiveResources = $effective
         }
@@ -82,5 +91,5 @@ function Invoke-TswProvision($Plan, $Adapters) {
         return @{ Code = 0; Report = $handoff }
     } catch {
         return @{ Code = 1; Message = "Blocked. $stage. No automatic removal or reset." }
-    }
+    } finally { if ($lock) { $lock.Dispose() } }
 }
