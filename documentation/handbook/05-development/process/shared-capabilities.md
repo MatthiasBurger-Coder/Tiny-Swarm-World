@@ -71,3 +71,19 @@ lock and matching routing/client files through the normal PR process, select
 the old routes offline and verify --active. If the old objects are absent,
 use the approved source at its old commit. Reverting the onboarding change
 restores the original local-only entries. Never delete unrelated local skills.
+
+## Principal coding guard pilot
+
+Select the pcg route through the existing quality-gate skill's verification
+process. Run python3 -B .agents/capabilities/resolver.py pcg --source
+../ai-capabilities before use. This resolves the pinned skill and templates
+as data. Keep the local registry and product quality gates active.
+
+Use a clean Linux checkout of the locked source in PCG_ROOT, the consumer
+commit in PCG_TARGET and Gitleaks 8.30.1 on PATH. From the approved binding
+checkout run make guard. Only the explicitly selected template profile is
+supported. It checks the source, the candidate lock and its pcg.json entry.
+The inert acceptance marker exercises the scanner without a credential.
+Run changes to the lock through separate review and re-pin the trusted
+binding and caller together. Restore both previous pins on failure.
+A successful template report cannot qualify application code or permit merge.

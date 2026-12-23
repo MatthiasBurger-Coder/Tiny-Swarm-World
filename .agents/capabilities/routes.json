@@ -183,6 +183,34 @@
         "workflows/ai-assisted-software-lifecycle/references/efficiency.md"
       ],
       "requires": []
+    },
+    "pcg": {
+      "files": [
+        "ci/Makefile.guard",
+        "ci/github-workflow-guard.yml",
+        "ci/pilot.md",
+        "ci/pr-caller.yml",
+        "guards/architecture.md",
+        "guards/contract.md",
+        "guards/java/ArchitectureTest.java",
+        "guards/java/checkstyle.xml",
+        "guards/java/pmd.xml",
+        "guards/node/.dependency-cruiser.cjs",
+        "guards/node/eslint.config.mjs",
+        "guards/python/.importlinter",
+        "guards/python/ruff.toml",
+        "guards/run-guard.sh",
+        "guards/rust/Cargo.toml",
+        "guards/rust/boundaries.json",
+        "guards/rust/clippy.toml",
+        "guards/rust/deny.toml",
+        "guards/security.md",
+        "guards/suppress-check.sh",
+        "guidelines/CODING_GUIDELINE.md",
+        "guidelines/rules.manifest.json",
+        "skills/principal-coding-guard/SKILL.md"
+      ],
+      "requires": ["verification"]
     }
   }
 }
