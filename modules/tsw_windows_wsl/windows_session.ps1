@@ -3,6 +3,9 @@
 param(
     [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$')][string]$Distro,
     [Parameter(ParameterSetName='Apply')][switch]$Apply,
+    [Parameter(ParameterSetName='Apply')][switch]$StartNodes,
+    [Parameter(ParameterSetName='Apply')][switch]$ApproveRootObservations,
+    [Parameter(ParameterSetName='Apply')][ValidatePattern('^[A-F0-9]{64}\z')][string]$LinkDigest,
     [Parameter(ParameterSetName='Remove')][switch]$Remove,
     [Parameter(ParameterSetName='Foreground')][switch]$Foreground
 )
@@ -14,6 +17,15 @@ $taskName = "TinySwarmWorld-Session-$Distro"
 $description = "Tiny Swarm World WSL session v1 $($owner.User.Value) $Distro"
 $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
 $arguments = "--distribution $Distro --user nobody --cd / --exec /usr/bin/sleep infinity"
+
+. "$PSScriptRoot/session_registration.ps1"
+Assert-TswSessionConsent $Apply $StartNodes $ApproveRootObservations
+if ($LinkDigest -and !$StartNodes) { throw 'A session link requires explicit node startup approval' }
+$pwsh = Join-Path $PSHOME 'pwsh.exe'
+function Get-TswNodeArguments($Digest, [bool]$Linked) {
+    $suffix = if ($Linked) { ' -Linked' } else { '' }
+    return "-NoProfile -NonInteractive -File `"$PSScriptRoot/session_start.ps1`" -Distro $Distro -Digest $Digest -ApproveRootObservations$suffix"
+}
 
 function Test-TswSessionOwner([string]$Account) {
     # Task Scheduler can return the local account without its machine prefix.
@@ -28,11 +40,20 @@ function Get-TswSessionTask {
     $tasks = @(Get-ScheduledTask -TaskPath '\' | Where-Object TaskName -eq $taskName)
     if ($tasks.Count -eq 0) { return }
     $task = $tasks[0]
-    if ($tasks.Count -ne 1 -or $task.Description -cne $description -or
+    $expectedExecutable = $wsl
+    $expectedArguments = $arguments
+    if ($task.Description -cne $description) {
+        if ($task.Description -cnotmatch ('^' + [regex]::Escape($description) + ' (observed|linked)-nodes ([A-F0-9]{64})\z')) {
+            throw 'Unexpected session task'
+        }
+        $expectedExecutable = $pwsh
+        $expectedArguments = Get-TswNodeArguments $Matches[2] ($Matches[1] -ceq 'linked')
+    }
+    if ($tasks.Count -ne 1 -or
         -not (Test-TswSessionOwner $task.Principal.UserId) -or
         $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or
-        @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne $wsl -or
-        $task.Actions[0].Arguments -cne $arguments -or @($task.Triggers).Count -ne 1 -or
+        @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne $expectedExecutable -or
+        $task.Actions[0].Arguments -cne $expectedArguments -or @($task.Triggers).Count -ne 1 -or
         $task.Triggers[0].CimClass.CimClassName -ne 'MSFT_TaskLogonTrigger' -or
         -not (Test-TswSessionOwner $task.Triggers[0].UserId) -or
         $task.Settings.ExecutionTimeLimit -ne 'PT0S' -or
@@ -57,7 +78,6 @@ $config = Join-Path $env:ProgramData 'TinySwarmWorld\WslBridge\bundle\tws-wsl-br
 $bridge = Get-Content -Raw -LiteralPath $config | ConvertFrom-Json
 if ($bridge.distro -cne $Distro -or $bridge.listenAddress -ne '127.0.0.1' -or
     $bridge.hostsAddress -ne '127.0.0.1') { throw 'Bridge target or loopback binding differs' }
-. "$PSScriptRoot/session_registration.ps1"
 $entries = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' |
     ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath })
 Assert-TswSessionRegistration -Entries $entries -Distro $Distro
@@ -68,21 +88,54 @@ if ($Foreground) {
     return
 }
 if (-not $Apply) {
-    if ($existing) { Write-Output "Session task status: $($existing.State)" }
+    if ($existing) {
+        Write-Output "Session task status: $($existing.State)"
+        if ($existing.Description -cmatch ' (?:observed|linked)-nodes ([A-F0-9]{64})\z') {
+            $resultPath = Join-Path $env:LOCALAPPDATA "TinySwarmWorld/WSL/$Distro.session-result"
+            Write-Output (Get-TswSessionResult $resultPath $Matches[1])
+        }
+    }
     else { Write-Output "Plan: keep $Distro active at owner logon" }
     return
 }
+$executable = $wsl
+$taskDescription = $description
+if ($StartNodes) {
+    if ($PSVersionTable.PSVersion -lt [version]'7.3') { throw 'Use PowerShell 7.3 or later' }
+    . "$PSScriptRoot/checkpoint.ps1"
+    . "$PSScriptRoot/setup_plan.ps1"
+    . "$PSScriptRoot/setup_adapters.ps1"
+    $root = Join-Path $env:LOCALAPPDATA 'TinySwarmWorld/WSL'
+    if ($LinkDigest) {
+        $checkpoint = Join-Path $root "$Distro.session-$LinkDigest.json"
+        $digest = $LinkDigest
+        $taskDescription = "$description linked-nodes $digest"
+    } else {
+        $checkpoint = Join-Path $root "$Distro.install.json"
+        $digest = (Get-FileHash -LiteralPath $checkpoint -Algorithm SHA256).Hash
+        $taskDescription = "$description observed-nodes $digest"
+    }
+    $target = Get-TswSessionTarget $checkpoint $Distro $digest -Linked:([bool]$LinkDigest)
+    if ((Get-TswWindowsRevision) -cne $target.Revision -or (Get-TswRegistrationId $Distro) -cne $target.Registration) {
+        throw 'Session identity changed'
+    }
+    $executable = $pwsh
+    $arguments = Get-TswNodeArguments $digest ([bool]$LinkDigest)
+}
+if ($existing -and $existing.Description -cne $taskDescription) {
+    throw 'Review and remove the current session task before changing startup policy.'
+}
 if (-not $existing) {
-    $action = New-ScheduledTaskAction -Execute $wsl -Argument $arguments
+    $action = New-ScheduledTaskAction -Execute $executable -Argument $arguments
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $owner.Name
     $principal = New-ScheduledTaskPrincipal -UserId $owner.Name -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
     $null = Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $trigger `
-        -Principal $principal -Settings $settings -Description $description
+        -Principal $principal -Settings $settings -Description $taskDescription
     $existing = Get-TswSessionTask
     if (-not $existing) { throw 'Cannot verify registered session task' }
 }
 if ($existing.State -ne 'Running') { Start-ScheduledTask -InputObject $existing }
 Start-Sleep -Seconds 4
 if ((Get-TswSessionTask).State -ne 'Running') { throw 'Session failed. Check interactive logon and task history.' }
-Write-Output "Session task running for $Distro. Verify service readiness separately."
+Write-Output "Session task running for $Distro. Inspect the session again for the last node check. Verify services separately."

@@ -1,0 +1,68 @@
+"""Read-only admission of a retained installation for WSL sessions only."""
+from hashlib import sha256
+import os
+from pathlib import Path
+import stat
+import sys
+
+from . import stages, workspace
+from .access import binding
+
+LEGACY_REVISION = "1780746861b9e09ed3abf4717ee63229a1819a15"
+
+
+def qualify_installation(root: Path, distro: str) -> None:
+    helper = Path.cwd()
+    if (not root.is_absolute() or root.resolve(strict=True) != root
+            or root.is_relative_to(helper) or helper.is_relative_to(root)
+            or distro != os.environ["WSL_DISTRO_NAME"]):
+        raise ValueError("Expected distinct physical installation and session checkouts")
+    workspace.verify_checkout(root, LEGACY_REVISION)
+    state = root / ".tiny-swarm-world"
+    workspace.directory(state, private=True)
+    workspace.directory(state / "installation", private=True)
+    binding.verify(state / "wsl-host-binding", distro)
+    for name in ("profile-operation.json", "manifest.json"):
+        info = (state / "installation" / name).lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid()
+                or stat.S_IMODE(info.st_mode) != 0o600 or not 0 < info.st_size <= 4194304):
+            raise ValueError("Unsafe retained installation state")
+
+
+def linked_creation(root: Path, lease, expected: str | None = None):
+    """Check original TSW commitment under its own lease. No setup or recovery."""
+    from . import recovery
+    from tiny_swarm_world.infrastructure.adapters.lifecycle.profile_journal import read_checkpoint
+
+    lease.require_active()
+    before = read_checkpoint(root)
+    state, checkpoint = recovery.inspect_creation(root, LEGACY_REVISION)
+    if (state != "committed" or checkpoint is None or before is None
+            or checkpoint.intent.profile.product_source_revision != LEGACY_REVISION
+            or checkpoint.intent.profile.profile is None or checkpoint.instance_uuid is None):
+        raise ValueError("Original committed installation required")
+    # The complete private journal includes the manifest commitment and owned UUIDs.
+    correlation = sha256(before).hexdigest()
+    if before != read_checkpoint(root) or (expected is not None and correlation != expected):
+        raise ValueError("Retained installation changed")
+    lease.require_active()
+    return checkpoint, correlation
+
+
+def preview(revision: str, distro: str, repository: str) -> None:
+    stages.qualify(revision)
+    workspace.verify_packages()
+    from . import recovery
+
+    root = Path(repository)
+    qualify_installation(root, distro)
+    with recovery.JsonInstallationOperationLock(root).exclusive("platform") as lease:
+        _, correlation = linked_creation(root, lease)
+    print(f"{LEGACY_REVISION} {correlation}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    try:
+        preview(*sys.argv[1:])
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+        sys.exit("Session enrollment refused. Check the original checkout, binding and commitment.")

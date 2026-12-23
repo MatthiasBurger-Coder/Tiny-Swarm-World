@@ -1,0 +1,143 @@
+function Get-TswRegistrationId([string]$Distro) {
+    $entries = @(Get-ChildItem 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss' |
+        ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath })
+    Assert-TswSessionRegistration $entries $Distro
+    $guest = $entries | Where-Object {
+        $_.PSObject.Properties['DistributionName'] -and $_.DistributionName -ceq $Distro
+    }
+    return ([guid]$guest.PSChildName).ToString('D')
+}
+
+function Open-TswSetupLock($Root) {
+    $directory = [IO.Directory]::CreateDirectory($Root)
+    if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected state link' }
+    return [IO.File]::Open((Join-Path $Root 'setup.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+}
+
+function Write-TswCheckpoint($Path, $Content, [bool]$Replace) {
+    $temp = "$Path.$([guid]::NewGuid()).tmp"
+    try {
+        $file = [IO.File]::Open($temp, 'CreateNew', 'Write', 'None')
+        try {
+            $bytes = [Text.Encoding]::UTF8.GetBytes($Content)
+            $file.Write($bytes, 0, $bytes.Length)
+            $file.Flush($true)
+        } finally { $file.Dispose() }
+        [IO.File]::Move($temp, $Path, $Replace)
+    } finally { [IO.File]::Delete($temp) }
+}
+
+function Invoke-TswHandoff($Plan, $Adapters, $Revision) {
+    $root = & $Adapters.StateRoot
+    $lock = Open-TswSetupLock $root
+    try {
+        $id = & $Adapters.Registration $Plan
+        if (!$id) { throw 'Unknown registration' }
+        $stage = if ($Plan.Mode -eq 'PrepareLinux') { 'prepare' } else { 'install' }
+        $path = Join-Path $root "$($Plan.Distro).$stage.json"
+        $record = [ordered]@{
+            Version = 1; Distro = $Plan.Distro; Registration = $id; LinuxUser = $Plan.LinuxUser
+            Repository = $Plan.Repository; Revision = $Revision; Stage = $stage; Phase = 'started'
+        }
+        $started = ConvertTo-Json $record -Compress
+        $record.Phase = 'returned'
+        $returned = ConvertTo-Json $record -Compress
+        $exists = Test-Path -LiteralPath $path
+        if ($exists) {
+            $item = Get-Item -LiteralPath $path -Force
+            if ($item.Length -gt 8192 -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'Unsafe checkpoint'
+            }
+            # Compare the entire canonical record, including field types and duplicate keys.
+            $raw = [IO.File]::ReadAllText($path)
+            if (!$started.Equals($raw) -and !$returned.Equals($raw)) { throw 'Checkpoint mismatch' }
+        } elseif ($Plan.Mode -in 'Resume','Repair') {
+            throw 'Missing installation handoff'
+        }
+        if ($exists -and $Plan.Mode -eq 'Install' -and $returned.Equals($raw)) {
+            $Plan = $Plan.Clone()
+            $Plan.Mode = 'Resume'
+        }
+        if (!$exists -or $stage -eq 'prepare') { Write-TswCheckpoint $path $started $exists }
+        $code = & $Adapters.Linux $Plan $Revision
+        if ($code -isnot [int] -or (& $Adapters.Registration $Plan) -cne $id) { throw 'Invalid handoff' }
+        if ($code -eq 0) { Write-TswCheckpoint $path $returned $true }
+        return @{ Code = $code; Message = "$($Plan.Mode) at $Revision exited with $code." }
+    } finally { $lock.Dispose() }
+}
+
+function Get-TswSessionTarget($Path, $Distro, $Digest, [switch]$Linked) {
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.Length -gt 8192 -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Unsafe session checkpoint'
+    }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) -cne $Digest) {
+        throw 'Session checkpoint changed'
+    }
+    $raw = [Text.Encoding]::UTF8.GetString($bytes)
+    $state = ConvertFrom-Json $raw -AsHashtable
+    $plan = New-TswSetupPlan @{
+        Diagnose = $true; Distro = $Distro; LinuxUser = $state.LinuxUser; Repository = $state.Repository
+    }
+    if ($plan.Code -or $state.Revision -cnotmatch '^[a-f0-9]{40}\z') { throw 'Invalid session target' }
+    $plan.Registration = ([guid]$state.Registration).ToString('D')
+    $plan.Revision = [string]$state.Revision
+    $expected = [ordered]@{
+        Version = 1; Distro = $Distro; Registration = $plan.Registration; LinuxUser = [string]$plan.LinuxUser
+        Repository = [string]$plan.Repository; Revision = $plan.Revision; Stage = 'install'; Phase = 'returned'
+    }
+    if ($Linked) {
+        $plan.InstallationRepository = $state.InstallationRepository
+        $expected = New-TswSessionLink $plan $plan.Revision $plan.Registration (Get-TswSessionOwnerSid) "$($state.Controller) $($state.Correlation)"
+        $plan.Correlation = $expected.Correlation
+    }
+    if (!$raw.Equals((ConvertTo-Json $expected -Compress))) { throw 'Invalid session checkpoint' }
+    return $plan
+}
+
+function New-TswSessionLink($Target, $Revision, $Registration, $Owner, $Proof) {
+    $legacy = '1780746861b9e09ed3abf4717ee63229a1819a15'
+    if ($Proof -isnot [string] -or $Proof -cnotmatch "^$legacy ([a-f0-9]{64})\z") {
+        throw 'Invalid session proof'
+    }
+    $correlation = $Matches[1]
+    $source = New-TswSetupPlan @{
+        Diagnose = $true; Distro = $Target.Distro; LinuxUser = $Target.LinuxUser
+        Repository = $Target.InstallationRepository
+    }
+    if ($source.Code -or $source.Repository -ceq $Target.Repository -or $Revision -ceq $legacy -or
+        $Revision -cnotmatch '^[a-f0-9]{40}\z') { throw 'Expected a separate clean session checkout' }
+    return [ordered]@{
+        Version = 1; Distro = [string]$Target.Distro; Registration = ([guid]$Registration).ToString('D')
+        LinuxUser = [string]$Target.LinuxUser; Repository = [string]$Target.Repository
+        Revision = [string]$Revision; Stage = 'session'; Owner = [string]$Owner
+        InstallationRepository = [string]$source.Repository; Controller = $legacy; Correlation = $correlation
+    }
+}
+
+function Get-TswSessionOwnerSid {
+    return [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+}
+
+function Save-TswSessionLink($Root, $Link, [string]$ApproveDigest) {
+    $raw = ConvertTo-Json $Link -Compress
+    $bytes = [Text.Encoding]::UTF8.GetBytes($raw)
+    if ($bytes.Length -gt 8192) { throw 'Session link too large' }
+    $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+    $path = Join-Path $Root "$($Link.Distro).session-$digest.json"
+    if ($ApproveDigest) {
+        if (!$digest.Equals($ApproveDigest)) { throw 'Session preview changed. Review again.' }
+        if (Test-Path -LiteralPath $path) {
+            $null = Get-TswSessionTarget $path $Link.Distro $digest -Linked
+        } else {
+            Write-TswCheckpoint $path $raw $false
+        }
+    }
+    return [ordered]@{
+        Distro = $Link.Distro; Helper = $Link.Repository; Revision = $Link.Revision
+        Installation = $Link.InstallationRepository; Controller = $Link.Controller
+        Digest = $digest; Enrolled = [bool]$ApproveDigest
+        Scope = 'Windows session link only. No installation, repair, task changes or node starts.'
+    }
+}

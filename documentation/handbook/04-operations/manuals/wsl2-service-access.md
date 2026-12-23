@@ -70,9 +70,20 @@ use the reviewed manual procedure instead. For a prepared guest run
 Review the service-access preflight and installer dry run. Type `yes` only
 to authorize live deployment. Refusal exits 130. The WSL entry checks the
 bridge again before setup. On failure retain the original state and follow
-[recovery](#7-recovery-and-rollback). The wrapper never requests recovery.
+[recovery](#7-recovery-and-rollback). Recovery requires separate approval.
 After success check HTTPS on Windows loopback port 443 and complete step 6.
-For a rerun, review ownership and repeat the same command at the same revision.
+After interruption, run `./setup_wsl.ps1 @target -Resume` from the same
+revision with the original registration, account and path. Windows reads
+the handoff and asks TSW to reconcile the creation journal and manifest.
+A committed guest needs no installer run, even when Windows recorded only
+`started`. If no intent exists, inspect preparation before selecting
+`-Install` again. For pending work, resolve the cause and review
+`./setup_wsl.ps1 @target -Repair`. Type `recover` only for the displayed
+original setup or commit operation. Other input exits 130. Changed state,
+unknown ownership and unsupported profile changes require investigation.
+Never edit checkpoints to force a retry. After interrupted provisioning,
+repeat inventory and the approved provisioning step with the original
+image digest and revision. An unrecorded import requires manual review.
 Record both commits, UTC time, stage commands, exit codes and sanitized
 verification events. A zero exit alone does not qualify service access.
 
@@ -311,6 +322,85 @@ It stores no password. It keeps the distribution and its workloads active
 while the owner is signed in, consuming memory and CPU. It does not check
 application readiness. Verify HTTPS separately after warmup. If a task
 conflicts, inspect it in Task Scheduler before making changes.
+
+**Experimental node startup (#574).** After a successful wrapper installation
+or reconciled return, use PowerShell 7.3 or later. To opt in to starting the
+original stopped nodes immediately and at owner logon, review the registered
+task first. Remove a previous keepalive task separately before changing policy.
+Keep both checkouts pinned and clean.
+
+```powershell
+& $session -Distro $Distro -Apply -StartNodes -ApproveRootObservations
+& $session -Distro $Distro
+```
+
+This task checks the saved handoff digest, registration, bridge, Linux commit,
+Incus ownership and node UUIDs. Review the two privileged reads before
+opting in. The Windows distribution owner must have working WSL interop
+at `/mnt/c/Windows/System32/wsl.exe`. The session uses that executable to
+run the fixed listener inventory and the pinned process identity check
+as root in the selected guest. The latter runs only for matching live
+listeners. The Linux operator retains node control and journal access.
+This option stores no password and installs no sudoers rule. Without
+approval use the plain keepalive task.
+
+**Existing installation without a wrapper handoff (#574, experimental).**
+Only a committed installation with controller and product revision
+`1780746861b9e09ed3abf4717ee63229a1819a15` qualifies for this link.
+Keep its original clean checkout, private state, binding and journal in place.
+Use a separate clean ext4 checkout under the same operator, matching the
+Windows helper revision, with its own editable install environment and
+verified binding to the same bridge. Keep the guest open in a terminal.
+Do not install the platform again or switch the original checkout.
+
+Preview the link from PowerShell. Substitute the actual operator and paths.
+
+```powershell
+$helper = @{ Distro='TSW-Ubuntu'; LinuxUser='tswoperator'; Repository='/home/tswoperator/tsw-session' }
+$original = Read-Host 'Original installation checkout in the guest'
+$linker = './modules/tsw_windows_wsl/link_session.ps1'
+$preview = & $linker @helper -InstallationRepository $original | ConvertFrom-Json
+$preview
+```
+
+Check both paths, revisions and distribution. Approve only that digest.
+This writes a separate owner-bound Windows record. It creates no
+`install.json` and grants no resume, repair or upgrade permission.
+
+```powershell
+& $linker @helper -InstallationRepository $original -ApproveDigest $preview.Digest
+& $session -Distro $helper.Distro
+```
+
+If inspection confirms a managed keepalive, remove it separately with
+`& $session -Distro $helper.Distro -Remove` once safe. Stop on any conflict.
+After reviewing the root observations above, opt in to immediate startup.
+
+```powershell
+& $session -Distro $helper.Distro -Apply -StartNodes -ApproveRootObservations -LinkDigest $preview.Digest
+& $session -Distro $helper.Distro
+```
+
+Startup rechecks the original journal under its installation lock. If the
+state changes, investigate before previewing again. To roll back, keep the
+guest open, inspect and remove only the matching managed task, then use
+plain `-Apply`. The saved link alone cannot start nodes.
+
+Run `& $session -Distro $Distro` again to see the timestamp and last
+handoff result for the registered installation. Compare it with the
+current task start time. An old result cannot qualify a new logon.
+`preflight-unverified` means the session has not passed the checkout and
+bridge checks. `nodes-unverified` means the node check is pending or
+failed. The guest can stay active for inspection after a node error.
+`nodes-verified` records the successful node check at that time.
+Check application readiness and retained data separately.
+
+For an approved Windows qualification, record the revision, task start time,
+guest uptime, node UUIDs, replicas, authenticated service checks and retained
+asset counts and hashes before logout. Repeat after owner logon and again
+after a Windows reboot and logon. Check guest uptime again after an idle
+interval. Record manual starts or repairs separately and mark automatic
+startup unverified for that attempt. These checks remain open.
 
 Before switching bridge targets or terminating this guest, stop the managed
 nodes in the order in step 6, then run `& $session -Distro $Distro -Remove`.

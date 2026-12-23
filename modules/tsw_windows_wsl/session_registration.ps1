@@ -7,3 +7,28 @@ function Assert-TswSessionRegistration([object[]]$Entries, [string]$Distro) {
         throw 'Expected one registered WSL2 distribution for this owner'
     }
 }
+
+function Assert-TswSessionConsent([bool]$Apply, [bool]$StartNodes, [bool]$ApproveRootObservations) {
+    if (($StartNodes -or $ApproveRootObservations) -and !($Apply -and $StartNodes -and $ApproveRootObservations)) {
+        throw 'Node startup requires -Apply -StartNodes -ApproveRootObservations'
+    }
+}
+
+function Set-TswSessionResult($Path, $Digest, [ValidateSet('preflight-unverified','nodes-unverified','nodes-verified')]$Result) {
+    $time = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
+    Write-TswCheckpoint $Path "$Digest $time $Result" $true
+}
+
+function Get-TswSessionResult($Path, $Digest) {
+    # Diagnostic only. Neither setup nor session admission trusts this file.
+    $unknown = 'Last session check unavailable.'
+    try {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        if ($item.Length -gt 160 -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $unknown }
+        $pattern = '^' + [regex]::Escape($Digest) + ' ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z) (preflight-unverified|nodes-unverified|nodes-verified)\z'
+        if ([IO.File]::ReadAllText($Path) -cmatch $pattern) {
+            return "Last session check at $($Matches[1]) reported $($Matches[2])."
+        }
+    } catch { return $unknown }
+    return $unknown
+}

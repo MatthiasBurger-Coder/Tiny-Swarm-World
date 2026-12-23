@@ -134,6 +134,18 @@ function Invoke-TswGuestProcess(
 }
 
 function Get-TswGuestArguments($Target, $Revision, $Action, $CheckId) {
+    if ($Action -cin 'SessionNodes','LinkedSessionNodes' -and
+        ($Target['ApproveRootObservations'] -isnot [bool] -or !$Target['ApproveRootObservations'])) {
+        throw 'Session observations require explicit approval'
+    }
+    if ($Action -ceq 'LinkedSessionNodes' -and
+        (!$Target['InstallationRepository'] -or $Target['Correlation'] -cnotmatch '^[a-f0-9]{64}\z')) {
+        throw 'Missing session link evidence'
+    }
+    if ($Action -ceq 'SessionNodes' -and
+        ($Target.ContainsKey('InstallationRepository') -or $Target.ContainsKey('Correlation'))) {
+        throw 'Unexpected session link evidence'
+    }
     # Keep identity, checkout and host checks in one guest invocation.
     $probe = @'
 set -eu
@@ -152,12 +164,24 @@ export PYTHONPATH=. PYTHONNOUSERSITE=1
 export TSW_HOST_BINDINGS_PATH="$PWD/.tiny-swarm-world/wsl-host-binding/host-bindings.json"
 export TSW_REPOSITORY_ROOT="$PWD"
 export TSW_LXC_PROXY_LISTEN_ADDRESS=127.0.0.1
-if [ "$5" != Check ] && [ "$5" != Install ]; then
+if [ "$5" = PreviewLinux ] || [ "$5" = PrepareLinux ]; then
     exec /usr/bin/python3 -B -S -m modules.tsw_windows_wsl.stages "$5" "$4"
 fi
 python=.tiny-swarm-world/install-venv/bin/python
-if [ "$5" = Install ]; then
-    exec "$python" -B -m modules.tsw_windows_wsl.stages Install "$4"
+if [ "$5" = LinkSession ]; then
+    test "$#" = 7
+    exec "$python" -B -m modules.tsw_windows_wsl.session_link "$4" "$1" "$7"
+fi
+if [ "$5" = LinkedSessionNodes ]; then
+    test "$#" = 8
+    exec "$python" -B -m modules.tsw_windows_wsl.session_nodes "$4" "$1" --approve-session-start --approve-root-observations "$7" "$8"
+fi
+if [ "$5" = SessionNodes ]; then
+    test "$#" = 6
+    exec "$python" -B -m modules.tsw_windows_wsl.session_nodes "$4" "$1" --approve-session-start --approve-root-observations
+fi
+if [ "$5" != Check ]; then
+    exec "$python" -B -m modules.tsw_windows_wsl.stages "$5" "$4"
 fi
 export TSW_WSL_CHECK_ID="$6"
 exec "$python" -B -m modules.tsw_windows_wsl --check
@@ -165,6 +189,11 @@ exec "$python" -B -m modules.tsw_windows_wsl --check
     $wslArgs = @('--distribution', $Target.Distro, '--user', $Target.LinuxUser,
         '--cd', $Target.Repository, '--exec', '/bin/sh', '-c', ($probe -replace "`r", ''),
         'tsw-check', $Target.Distro, $Target.LinuxUser, $Target.Repository, $Revision, $Action, $CheckId)
+    if ($Action -ceq 'LinkSession') {
+        $wslArgs += $Target.InstallationRepository
+    } elseif ($Action -ceq 'LinkedSessionNodes') {
+        $wslArgs += @($Target.InstallationRepository, $Target.Correlation)
+    }
     return $wslArgs
 }
 
@@ -206,6 +235,8 @@ function New-TswSetupAdapters {
                 [IO.Path]::GetPathRoot($location) -eq [IO.Path]::GetPathRoot($env:USERPROFILE)
         }
         SaveConfig = { param($snapshot, $changes) Save-TswConfig $snapshot $changes }
+        StateRoot = { Get-TswGuestRoot }
+        Registration = { param($target) Get-TswRegistrationId $target.Distro }
         Revision = { Get-TswWindowsRevision }
         Session = { param($target)
             & "$PSScriptRoot/windows_session.ps1" -Distro $target.Distro | Out-Null

@@ -41,9 +41,9 @@ $target = @{
 | `-PrepareLinux` | Run Linux preparation with its own approvals. Review the preview first. |
 | `-Install` | Require diagnosis, Linux preflight, installer preview and explicit confirmation before WSL setup. |
 | `-Diagnose` | Inspect the session, check that the distribution is running, compare checkouts and invoke the existing guest `--check`. |
-| `-Resume` | Exit 3 until #574 reconciles Windows checkpoints with the authoritative Linux journal. Never infer consent to recover. |
+| `-Resume` | Validate the original handoff and read the Linux creation journal and manifest. A committed installation returns without replay. |
 | `-Update` | Exit 3 until #575 supplies a supported source and target pair. |
-| `-Repair` | Exit 3 until #574 supplies an approval-bound recovery plan. |
+| `-Repair` | Show the original pending setup or completion action. Type `recover` to approve the displayed action. |
 
 Linux stages forward the guest exit code, including 130 for declined deployment.
 For wrapper checks, exit 0 means the selected check succeeded. Exit 1 means
@@ -76,6 +76,23 @@ The root script wires [planning and orchestration](setup_plan.ps1) to
 uses the existing helper without task changes. Keep access and trust actions
 in the separate tools below. Linux owns setup, service orchestration and
 journal recovery. See the [staged installation draft](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md#staged-installation-draft).
+The wrapper serializes provisioning and stage handoffs with an exclusive
+per-user file handle under `$env:LOCALAPPDATA/TinySwarmWorld/WSL`. Each
+distribution has separate version 1 preparation and installation records.
+`started` and `returned` track handoffs only. Preserve mismatched records.
+See [session startup](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md#keep-the-prepared-guest-active)
+for the optional node policy and its qualification limits. Node startup
+requires `-Apply -StartNodes -ApproveRootObservations`. Only the fixed
+listener inventory and pinned process proof use the WSL owner's root
+access. The per-distribution `.session-result` file records the last
+handoff time and outcome for diagnosis only.
+
+For the reviewed legacy installation without a wrapper handoff, follow the
+[session link procedure](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md#keep-the-prepared-guest-active).
+`link_session.ps1` binds a separate helper checkout to the original journal
+after digest approval. Task registration requires the same `-LinkDigest`.
+The link leaves installation recovery and update eligibility unchanged.
+
 Native Linux does not load
 PowerShell. The [Windows wrapper check](#windows-wrapper-check-for-567)
 covers diagnosis on a prepared guest.
@@ -178,7 +195,7 @@ handoff. It includes the registration ID, source digest, guest and operator
 names, versions, logical CPUs, usable RAM and free guest disk bytes. Recheck
 backing space separately. A previous report is historical.
 
-Repeat with the same digest after interruption. A matching registration and
+Repeat with the same digest and clean Git revision after interruption. Preserve unversioned guest records for manual review. A matching registration and
 `registered` checkpoint allow retry of guest preparation without the archive.
 If the checkpoint is missing after import, the name or storage is already
 occupied, or the ID changed, stop and inspect the registration and files
@@ -277,7 +294,7 @@ the project environment for the experimental entry tests.
 
 ```bash
 /opt/tsw-wsl-access-1/bin/python3 -B -m unittest modules.tsw_windows_wsl.tests.test_wsl_access modules.tsw_windows_wsl.tests.test_access_runtime
-.tiny-swarm-world/install-venv/bin/python -B -m unittest modules.tsw_windows_wsl.tests.test_experimental modules.tsw_windows_wsl.tests.test_entry modules.tsw_windows_wsl.tests.test_stages
+.tiny-swarm-world/install-venv/bin/python -B -m unittest modules.tsw_windows_wsl.tests.test_experimental modules.tsw_windows_wsl.tests.test_entry modules.tsw_windows_wsl.tests.test_stages modules.tsw_windows_wsl.tests.test_recovery
 ```
 
 Check for skipped tests when the cryptography dependency is missing.
