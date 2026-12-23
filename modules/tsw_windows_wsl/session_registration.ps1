@@ -36,21 +36,36 @@ function Assert-TswSessionConsent([bool]$Apply, [bool]$StartNodes, [bool]$Approv
     }
 }
 
-function Set-TswSessionResult($Path, $Digest, [ValidateSet('preflight-unverified','nodes-unverified','nodes-verified')]$Result) {
+function Set-TswSessionResult($Path, $Digest, [ValidateSet('preflight-unverified','nodes-unverified','nodes-verified','services-unverified','services-verified')]$Result) {
     $time = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
     Write-TswCheckpoint $Path "$Digest $time $Result" $true
 }
 
-function Get-TswSessionResult($Path, $Digest) {
+function Get-TswSessionResult($Path, $Digest, [switch]$Services) {
     # Diagnostic only. Neither setup nor session admission trusts this file.
     $unknown = 'Last session check unavailable.'
     try {
         $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
         if ($item.Length -gt 160 -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $unknown }
-        $pattern = '^' + [regex]::Escape($Digest) + ' ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z) (preflight-unverified|nodes-unverified|nodes-verified)\z'
+        $allowed = if ($Services) { 'services-unverified|services-verified' } else { 'preflight-unverified|nodes-unverified|nodes-verified' }
+        $pattern = '^' + [regex]::Escape($Digest) + ' ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z) (' + $allowed + ')\z'
         if ([IO.File]::ReadAllText($Path) -cmatch $pattern) {
             return "Last session check at $($Matches[1]) reported $($Matches[2])."
         }
     } catch { return $unknown }
     return $unknown
+}
+
+function Test-TswServiceRoutes {
+    foreach ($name in 'portainer','nexus','infisical','service-access','traefik','swagger') {
+        $hostName = "$name.tsw.local"
+        $addresses = @([Net.Dns]::GetHostAddresses($hostName))
+        if ($addresses.Count -ne 1 -or $addresses[0].IPAddressToString -ne '127.0.0.1') { return $false }
+        $path = if ($name -eq 'swagger') { '/status' } else { '/' }
+        $expected = if ($name -eq 'traefik') { '401' } else { '200' }
+        $code = & "$env:SystemRoot/System32/curl.exe" -q --noproxy '*' -s --max-time 6 -o NUL -w '%{http_code}' `
+            --resolve "${hostName}:443:127.0.0.1" "https://$hostName$path"
+        if ($LASTEXITCODE -or $code -cne $expected) { return $false }
+    }
+    return $true
 }

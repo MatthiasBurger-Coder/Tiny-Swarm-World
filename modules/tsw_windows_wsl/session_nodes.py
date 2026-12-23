@@ -40,7 +40,8 @@ async def start_nodes(service, checkpoint, matrix):
     raise ValueError("Node startup incomplete")
 
 
-async def main(revision: str, distro: str, installation: str = "", correlation: str = "") -> None:
+async def main(revision: str, distro: str, installation: str = "", correlation: str = "",
+               service_digest: str = "", logon: str = "", *, check_only: bool = False) -> None:
     stages.qualify(revision)
     stages.workspace.verify_packages()
     from tiny_swarm_world.application.services.installation_profile import InstallationProfileService, admitted_matrix
@@ -71,15 +72,31 @@ async def main(revision: str, distro: str, installation: str = "", correlation: 
         runtime = IncusProfileLifecycleRuntime(runner, capabilities=capabilities)
         service = InstallationProfileService(capabilities, runtime.for_operation(lease, checkpoint.intent),
                                              journal, recovery.JsonManifestRepository(journal.path.with_name("manifest.json")), lock)
-        await start_nodes(service, checkpoint, admitted_matrix(capabilities, LiveConsent(True, confirmed=True)))
+        matrix = admitted_matrix(capabilities, LiveConsent(True, confirmed=True))
+        if service_digest:
+            from .session_services import Manager, reconcile
+            from tiny_swarm_world.application.services.installation_profile import observe, require_running
+            from tiny_swarm_world.application.services.profile_setup import require_workers_running
+            observed = await observe(service, checkpoint.intent, matrix)
+            require_running(observed)
+            require_workers_running(checkpoint, observed)
+            if not installation or observed.instance_uuid != checkpoint.instance_uuid:
+                raise ValueError("Unverified installation")
+            async with asyncio.timeout(60 if check_only else 420):
+                await reconcile(Manager(checkpoint, lease), service_digest, logon, check_only=check_only)
+        else:
+            await start_nodes(service, checkpoint, matrix)
 
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) not in (5, 7) or sys.argv[3:5] != ["--approve-session-start", "--approve-root-observations"]:
+        if len(sys.argv) not in (5, 7, 10) or sys.argv[3:5] != ["--approve-session-start", "--approve-root-observations"]:
             raise ValueError("Explicit opt-in required")
-        if len(sys.argv) == 7 and not all(sys.argv[5:]):
+        mode = sys.argv.pop(7) if len(sys.argv) == 10 else None
+        if mode not in (None, "--approve-service-recovery", "--check-services"):
+            raise ValueError("Service approval missing")
+        if not all(sys.argv[5:]):
             raise ValueError("Empty session link")
-        asyncio.run(main(sys.argv[1], sys.argv[2], *sys.argv[5:]))
+        asyncio.run(main(sys.argv[1], sys.argv[2], *sys.argv[5:], check_only=mode == "--check-services"))
     except (OSError, RuntimeError, ValueError, KeyError):
         sys.exit("Session start blocked. Inspect ownership, WSL owner observations and node readiness.")

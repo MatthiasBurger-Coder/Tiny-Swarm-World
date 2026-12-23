@@ -89,7 +89,10 @@ function Get-TswSessionTarget($Path, $Distro, $Digest, [switch]$Linked) {
     }
     if ($Linked) {
         $plan.InstallationRepository = $state.InstallationRepository
-        $expected = New-TswSessionLink $plan $plan.Revision $plan.Registration (Get-TswSessionOwnerSid) "$($state.Controller) $($state.Correlation)"
+        $proof = "$($state.Controller) $($state.Correlation)"
+        if ($state.Contains('Services')) { $proof += " $($state.Services)" }
+        $expected = New-TswSessionLink $plan $plan.Revision $plan.Registration (Get-TswSessionOwnerSid) $proof
+        if ($expected.Contains('Services')) { $plan.Services = $expected.Services }
         $plan.Correlation = $expected.Correlation
     }
     if (!$raw.Equals((ConvertTo-Json $expected -Compress))) { throw 'Invalid session checkpoint' }
@@ -98,22 +101,25 @@ function Get-TswSessionTarget($Path, $Distro, $Digest, [switch]$Linked) {
 
 function New-TswSessionLink($Target, $Revision, $Registration, $Owner, $Proof) {
     $legacy = '1780746861b9e09ed3abf4717ee63229a1819a15'
-    if ($Proof -isnot [string] -or $Proof -cnotmatch "^$legacy ([a-f0-9]{64})\z") {
+    if ($Proof -isnot [string] -or $Proof -cnotmatch "^$legacy ([a-f0-9]{64})(?: ([a-f0-9]{64}))?\z") {
         throw 'Invalid session proof'
     }
     $correlation = $Matches[1]
+    $services = $Matches[2]
     $source = New-TswSetupPlan @{
         Diagnose = $true; Distro = $Target.Distro; LinuxUser = $Target.LinuxUser
         Repository = $Target.InstallationRepository
     }
     if ($source.Code -or $source.Repository -ceq $Target.Repository -or $Revision -ceq $legacy -or
         $Revision -cnotmatch '^[a-f0-9]{40}\z') { throw 'Expected a separate clean session checkout' }
-    return [ordered]@{
+    $link = [ordered]@{
         Version = 1; Distro = [string]$Target.Distro; Registration = ([guid]$Registration).ToString('D')
         LinuxUser = [string]$Target.LinuxUser; Repository = [string]$Target.Repository
         Revision = [string]$Revision; Stage = 'session'; Owner = [string]$Owner
         InstallationRepository = [string]$source.Repository; Controller = $legacy; Correlation = $correlation
     }
+    if ($services) { $link.Services = $services }
+    return $link
 }
 
 function Get-TswSessionOwnerSid {
@@ -138,6 +144,7 @@ function Save-TswSessionLink($Root, $Link, [string]$ApproveDigest) {
         Distro = $Link.Distro; Helper = $Link.Repository; Revision = $Link.Revision
         Installation = $Link.InstallationRepository; Controller = $Link.Controller
         Digest = $digest; Enrolled = [bool]$ApproveDigest
+        ServiceRecoveryEligible = $Link.Contains('Services')
         Scope = 'Windows session link only. No installation, repair, task changes or node starts.'
     }
 }

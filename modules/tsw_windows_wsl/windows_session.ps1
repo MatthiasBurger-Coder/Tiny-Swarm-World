@@ -5,6 +5,7 @@ param(
     [Parameter(ParameterSetName='Apply')][switch]$Apply,
     [Parameter(ParameterSetName='Apply')][switch]$StartNodes,
     [Parameter(ParameterSetName='Apply')][switch]$ApproveRootObservations,
+    [Parameter(ParameterSetName='Apply')][switch]$ApproveServiceRecovery,
     [Parameter(ParameterSetName='Apply')][ValidatePattern('^[A-F0-9]{64}\z')][string]$LinkDigest,
     [Parameter(ParameterSetName='Remove')][switch]$Remove,
     [Parameter(ParameterSetName='Foreground')][switch]$Foreground
@@ -21,9 +22,11 @@ $arguments = "--distribution $Distro --user nobody --cd / --exec /usr/bin/sleep 
 . "$PSScriptRoot/session_registration.ps1"
 Assert-TswSessionConsent $Apply $StartNodes $ApproveRootObservations
 if ($LinkDigest -and !$StartNodes) { throw 'A session link requires explicit node startup approval' }
+if ($ApproveServiceRecovery -and !$LinkDigest) { throw 'Service recovery requires a reviewed session link' }
 $pwsh = Join-Path $PSHOME 'pwsh.exe'
-function Get-TswNodeArguments($Digest, [bool]$Linked) {
+function Get-TswNodeArguments($Digest, [bool]$Linked, [bool]$Recover) {
     $suffix = if ($Linked) { ' -Linked' } else { '' }
+    if ($Recover) { $suffix += ' -ApproveServiceRecovery' }
     return "-NoProfile -NonInteractive -File `"$PSScriptRoot/session_start.ps1`" -Distro $Distro -Digest $Digest -ApproveRootObservations$suffix"
 }
 
@@ -43,11 +46,11 @@ function Get-TswSessionTask {
     $expectedExecutable = $wsl
     $expectedArguments = $arguments
     if ($task.Description -cne $description) {
-        if ($task.Description -cnotmatch ('^' + [regex]::Escape($description) + ' (observed|linked)-nodes ([A-F0-9]{64})\z')) {
+        if ($task.Description -cnotmatch ('^' + [regex]::Escape($description) + ' (observed|linked|recovery)-nodes ([A-F0-9]{64})\z')) {
             throw 'Unexpected session task'
         }
         $expectedExecutable = $pwsh
-        $expectedArguments = Get-TswNodeArguments $Matches[2] ($Matches[1] -ceq 'linked')
+        $expectedArguments = Get-TswNodeArguments $Matches[2] ($Matches[1] -cne 'observed') ($Matches[1] -ceq 'recovery')
     }
     if ($tasks.Count -ne 1 -or
         -not (Test-TswSessionOwner $task.Principal.UserId) -or
@@ -90,9 +93,12 @@ if ($Foreground) {
 if (-not $Apply) {
     if ($existing) {
         Write-Output "Session task status: $($existing.State)"
-        if ($existing.Description -cmatch ' (?:observed|linked)-nodes ([A-F0-9]{64})\z') {
+        if ($existing.Description -cmatch ' (observed|linked|recovery)-nodes ([A-F0-9]{64})\z') {
+            $policy = $Matches[1]
+            $digest = $Matches[2]
             $resultPath = Join-Path $env:LOCALAPPDATA "TinySwarmWorld/WSL/$Distro.session-result"
-            Write-Output (Get-TswSessionResult $resultPath $Matches[1])
+            Write-Output (Get-TswSessionResult $resultPath $digest)
+            if ($policy -ceq 'recovery') { Write-Output (Get-TswSessionResult "$resultPath.services" $digest -Services) }
         }
     }
     else { Write-Output "Plan: keep $Distro active at owner logon" }
@@ -120,7 +126,11 @@ if ($StartNodes) {
         throw 'Session identity changed'
     }
     $executable = $pwsh
-    $arguments = Get-TswNodeArguments $digest ([bool]$LinkDigest)
+    if ($ApproveServiceRecovery) {
+        if (!$target.ContainsKey('Services')) { throw 'Review a link with -IncludeServices first' }
+        $taskDescription = "$description recovery-nodes $digest"
+    }
+    $arguments = Get-TswNodeArguments $digest ([bool]$LinkDigest) ([bool]$ApproveServiceRecovery)
 }
 if ($existing -and $existing.Description -cne $taskDescription) {
     throw 'Review and remove the current session task before changing startup policy.'

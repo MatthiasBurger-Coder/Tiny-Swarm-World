@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][string]$LinuxUser,
     [Parameter(Mandatory)][string]$Repository,
     [Parameter(Mandatory)][string]$InstallationRepository,
+    [switch]$IncludeServices,
     [ValidatePattern('^[A-F0-9]{64}\z')][string]$ApproveDigest
 )
 Set-StrictMode -Version Latest
@@ -31,9 +32,11 @@ try {
     $revision = Get-TswWindowsRevision
     $result = Invoke-TswSetupPlan $target (New-TswSetupAdapters)
     if ($result.Code) { throw $result.Message }
-    $arguments = Get-TswGuestArguments $target $revision LinkSession '-'
+    $action = if ($IncludeServices) { 'LinkServices' } else { 'LinkSession' }
+    $arguments = Get-TswGuestArguments $target $revision $action '-'
     $proof = Invoke-TswGuestProcess -Arguments $arguments
     $link = New-TswSessionLink $target $revision $registration (Get-TswSessionOwnerSid) $proof
+    if ($link.Contains('Services') -ne [bool]$IncludeServices) { throw 'Unexpected service preview' }
     if ((Get-TswRegistrationId $Distro) -cne $registration -or (Get-TswWindowsRevision) -cne $revision) {
         throw 'Guest or controller changed during enrollment.'
     }

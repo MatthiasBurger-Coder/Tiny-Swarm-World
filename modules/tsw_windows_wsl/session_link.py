@@ -49,7 +49,7 @@ def linked_creation(root: Path, lease, expected: str | None = None):
     return checkpoint, correlation
 
 
-def preview(revision: str, distro: str, repository: str) -> None:
+def preview(revision: str, distro: str, repository: str, option: str = "") -> None:
     stages.qualify(revision)
     workspace.verify_packages()
     from . import recovery
@@ -57,7 +57,12 @@ def preview(revision: str, distro: str, repository: str) -> None:
     root = Path(repository)
     qualify_installation(root, distro)
     with recovery.JsonInstallationOperationLock(root).exclusive("platform") as lease:
-        _, correlation = linked_creation(root, lease)
+        checkpoint, correlation = linked_creation(root, lease)
+        if option:
+            if option != "--include-services":
+                raise ValueError("Invalid preview")
+            from .session_services import Manager
+            correlation += " " + Manager(checkpoint, lease).pin()[0]
     print(f"{LEGACY_REVISION} {correlation}", file=sys.stderr)
 
 

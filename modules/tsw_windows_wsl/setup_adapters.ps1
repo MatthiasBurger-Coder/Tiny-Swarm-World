@@ -134,13 +134,19 @@ function Invoke-TswGuestProcess(
 }
 
 function Get-TswGuestArguments($Target, $Revision, $Action, $CheckId) {
-    if ($Action -cin 'SessionNodes','LinkedSessionNodes' -and
+    if ($Action -cin 'SessionNodes','LinkedSessionNodes','RecoverServices','VerifyServices' -and
         ($Target['ApproveRootObservations'] -isnot [bool] -or !$Target['ApproveRootObservations'])) {
         throw 'Session observations require explicit approval'
     }
-    if ($Action -ceq 'LinkedSessionNodes' -and
+    if ($Action -cin 'LinkedSessionNodes','RecoverServices','VerifyServices' -and
         (!$Target['InstallationRepository'] -or $Target['Correlation'] -cnotmatch '^[a-f0-9]{64}\z')) {
         throw 'Missing session link evidence'
+    }
+    if ($Action -cin 'RecoverServices','VerifyServices' -and
+        ($Target['ApproveServiceRecovery'] -isnot [bool] -or !$Target['ApproveServiceRecovery'] -or
+         $Target['Services'] -cnotmatch '^[a-f0-9]{64}\z' -or
+         $Target['Logon'] -cnotmatch '^[1-9][0-9]*-[1-9][0-9]*\z')) {
+        throw 'Missing service recovery approval or identity'
     }
     if ($Action -ceq 'SessionNodes' -and
         ($Target.ContainsKey('InstallationRepository') -or $Target.ContainsKey('Correlation'))) {
@@ -172,6 +178,16 @@ if [ "$5" = SessionInventory ]; then
     test "$#" = 6
     exec "$python" -B -m modules.tsw_windows_wsl.session_inventory "$4" "$6"
 fi
+if [ "$5" = LinkServices ]; then
+    test "$#" = 7
+    exec "$python" -B -m modules.tsw_windows_wsl.session_link "$4" "$1" "$7" --include-services
+fi
+if [ "$5" = RecoverServices ] || [ "$5" = VerifyServices ]; then
+    test "$#" = 10
+    mode=--check-services
+    if [ "$5" = RecoverServices ]; then mode=--approve-service-recovery; fi
+    exec "$python" -B -m modules.tsw_windows_wsl.session_nodes "$4" "$1" --approve-session-start --approve-root-observations "$7" "$8" "$mode" "$9" "${10}"
+fi
 if [ "$5" = LinkSession ]; then
     test "$#" = 7
     exec "$python" -B -m modules.tsw_windows_wsl.session_link "$4" "$1" "$7"
@@ -193,8 +209,10 @@ exec "$python" -B -m modules.tsw_windows_wsl --check
     $wslArgs = @('--distribution', $Target.Distro, '--user', $Target.LinuxUser,
         '--cd', $Target.Repository, '--exec', '/bin/sh', '-c', ($probe -replace "`r", ''),
         'tsw-check', $Target.Distro, $Target.LinuxUser, $Target.Repository, $Revision, $Action, $CheckId)
-    if ($Action -ceq 'LinkSession') {
+    if ($Action -cin 'LinkSession','LinkServices') {
         $wslArgs += $Target.InstallationRepository
+    } elseif ($Action -cin 'RecoverServices','VerifyServices') {
+        $wslArgs += @($Target.InstallationRepository, $Target.Correlation, $Target.Services, $Target.Logon)
     } elseif ($Action -ceq 'LinkedSessionNodes') {
         $wslArgs += @($Target.InstallationRepository, $Target.Correlation)
     }

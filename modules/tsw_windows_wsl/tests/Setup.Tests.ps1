@@ -777,6 +777,32 @@ Describe 'Retained session link' {
         { Get-TswSessionTarget $path 'Selected' $preview.Digest -Linked } | Should -Throw
     }
 
+    It 'requires a service pin and separate opt-in for the recovery action' {
+        $serviceLink = New-TswSessionLink $target $revision $id 'owner' "$proof $('c' * 64)"
+        $preview = Save-TswSessionLink $TestDrive $serviceLink ''
+        $preview.ServiceRecoveryEligible | Should -BeTrue
+        $preview.Digest | Should -Not -Be (Save-TswSessionLink $TestDrive $link '').Digest
+        $null = Save-TswSessionLink $TestDrive $serviceLink $preview.Digest
+        $path = Join-Path $TestDrive "Selected.session-$($preview.Digest).json"
+        $plan = Get-TswSessionTarget $path 'Selected' $preview.Digest -Linked
+        $plan.ApproveRootObservations = $true
+        $plan.Logon = '1-42'
+        { Get-TswGuestArguments $plan $revision RecoverServices '-' } | Should -Throw '*approval*'
+        $plan.ApproveServiceRecovery = $true
+        $argv = Get-TswGuestArguments $plan $revision RecoverServices '-'
+        $argv[19] | Should -BeExactly ('c' * 64)
+        $argv[20] | Should -BeExactly '1-42'
+        $plan.Remove('Services')
+        { Get-TswGuestArguments $plan $revision RecoverServices '-' } | Should -Throw
+    }
+
+    It 'isolates node and service results' {
+        $path = Join-Path $TestDrive 'services'
+        Set-TswSessionResult $path ('A' * 64) 'services-verified'
+        Get-TswSessionResult $path ('A' * 64) -Services | Should -Match 'services-verified'
+        Get-TswSessionResult $path ('A' * 64) | Should -Match 'unavailable'
+    }
+
     It 'refuses a different controller, untrusted proof, or aliased checkout' {
         foreach ($bad in " $('b' * 64)", "$revision $('b' * 64)", "$proof extra") {
             { New-TswSessionLink $target $revision $id 'owner' $bad } | Should -Throw

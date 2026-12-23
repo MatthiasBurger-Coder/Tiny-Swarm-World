@@ -402,6 +402,30 @@ state changes, investigate before previewing again. To roll back, keep the
 guest open, inspect and remove only the matching managed task, then use
 plain `-Apply`. The saved link alone cannot start nodes.
 
+**Optional service recovery for the linked installation.** This requires
+the protected Windows inventory above and the four existing single-replica
+manager services Portainer, Service Access dashboard, Swagger Editor and
+Swagger UI. With the manager running, add `-IncludeServices` to both link
+commands. Review the new digest, which binds the manager, network, service
+IDs and definitions. Add `-ApproveServiceRecovery` to the linked task
+registration. Remove the previous managed task separately before switching.
+Refresh the protected inventory immediately before activation.
+
+After node verification, the guest checks the running tasks twice at
+least ten seconds apart. Only a stable, empty endpoint and IP with no
+matching member on `service_access_link` permits a stop. Swarm replaces
+one container at a time. This can briefly interrupt the service.
+Each attempt consumes a per-service Windows session allowance under
+`~/.tsw-session-attempts` in the guest, even if interrupted. Leave these
+records in place. A service definition change requires a new preview.
+
+Check the separate `services-verified` timestamp. It requires the five
+Windows HTTPS expectations below, Swagger HTTPS status, both internal
+Swagger backends and all four attachments. A failed or pending check
+leaves `services-unverified`. Investigate before intervening. To disable
+automatic replacement, remove the recovery task and register the linked
+node task without `-ApproveServiceRecovery`.
+
 Run `& $session -Distro $Distro` again to see the timestamp and last
 handoff result for the registered installation. Compare it with the
 current task start time. An old result cannot qualify a new logon.
