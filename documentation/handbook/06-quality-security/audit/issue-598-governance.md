@@ -30,6 +30,29 @@ and [AGENTS.md](../../../../AGENTS.md).
 | E. Publication | `.agents/prompts/workflow-create.md` steps 20–21 limit authoring to branch publication. `.agents/prompts/workflow-execute.md` steps 29–30 and `.agents/skills/workflow-executor/SKILL.md` govern slice delivery. `AGENTS.md` Workflow Execution Rules and `.agents/skills/git-commit-preparation/SKILL.md` phases 11–13 distinguish checkpoint, push and push auto. | Senior Workflow Architect for routing, Git commit operator for authorized effects | #612 bind each effect to task, head and authorization. A checkpoint grants no merge or cleanup rights. Verify merge before closure and deletion. |
 | F. Shared guidance | `AGENTS.md` Pinned shared workflow references and [shared capabilities](../../05-development/process/shared-capabilities.md) constrain `.agents/capabilities/lock.json` and resolver output. | Senior Workflow Architect for activation, Senior Documentation Engineer for registry | #599 reuse the reviewed pin and local resolver. #614 reconcile the registry. Shared text cannot grant execution authority. |
 
+## Routing follow-up for [#600](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/600)
+
+| Requirement | Source or implementation | Review method |
+| --- | --- | --- |
+| Preserve lead architect, language, hexagonal and Incus safeguards | Root instructions | Compare project, governance, architecture, Python and safety sections |
+| Scope POSIX guidance and reference policy | Operating Assumptions and Testing | Trace the orchestrator and quality skill to root policy |
+| AC-03-1 | Windows host route | Select a context for a PowerShell wrapper |
+| AC-03-2 | Native Linux route | Offer only a WSL2 guest |
+| Delivery evidence | Linked PR | Check revision, environments, omissions and required gates |
+
+Manual routing review against base `438a9839` and the linked #600 change,
+using the Windows workstation and WSL for source inspection:
+
+- AC-03-1 passed. Following [the router](../../../../.agents/orchestrator/routing-rules.md#target-selection)
+  for a change to `modules/tsw_windows_wsl/checkpoint.ps1` selects native
+  Windows PowerShell. A guest shell cannot validate host behavior.
+- AC-03-2 passed. Following [the quality skill](../../../../.agents/skills/quality-gate/SKILL.md)
+  with only a guest available reaches [the native prerequisite](../../../../AGENTS.md#execution-context).
+  Native verification stays blocked.
+- The lead architect, English code convention, hexagonal dependencies and
+  Incus consent boundary remain unchanged. The Git shell remains separate
+  from verification targets. No live installation or guest reset was run.
+
 ## Migration holds
 
 **U1 — UNRESOLVED / REVIEW BEFORE MIGRATION.** The scenario supplies a
