@@ -323,6 +323,10 @@ It does not create or merge a PR, does not clean up branches and must not force-
 
 Do not create a pull request, merge a pull request, delete remote branches, delete local branches, run git-clean, push to `main`, run `push auto`, or force-push.
 
+For checkpoint and `push auto`, apply the [D8 stage decisions](../../../documentation/handbook/05-development/process/verification-state-policy.md#stage-decisions).
+Evaluate only checks due through the current transition. Re-evaluate the
+merge decision after PR publication, including all applicable external gates.
+
 The required commit-readiness decision is `D8` for workflow-execute checkpoint
 commits. D8 blocks commit and push when build, tests, architecture validation,
 required documentation, workflow version or a required quality gate fails or is

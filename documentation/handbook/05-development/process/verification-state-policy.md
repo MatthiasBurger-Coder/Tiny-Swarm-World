@@ -5,6 +5,49 @@ live, browser, installation, or external quality checks apply to a change.
 It is referenced by `AGENTS.md`, `QUALITY.md`, the workflow processes, and the
 issue-completion discipline.
 
+## Stage decisions
+
+[Issue #601](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/601)
+uses the following requirement and verification map.
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| Separate authorized checks, candidate and PR | QUALITY.md, commit_push.md and D8 stage table | Stage ordering tests |
+| Reconcile local, live and external states | Gate evaluator and state tables below | Missing evidence and mismatched state tests |
+| AC-04-1 | Checkpoint policy | Passing checkpoint with pending PR test |
+| AC-04-2 | Live preflight | Missing consent test before dispatch |
+| Preserve advisory Q11 | Only explicit D8 requirements enter the plan | Advisory and mandatory report tests |
+| Delivery | Linked PR | Candidate, native test results, hosted checks and live exclusions |
+
+Use [the D8 evaluator](../../../../.agents/orchestrator/verification.py)
+with the reviewed check plan in this order. A check becomes mandatory at
+its assigned stage and stays mandatory for subsequent transitions.
+
+| Stage | Required decision |
+| --- | --- |
+| `pre_commit` | Run only explicitly authorized checks or checks authorized by PR preparation. Credentials and a request to commit alone confer no test consent. |
+| `checkpoint` | Require the assigned local build, tests, architecture, documentation and workflow version evidence. An authorized branch checkpoint can pass with PR results pending. |
+| `candidate` | Verify the immutable candidate against its required environments. Require separate scoped authorization before each live mutation. |
+| `merge` | Recheck the candidate, current base, reviews, required CI and applicable Sonar results. No pending result can satisfy a required gate. |
+
+The coordinator supplies one `Requirement` per check, unique names, and
+the authorized names for this run and scope. Before dispatch call
+`preflight`. Record its exact denial and stop that check before any effect.
+Before each transition call `blockers` with the stage, plan, authorizations
+and independently validated results for this revision. Record all returned
+reasons. Invalid input, no due requirements or any blocker stops the
+transition. A successful decision confers no Git or live permissions.
+Discard stale results when inputs change. Evidence references must point to
+reviewed artifacts. The evaluator does not authenticate artifacts.
+
+Use `LOCAL_VERIFIED` with a reference only after success, `LOCAL_FAILED`
+for failure, `LOCAL_AUTHORIZATION_MISSING` for absent permission and
+`LOCAL_EVIDENCE_MISSING` for absent proof. Missing live or external proof
+uses `LIVE_EVIDENCE_MISSING` or `EXTERNAL_GATE_EVIDENCE_MISSING`.
+Pending PR checks use `EXTERNAL_GATE_PENDING`. Preserve the specific
+observed live and external states below. Q11 notes are advisory by default.
+Only a report explicitly required by the workflow enters D8 as mandatory.
+
 ## Default local verification
 
 Unless a Three-Amigos decision classifies a live or external check as
