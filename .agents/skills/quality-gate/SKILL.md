@@ -13,8 +13,9 @@ Identifies and executes the repository quality gate without weakening existing v
 2. Inspect Python tooling files.
 3. Identify the correct quality-gate script.
 4. Identify test, lint, typecheck, architecture, and validation commands.
-5. Execute commands in the host-appropriate shell environment: use WSL on Windows hosts and native shell access on Linux hosts.
-6. Stop and report if WSL is unavailable on Windows or cannot access the worktree.
+5. Apply [Execution context](../../../AGENTS.md#execution-context) to each check.
+6. Block and report any unavailable required target. Keep the native Linux
+   gate separate from Windows PowerShell, guest checks and hosted CI.
 7. For workflow execution, evaluate quality gates per workflow branch and per
    worktree; do not reuse evidence from another parallel workflow.
 8. Keep test output and evidence files separate per workflow worktree unless
