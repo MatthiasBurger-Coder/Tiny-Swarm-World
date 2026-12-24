@@ -275,6 +275,43 @@ Use the named gaps to request fresh evidence. An earlier guest result
 cannot be replaced by hosted CI. Preserve links to valid rows for diagnosis.
 #389 owns product run bundles and #319 owns release acceptance.
 
+## Failed verification recovery
+
+[Issue #611](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/611)
+uses [the recovery router](../../../../.agents/orchestrator/recovery.py).
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| AC-14-1 | Preserve symptoms, evidence, confidence, defect, regression and owner | Reproduced contract test |
+| AC-14-2 | Invalidate qualification on change and require a fresh plan | Replacement revision test |
+| Routing | Distinguish product, installation, infrastructure, consent and stale results | Routing and hold tests |
+| Bounds | Carry retry history across calls and cap attempts at three | Retry exhaustion test |
+| Integration | Use local RCA, review and Typed Error Router decisions | Linked PR records native checks, candidate and live exclusions |
+
+Apply [Typed Error Router](../../../../.agents/skills/workflow-executor/SKILL.md#typed-error-router)
+and [root cause analysis](../../../../.agents/skills/root-cause-analysis/SKILL.md)
+to the failed row. Record the observed symptom separately from any causal
+hypothesis. Use the pinned diagnostic route read-only and preserve independent
+counter-evidence. Capture defect link and regression example for a product
+failure. #576 owns product diagnostics and #574 installation recovery.
+Stale evidence requires fresh observations. Missing consent stops dispatch.
+Infrastructure prerequisites belong to Senior DevOps.
+
+Save the sanitized `Recovery` record with the issue evidence, including
+the failed job link, original command, confidence, assigned owner, action
+and every attempted run ID. Continue the same record across restarts.
+Before a retry verify authorization and reconcile outstanding effects.
+Append the next attempt before dispatch. Stop after three and escalate.
+Do not reset the count on another failure of the same operation.
+
+On a candidate change revoke qualification immediately. Repeat impact
+classification, select the [scoped review](shared-capabilities.md#review-selection)
+and call `replan` with the updated complete matrix. Submit all pending
+rows under a new run ID. Preserve each required row ID, criterion,
+scenario, target and source. Route any proposed removal back to scope review. Keep old results for diagnosis only. Gate owners
+must still authorize each action. Never automatically open a defect,
+install software or invoke repair from triage.
+
 ## Default local verification
 
 Unless a Three-Amigos decision classifies a live or external check as

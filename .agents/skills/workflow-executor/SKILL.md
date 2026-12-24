@@ -399,6 +399,10 @@ when container readiness is affected.
 
 ## Typed Error Router
 
+For failed mandatory observations use [verification recovery](../../../documentation/handbook/05-development/process/verification-state-policy.md#failed-verification-recovery)
+before retry or correction. Persist the decision with the original evidence
+and invalidate all prior qualification on a replacement candidate.
+
 When a slice quality gate or validation step fails, classify the failure before
 starting any retry or targeted fix:
 
