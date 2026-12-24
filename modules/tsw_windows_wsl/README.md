@@ -40,7 +40,7 @@ $target = @{
 | `-PreviewLinux` | Preview Linux prerequisites in the running, staged guest with the reviewed binding. |
 | `-PrepareLinux` | Run Linux preparation with its own approvals. Review the preview first. |
 | `-Install` | Require diagnosis, Linux preflight, installer preview and explicit confirmation before WSL setup. |
-| `-Diagnose` | Inspect the session, check that the distribution is running, compare checkouts and invoke the existing guest `--check`. |
+| `-Diagnose` | Inspect Windows, WSL, bridge, Linux recovery and eligible HTTPS routes. Add `-SanitizedReport` for [JSON and troubleshooting](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md#read-only-diagnosis). |
 | `-Resume` | Validate the original handoff and read the Linux creation journal and manifest. A committed installation returns without replay. |
 | `-Update` | [Identify Beta-1 snapshots](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md#identify-the-beta-1-development-revision) on refusal. Only the [historical 0.4.0 to 0.5.0 pair](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md#historical-prepared-git-transition) supports preview. Other pairs exit 3. |
 | `-Repair` | Show the original pending setup or completion action. Type `recover` to approve the displayed action. |
@@ -65,7 +65,8 @@ distribution. It verifies the Windows Git root before reading the revision.
 One guest invocation checks identity, checkout and Python package paths,
 then runs `--check` only if all three checks succeed. The wrapper requires
 exit 0, empty stdout and one successful WSL2 bridge event on stderr
-matching the current request ID.
+matching the current request ID. Diagnosis carries this event inside
+the guest snapshot and validates it before probing HTTPS.
 After 120 seconds it stops waiting and closes the local client without
 terminating the distribution. Check for an outstanding guest process before
 retrying. This does not qualify a

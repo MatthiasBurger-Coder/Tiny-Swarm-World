@@ -1,3 +1,5 @@
+. "$PSScriptRoot/diagnostics.ps1"
+
 # Labels describe requested commits only. Never echo arbitrary argument values.
 function Get-TswUpdateLabel([string]$Revision, [string]$Source, [string]$Target) {
     $ordinal = [StringComparer]::Ordinal
@@ -30,6 +32,9 @@ function New-TswSetupPlan {
         return @{ Code = 2; Message = 'Select exactly one setup mode.' }
     }
     $mode = $modes[0]
+    if ($Options['SanitizedReport'] -and $mode -ne 'Diagnose') {
+        return @{ Code = 2; Message = 'Use -SanitizedReport with -Diagnose.' }
+    }
     if ($mode -ne 'Update' -and ($Options['SourceRevision'] -or $Options['TargetRevision'] -or
         $Options['InstallationRepository'] -or $Options['AdoptionManifest'] -or $Options['RecoverUpdate'] -or
         $Options['ApplyUpdate'] -or $Options['InfrastructureRoot'] -or $Options['ApproveRelayInspection'])) {
@@ -102,6 +107,7 @@ function New-TswSetupPlan {
     return @{
         Code = 0
         Mode = $mode
+        SanitizedReport = [bool]$Options['SanitizedReport']
         Distro = $Options.Distro
         LinuxUser = $Options.LinuxUser
         Repository = $Options.Repository
@@ -194,6 +200,8 @@ function Invoke-TswSetupPlan {
         return @{ Code = 2; Message = 'Invalid plan.' }
     }
 
+    if ($Plan.Mode -eq 'Diagnose') { return Invoke-TswDiagnosis $Plan $Adapters }
+
     $stage = 'Windows checkout'
     try {
         $revision = & $Adapters.Revision
@@ -205,15 +213,12 @@ function Invoke-TswSetupPlan {
             $stage = 'Update session'
             $snapshot = Read-TswUpdateSnapshot $Plan $Adapters
             $checks = @('Running', 'Verify')
-        } elseif ($Plan.Mode -in 'Diagnose', 'Install', 'Resume', 'Repair') {
+        } elseif ($Plan.Mode -in 'Install', 'Resume', 'Repair') {
             $checks = @('Session', 'Running', 'Verify')
         }
         foreach ($stage in $checks) {
             $ok = & $Adapters[$stage] $Plan $revision
             if ($ok -isnot [bool] -or !$ok) { throw 'blocked' }
-        }
-        if ($Plan.Mode -eq 'Diagnose') {
-            return @{ Code = 0; Message = "WSL2 host and bridge verified at $revision." }
         }
         $stage = $Plan.Mode
         if ($stage -eq 'Update') {

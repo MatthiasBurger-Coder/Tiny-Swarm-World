@@ -96,8 +96,25 @@ Describe 'WSL setup contracts' {
         $fake = @{
             StateRoot = { $stateRoot }
             Registration = { "test-id" }
-            Facts = { $calls.Add('Facts'); throw 'unexpected inventory' }
-            Baseline = { $calls.Add('Baseline'); throw 'unexpected baseline' }
+            Facts = { @{
+                Workstation=$true; Build=22631; Architecture='X64'; Virtualization=$true
+                Features=@{VirtualMachinePlatform=$true; 'Microsoft-Windows-Subsystem-Linux'=$true}
+                PendingRestart=$false; WslVersion='2.5.1'; Administrator=$false; OccupiedTcpPorts=@(443)
+                CpuThreads=8; MemoryBytes=16GB; FreeDiskBytes=150GB
+            } }
+            Baseline = { Get-TswClassicBaseline }
+            Bridge = { @{Status='mapped'; Address='192.0.2.1'} }
+            Access = { 'ready' }
+            GuestReport = { param($target,$pin,$id)
+                $calls.Add('GuestReport')
+                if ($pin -cne ('a' * 40) -or $target.Distro -cne 'Test-Guest') { throw 'pin' }
+                @{
+                    check_id=$id; memory=8GB; threads=4; free=100GB; ubuntu='24.04'; python='3.12.3'
+                    address='192.0.2.1'; systemd=$true; incus=$true; recovery='committed'; nodes='running'
+                    log='password=log-secret'; environment=$env:TSW_TEST_SECRET
+                    event='{"check_id":"ID","operation":"verify","status":"SUCCESS","environment":"wsl2","reason":"bridge_verified"}'.Replace('ID',$id)
+                } | ConvertTo-Json -Compress
+            }
             Revision = { $calls.Add('Revision'); 'a' * 40 }
             Session = { $calls.Add('Session'); $true }
             UpdateSnapshot = { $calls.Add('Snapshot'); 'A' * 64 }
@@ -403,7 +420,92 @@ Describe 'WSL setup contracts' {
     It 'passes the same pin and explicit identity through ordered checks' {
         $options.Diagnose = $true
         (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 0
-        ($calls -join '/') | Should -Be 'Revision/Session/Running/Verify'
+        ($calls -join '/') | Should -Be 'Revision/Running/Session/GuestReport'
+    }
+
+    It 'rejects reporting outside diagnosis' {
+        $options.DryRun = $options.SanitizedReport = $true
+        (New-TswSetupPlan $options).Code | Should -Be 2
+    }
+
+    It 'sanitizes both outputs and never dispatches repairs' {
+        $options.Diagnose = $true
+        $options.Repository = '/home/operator/argument-secret'
+        $fake.Linux = { $calls.Add('repair'); throw 'repair' }
+        $old = $env:TSW_TEST_SECRET
+        try {
+            $env:TSW_TEST_SECRET = 'environment-secret'
+            foreach ($json in $true,$false) {
+                $options.SanitizedReport = $json
+                foreach ($fault in 'missing','conflict','stale mapping','permission','certificate','warmup','healthy') {
+                    $adapters = $fake.Clone()
+                    if ($fault -in 'missing','conflict') { $adapters.Bridge = { @{Status=$fault} } }
+                    if ($fault -eq 'stale mapping') { $adapters.Bridge = { @{Status='mapped';Address='192.0.2.2'} } }
+                    if ($fault -eq 'permission') { $adapters.StateRoot = { throw [UnauthorizedAccessException]::new('permission-secret') } }
+                    if ($fault -in 'certificate','warmup') { $adapters.Access = { $fault } }
+                    $result = Invoke-TswSetupPlan (New-TswSetupPlan $options) $adapters
+                    $result.Code | Should -Be ([int]($fault -ne 'healthy'))
+                    $result.ContainsKey('Report') | Should -Be $json
+                    $text = $result | ConvertTo-Json -Depth 8
+                    $text | Should -Not -Match 'secret|192\.0\.2'
+                    if ($fault -ne 'healthy') { $text | Should -Match $fault }
+                }
+            }
+        } finally { $env:TSW_TEST_SECRET = $old }
+        $calls | Should -Not -Contain 'repair'
+    }
+
+    It 'classifies an occupied HTTPS port without a matching proxy' {
+        $listener = [Net.IPEndPoint]::new([Net.IPAddress]::Loopback,443)
+        (Resolve-TswBridgeRoute @() @() @($listener)).Status | Should -Be 'conflict'
+        (Resolve-TswBridgeRoute @() @() @()).Status | Should -Be 'missing'
+        (Resolve-TswBridgeRoute @(@{State='Running'}) @('127.0.0.1 443 192.0.2.1 443') @($listener)).Address |
+            Should -Be '192.0.2.1'
+    }
+
+    It 'rejects ambiguous admission before guest dispatch' {
+        $options.Diagnose = $true
+        foreach ($stage in 'Running','Session') {
+            $bad = $fake.Clone()
+            $bad[$stage] = { 'False' }
+            (Invoke-TswSetupPlan (New-TswSetupPlan $options) $bad).Code | Should -Be 1
+        }
+        $calls | Should -Not -Contain 'GuestReport'
+    }
+
+    It 'separates adapter failure, guest network loss and blocked recovery' {
+        $options.Diagnose = $true
+        $original = $fake.GuestReport
+        $fake.Access = { $calls.Add('access'); 'ready' }
+        $fake.GuestReport = { param($target,$pin,$id)
+            $snapshot = (& $original $target $pin $id) | ConvertFrom-Json
+            switch ($fault) {
+                'adapter' { $snapshot.event = 'token=secret' }
+                'network' { $snapshot.address = '' }
+                'recovery blocked' { $snapshot.recovery = 'blocked'; $snapshot.nodes = 'unchecked' }
+                'preparation' { $snapshot.check_id = @($id) }
+            }
+            $snapshot | ConvertTo-Json -Compress
+        }
+        foreach ($fault in 'adapter','network','recovery blocked','preparation') {
+            $result = Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake
+            $result.Code | Should -Be 1
+            $result.Message | Should -Match $fault
+            $result.Message | Should -Not -Match 'secret|stale mapping'
+        }
+        $calls | Should -Not -Contain 'access'
+    }
+
+    It 'leaves stale handoff bytes untouched' {
+        $options.Diagnose = $true
+        $null = New-Item -ItemType Directory $stateRoot
+        $path = Join-Path $stateRoot 'Test-Guest.install.json'
+        [IO.File]::WriteAllText($path,'stale-secret')
+        $result = Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake
+        $result.Code | Should -Be 1
+        $result.Message | Should -Match 'stale install checkpoint'
+        $result.Message | Should -Not -Match 'secret'
+        [IO.File]::ReadAllText($path) | Should -BeExactly 'stale-secret'
     }
 
     It 'checks the pinned guest checkout and bridge in one invocation' {
@@ -514,7 +616,7 @@ Describe 'WSL setup contracts' {
 
     It 'stops at the first failed adapter and redacts errors' {
         $options.Diagnose = $true
-        foreach ($name in 'Revision', 'Session', 'Running', 'Verify') {
+        foreach ($name in 'Revision', 'Session', 'Running', 'GuestReport') {
             $calls.Clear()
             $broken = $fake.Clone()
             $broken[$name] = { $calls.Add('failure'); throw 'private detail' }
@@ -533,6 +635,7 @@ Describe 'WSL setup contracts' {
             (Invoke-TswSetupPlan (New-TswSetupPlan $options) $broken).Code | Should -Be 1
         }
         $calls | Should -Not -Contain 'Verify'
+        $calls | Should -Not -Contain 'GuestReport'
     }
 }
 

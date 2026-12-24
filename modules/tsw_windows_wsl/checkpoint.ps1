@@ -27,6 +27,13 @@ function Write-TswCheckpoint($Path, $Content, [bool]$Replace) {
     } finally { [IO.File]::Delete($temp) }
 }
 
+function Get-TswCheckpointRecord($Plan, $Revision, $Id, $Stage) {
+    return [ordered]@{
+        Version = 1; Distro = $Plan.Distro; Registration = $Id; LinuxUser = $Plan.LinuxUser
+        Repository = $Plan.Repository; Revision = $Revision; Stage = $Stage; Phase = 'started'
+    }
+}
+
 function Invoke-TswHandoff($Plan, $Adapters, $Revision) {
     $root = & $Adapters.StateRoot
     $lock = Open-TswSetupLock $root
@@ -35,10 +42,7 @@ function Invoke-TswHandoff($Plan, $Adapters, $Revision) {
         if (!$id) { throw 'Unknown registration' }
         $stage = if ($Plan.Mode -eq 'PrepareLinux') { 'prepare' } else { 'install' }
         $path = Join-Path $root "$($Plan.Distro).$stage.json"
-        $record = [ordered]@{
-            Version = 1; Distro = $Plan.Distro; Registration = $id; LinuxUser = $Plan.LinuxUser
-            Repository = $Plan.Repository; Revision = $Revision; Stage = $stage; Phase = 'started'
-        }
+        $record = Get-TswCheckpointRecord $Plan $Revision $id $stage
         $started = ConvertTo-Json $record -Compress
         $record.Phase = 'returned'
         $returned = ConvertTo-Json $record -Compress
