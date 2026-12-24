@@ -18,6 +18,7 @@ param(
     [string]$UbuntuImage,
     [string]$UbuntuSha256,
     [switch]$Diagnose,
+    [switch]$SanitizedReport,
     [switch]$Resume,
     [switch]$Update,
     [string]$SourceRevision,
@@ -43,7 +44,7 @@ $moduleRoot = Join-Path $PSScriptRoot 'modules/tsw_windows_wsl'
 . "$moduleRoot/provision.ps1"
 $plan = New-TswSetupPlan @{
     Distro = $Distro; LinuxUser = $LinuxUser; Repository = $Repository
-    Preflight = $Preflight
+    Preflight = $Preflight; SanitizedReport = $SanitizedReport
     SourceRevision = $SourceRevision; TargetRevision = $TargetRevision
     InstallationRepository = $InstallationRepository; AdoptionManifest = $AdoptionManifest
     InfrastructureRoot = $InfrastructureRoot

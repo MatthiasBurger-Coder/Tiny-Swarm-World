@@ -28,6 +28,36 @@ step runs a privileged helper from that checkout. Its systemd services
 persist across guest restarts. The Windows check invokes the selected
 guest after checking that it is running. Keep it active throughout.
 
+### Read-only diagnosis
+
+From a clean Windows checkout, use the same reviewed revision in the running guest.
+
+```powershell
+./setup_wsl.ps1 -Diagnose -Distro TSW-Ubuntu -LinuxUser tswoperator -Repository /home/tswoperator/tsw -SanitizedReport
+```
+
+Omit `-SanitizedReport` for text. JSON goes to stdout. Neither format
+includes operator names, addresses, paths, command output or logs.
+Distribution identity is reported as a match against the selected WSL2
+registration. Keep the distribution running through dispatch. Windows
+can restart it if it stops between the final inventory and guest entry.
+
+| Finding | Next check |
+|---|---|
+| WSL unavailable | Check the selected registration in `wsl.exe --list --verbose`. Diagnosis skips guest dispatch. |
+| Missing or inactive bridge, conflict, stale mapping | Check bridge installation, listener ownership and the loopback 443 destination against guest eth0. |
+| Preparation or stale checkpoint | Compare checkout, registration and permissions. Preserve the journal and review the interrupted stage. |
+| Recovery blocked or node startup | Review the original creation intent, Incus service and existing node identities. Diagnosis never resumes them. |
+| Certificate or TLS | Check the chain and revocation in section 5 before changing trust. |
+| Warmup | HTTP 502, 503 or 504 can indicate startup. Repeat once ready and investigate persistent failures in section 3. |
+
+Empty access results mean checks were skipped. HTTPS requires verified
+bridge evidence and committed Linux state. If the ordinary account cannot
+inspect the Incus socket, node health remains unverified. The wrapper can
+still check public routes without elevation. A successful
+diagnosis on a prepared guest without an installation covers preparation
+only. This snapshot cannot authorize recovery or qualify authenticated access.
+
 ## Staged installation draft
 
 Experimental [#573](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/573)
@@ -827,8 +857,10 @@ executing the old helper. The guest checks the management revision and
 compares the link's creation journal hash before and after the preview.
 Stop if task ownership, the journal check or relay inspection fails.
 
-Use the `-Update` options below with the full `17807468` source revision
-from the table and the reviewed target commit. Keep
+For a reviewed successor preview, pass `-Update`, `-Distro`, `-LinuxUser`,
+`-Repository` (management checkout) and `-InstallationRepository` (source).
+Set `-SourceRevision` to the full `17807468` revision from the table
+and `-TargetRevision` to the reviewed target commit. Include
 `-ApproveRelayInspection` and supply the protected `-InfrastructureRoot`
 when applicable. Omit adoption, recovery and apply options. Windows
 checks the exact pair before host inspection. The guest independently
@@ -837,12 +869,26 @@ original schema 2 installation and requests only `--preview --json`.
 The guest rejects missing or ambiguous release mappings. No task,
 checkout or installation is switched by this preview.
 
+### WSL-10 live acceptance and handoff
+
+For [#575](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/575)
+and [#577](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/577),
+record the management commit, exact source and target commits, preparation
+path and reviewed release decision. A schema 2 successor with activation
+and recovery support is still required for live acceptance.
+
+Check that unknown and unapproved targets exit with code 3 before host
+inspection. Once an executable transition is approved, compare a normal
+upgrade and an interrupted upgrade on separate equivalent installations.
+Resume from the Linux journal and require a verified `no_op` on repeat.
+Compare data markers, private overrides, service selection, authenticated
+Windows logins, relay ownership and the single owner task before and after
+each scenario. Record skipped checks and manual interventions separately.
+
 ### Historical prepared-Git transition
 
-[WSL-10](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/575)
-uses the [published prepared-Git transition](../../03-user-guide/user_guide/product-upgrades.md#historical-rc-5-transition).
-This is the candidate for [#577](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/577).
-Windows qualification remains open. Both releases report package version
+The [historical release pair](../../03-user-guide/user_guide/product-upgrades.md#historical-rc-5-transition)
+is outside the WSL-10 live test matrix. Both releases report package version
 `0.2.0`. Use the full commits below. A recent experimental installation,
 a session link, and native-only RC-6 releases are ineligible.
 
@@ -907,25 +953,6 @@ Omit this argument for recovery and repeat so Linux uses its private binding.
 Review the current manifest, pinned pair,
 selection and migration impact. With live authorization, add `-ApplyUpdate`.
 This previews again before Linux asks for confirmation.
-
-### Upgrade acceptance and recovery
-
-1. Record the management commit, both release commits, prepared-Git path,
-   task principal and count, unit hashes and relay ownership. Capture selected
-   services, override fingerprints, persistent data markers and successful
-   authenticated Windows logins. Retain only sanitized results.
-2. Reverse the pair and use an unknown commit separately. Expect exit 3
-   before any host call. Check unchanged registrations and journal.
-3. On an isolated authorized fixture complete the upgrade. On a separate
-   equivalent fixture interrupt during staging after Linux records its journal.
-   Preserve the original checkout and private state. Inspect
-   `./setup_wsl.ps1 @upgrade -RecoverUpdate`, then use the same command with
-   `-ApplyUpdate` after approval. Omit adoption for recovery and repeat.
-4. Repeat `./setup_wsl.ps1 @upgrade -ApplyUpdate` on each completed fixture.
-   Require fresh verification and `no_op`. Compare step 1 after completion,
-   recovery and repeat. Require unchanged data, admitted overrides, selection,
-   working logins, one owned relay and no added session task. Report any
-   manual repair separately.
 
 The Linux journal at `.tiny-swarm-world/installation/product-upgrade.json`
 owns recovery. Preserve the staged environment, active pointer and original

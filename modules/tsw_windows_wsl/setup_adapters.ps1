@@ -174,6 +174,9 @@ if [ "$5" = PreviewLinux ] || [ "$5" = PrepareLinux ]; then
     exec /usr/bin/python3 -B -S -m modules.tsw_windows_wsl.stages "$5" "$4"
 fi
 python=.tiny-swarm-world/install-venv/bin/python
+if [ "$5" = Diagnose ]; then
+    exec "$python" -B -m modules.tsw_windows_wsl.diagnostics "$4" "$6"
+fi
 if [ "$5" = Update ]; then
     export TSW_WSL_MANAGEMENT_REVISION="$4"
     shift 6
@@ -264,6 +267,13 @@ function Invoke-TswLinuxStage($Target, $Revision) {
 
 function New-TswSetupAdapters {
     return @{
+        Bridge = { Get-TswBridgeRoute }
+        GuestReport = { param($target, $pin, $id)
+            $arguments = Get-TswGuestArguments $target $pin Diagnose $id
+            if (!(Test-TswRunningGuest $target)) { throw 'Stopped' }
+            Invoke-TswGuestProcess -Arguments $arguments
+        }
+        Access = { param($service) Get-TswAccessStatus $service }
         Baseline = { Get-TswClassicBaseline }
         Facts = { Get-TswWindowsFacts }
         Enable = { param($feature) Enable-TswFeature $feature }
