@@ -5,7 +5,7 @@
     "root-cause-analysis": "diagnosis",
     "rca-three-amigos-resolution": "review",
     "execution-profile-router": "intake",
-    "workflow-executor": "transitions",
+    "workflow-executor": "workflow-start",
     "requirement-engineering": "requirements",
     "quality-gate": "verification",
     "git-branch-strategy": "start",
@@ -16,6 +16,10 @@
     "github-sub-issues": "issue"
   },
   "routes": {
+    "workflow-start": {
+      "files": [],
+      "requires": ["transitions", "review", "trace", "finish"]
+    },
     "intake": {
       "files": [
         "workflows/ai-assisted-software-lifecycle/references/intake.md"

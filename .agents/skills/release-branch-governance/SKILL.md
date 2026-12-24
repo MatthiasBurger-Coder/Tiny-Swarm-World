@@ -25,6 +25,12 @@ This skill governs release readiness. It does not stage, commit, push or merge b
 
 Release & Branch Governance may block workflow branch readiness, commit, push or release readiness when branch context, changed-file ownership, quality evidence or commit message content is incomplete.
 
+## Task delivery
+
+Apply [Git delivery reconciliation](../../../documentation/handbook/05-development/process/verification-state-policy.md#git-delivery-reconciliation).
+Bind permissions separately for each effect and retain the checkpoint outside
+the worktree. The Git operator remains responsible for effects and readback.
+
 ## D8 And Q11 Boundary
 
 `D8` is the synchronous gate for commit, push and release readiness. Failed

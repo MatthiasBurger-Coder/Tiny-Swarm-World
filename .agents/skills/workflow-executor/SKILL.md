@@ -29,6 +29,15 @@ workflow execute
 
 or otherwise asks Codex to execute the active workflow through the configured subagent workflow.
 
+## Pinned startup
+
+After local routing, before any workflow step, run
+`python3 -B .agents/capabilities/resolver.py workflow-executor` from the root.
+Follow [source and recovery rules](../../../documentation/handbook/05-development/process/shared-capabilities.md#workflow-start).
+Require successful activation and record the emitted full revision in the
+workflow handoff before proceeding. On failure stop the workflow and retain
+local gates. A previous selection cannot authorize this attempt.
+
 ## Required Inputs
 
 Read these files before implementation:
@@ -111,6 +120,13 @@ continuing.
 
 Do not rely on workflow notes or execution summaries as proof that the branch
 exists.
+
+## Coordinated candidate verification
+
+After S3D planning and required reviews, freeze the reviewed candidate
+and use [coordinated runs](../../../documentation/handbook/05-development/process/verification-state-policy.md#coordinated-runs).
+Require a complete result for every planned job. Stop on busy targets,
+missing observations or unresolved effects. Preserve run IDs on handoff.
 
 ## S3D Execution Orchestrator
 
@@ -382,6 +398,10 @@ Frontend Developer, Senior UX Designer, and Senior DevOps with `devops-docker`
 when container readiness is affected.
 
 ## Typed Error Router
+
+For failed mandatory observations use [verification recovery](../../../documentation/handbook/05-development/process/verification-state-policy.md#failed-verification-recovery)
+before retry or correction. Persist the decision with the original evidence
+and invalidate all prior qualification on a replacement candidate.
 
 When a slice quality gate or validation step fails, classify the failure before
 starting any retry or targeted fix:

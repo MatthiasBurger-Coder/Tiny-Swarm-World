@@ -47,6 +47,36 @@ Rules:
 - Implementation may not start before the matrix exists.
 - Requirement IDs must be stable for the branch or workflow slice.
 
+## Cross-platform trace
+
+[Issue #605](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/605)
+uses the pinned [Living Test Matrix](https://github.com/MatthiasBurger-Coder/ai-capabilities/blob/c01fc2823abf70a2cbb06378f57b0131f22a0e42/workflows/requirements-to-evidence/templates/test-matrix-template.md)
+and [local planner](../../../../.agents/orchestrator/trace_matrix.py).
+
+| Requirement | Implementation | Native evidence |
+| --- | --- | --- |
+| AC-08-1 | Join a revisioned criterion to one row per scenario and target | Two-host recovery test |
+| AC-08-2 | Reject incomplete coverage and name the criterion and missing target | Empty and partial matrix tests |
+| Durable handoff | Store the scoped matrix outside disposable worktrees | Persistence and containment tests |
+| Integration | Authoring and completion gates consume the same trace | Linked PR records review, revision, test commands and excluded live checks |
+
+Resolve the pinned `trace` route. Record criterion revisions and the
+reviewed scenario and context scope from the impact matrix before designing
+checks. For each required observation link the command, expected result,
+owner and durable evidence locator. Use sanitized templates, never credentials
+or raw machine identifiers. Retain the risk, rationale, prerequisites and
+applicable thresholds with the owning requirement.
+
+Call `Plan.uncovered()` before readiness. Report each missing criterion,
+revision, scenario and target to the owner. Block on any gap or invalid row.
+Save the plan including gaps with `Plan.handoff(directory, worktree)` in
+the primary checkout's `.tiny-swarm/evidence/issue-<number>/`, passing the
+disposable checkout as the second argument. Keep the six files below there
+as well. Preserve prior execution records separately when updating the plan.
+A planned evidence reference alone cannot satisfy completion. Validate the
+actual observation against the row and candidate at audit time, retaining
+execution, claim and acceptance as distinct decisions.
+
 ## Definition of Done
 
 An issue, workflow slice or skill task may be marked `DONE` only when:

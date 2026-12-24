@@ -74,6 +74,15 @@ Required action:
 - CI workflow files when pipeline behavior is changed.
 - Routing, process, skill and role files when governance impact is possible.
 
+## Required contexts
+
+For platform changes, supply every changed path and reviewed acceptance
+criterion to [classify](../../orchestrator/impact.py). Follow the
+[impact matrix](../../../documentation/handbook/05-development/process/verification-state-policy.md#cross-platform-impact).
+Return each target, mandatory checks, reason including any exclusion,
+live applicability and review requests alongside the quality level.
+Stop on unresolved review before dispatch or exclusion.
+
 ## Outputs
 
 Return:

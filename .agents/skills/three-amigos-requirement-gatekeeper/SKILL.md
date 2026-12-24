@@ -83,6 +83,14 @@ Load these files only when needed:
 - `templates/slice-template.md` when drafting slice boundaries.
 - `templates/acceptance-template.md` when acceptance criteria are missing or incomplete.
 
+## Choose one review
+
+Apply the pinned [review selection](../../../documentation/handbook/05-development/process/shared-capabilities.md#review-selection)
+before the local gate. Use the same scoped record for all four mandatory
+roles below and add the key-user for cross-platform, material or high-risk
+decisions. Preserve conditional console review and independent completion
+audit. Missing findings block the affected decision.
+
 ## Four-Role Three Amigos Review
 
 Run the review through four mandatory roles:

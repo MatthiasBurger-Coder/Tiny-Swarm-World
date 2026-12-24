@@ -36,7 +36,7 @@ explicit task changes the product scope.
 
 - Keep native Linux as the reference runtime. Isolate experimental Windows
   bootstrap work in `modules/tsw_windows_wsl`. Windows qualification remains separate.
-- For authorized agent-run tests and quality gates, use the designated native
+- For authorized Linux tests and quality gates, use the designated native
   Linux test host. At the start of each session, verify native Linux and check
   the operator-enrolled local identity at
   `~/.config/tiny-swarm-world/test-host-id`. This owner-only regular file (mode
@@ -71,10 +71,28 @@ explicit task changes the product scope.
   fresh installation before testing. Keep state between steps of a single
   repeat, recovery or upgrade scenario. Record reset, deployment and test
   results separately.
-- Use Linux Python;
-- Use POSIX paths and shell commands in examples, scripts, tests, and docs.
 - Do not introduce external static-analysis CI configuration unless explicitly
   requested.
+
+### Execution context
+
+Select each check by the behavior under test before choosing a shell.
+Use [QUALITY.md](QUALITY.md) for gate commands and the
+[verification policy](documentation/handbook/05-development/process/verification-state-policy.md)
+for applicability, consent and evidence states.
+
+| Target | Required execution context | Missing prerequisite |
+| --- | --- | --- |
+| Native Linux baseline and Python quality gate | Verified native Linux test host above, Linux Python and POSIX shell | Block native verification even when WSL2 or hosted CI is available |
+| Windows host behavior, including PowerShell wrappers, Pester and distribution registration | Native PowerShell on the designated Windows host | Block the Windows check if the host or its identity cannot be verified |
+| Linux behavior inside WSL2 | Linux shell inside the selected named guest on its verified Windows parent | Block guest verification if the binding is unknown. Never select the default distribution implicitly |
+
+Apply POSIX paths and commands to Linux scripts, examples, tests and docs,
+including guest-side commands. Use PowerShell syntax for Windows host work.
+A Git client or SSH launcher running in WSL cannot establish the target
+identity. Keep evidence separate for each context and reviewed revision.
+For mixed work select every applicable context. Escalate ambiguous targets
+before excluding a check. Routing grants no permission to mutate a host.
 
 ## Repository Map
 
@@ -167,8 +185,8 @@ inspection.
 - Do not start agent-run tests or quality gates during ongoing development.
   Run them when creating a pull request or when the user explicitly requests
   verification.
-- Run authorized tests and quality gates on the designated Linux test host
-  verified under Operating Assumptions, from its verified repository root.
+- Follow [Execution context](#execution-context) for authorized checks.
+  Run the Linux gate from the verified repository root on the enrolled host.
 - Preferred quality gate from the repository root:
   `python3 modules/tsw_core/tools/linux/quality_gate.py quality`
 - When verification is authorized, run the nearest relevant sub-gate first:
@@ -204,8 +222,8 @@ Selenium, or SonarQube success without executed evidence.
 - Keep one canonical source per topic. Architecture lives under
   `documentation/handbook/02-architecture/`; audit registers live under
   `documentation/handbook/06-quality-security/audit/`.
-- Keep documentation aligned with the Linuxonly operating model.
-- Prefer forward-slash paths in documentation and examples.
+- Preserve the native Linux baseline and label Windows host and WSL2 examples.
+- Use forward slashes for repository links.
 - Update the relevant file under `documentation/` when a behavior, workflow, or
   deployment step changes.
 - Keep README instructions concise and operational.

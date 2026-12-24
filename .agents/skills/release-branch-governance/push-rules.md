@@ -55,6 +55,10 @@ There are four separate publication modes:
      explicitly confirms a workflow-documentation-only PR merge after the
      workflow-create guard is reported.
 
+For issue delivery follow [Git delivery reconciliation](../../../documentation/handbook/05-development/process/verification-state-policy.md#git-delivery-reconciliation).
+Resolve the locked `finish` and `cleanup` routes. A queue acknowledgement
+does not satisfy merge verification. Require distinct closure authority.
+
 ## Parallel Workflow Publication
 
 Parallel workflow publication handles one PR per workflow worktree. Each PR

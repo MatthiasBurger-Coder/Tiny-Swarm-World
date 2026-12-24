@@ -117,11 +117,18 @@ verification-state policy. Missing consent, unavailable prerequisites, skipped
 browser checks, missing evidence, and inaccessible SonarQube results are
 non-success states; they must not be reported as verified or green.
 
+## D8 transitions
+
+Apply the [stage decisions](documentation/handbook/05-development/process/verification-state-policy.md#stage-decisions)
+before commit, checkpoint, candidate qualification and merge. Require
+evidence for every gate due at that transition. A checkpoint does not
+require later PR results. Keep Q11 advisory unless explicitly promoted
+to a mandatory reporting requirement.
+
 ## Failure Policy
 
-- Failed required gates block commit and push.
-- Missing required gate evidence blocks commit and push unless the skip is
-  explicitly documented and justified.
+- Failed or missing required checks block their assigned transition and
+  subsequent transitions. Document permitted exclusions before evaluation.
 - Do not lower thresholds, remove architecture rules, or weaken tests to make a
   gate pass.
 - Report exact commands, results, and remaining blockers.

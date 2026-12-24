@@ -2,6 +2,14 @@
 
 Use these rules to select roles for a slice. Prefer the smallest set that covers the actual files and risks.
 
+## Target selection
+
+Apply [Execution context](../../AGENTS.md#execution-context) before assigning
+checks. Record the target, shell, reason and any blocked prerequisite for
+each check. A Windows wrapper selects host PowerShell even when the wrapper
+launches a guest command. Assess the guest operation separately. Never
+credit guest evidence to the native Linux gate.
+
 ## Role Routing
 
 ## Exact Command Routing

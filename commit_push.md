@@ -44,8 +44,11 @@ Perform these steps before quality-gate or commit work:
 
 ## Phase 2 - Quality Gate First
 
-If `quality_gate.py` exists, run it before doing any commit work. If it does
-not exist, report that explicitly and do not pretend there is a quality gate.
+Apply [D8 stage decisions](documentation/handbook/05-development/process/verification-state-policy.md#stage-decisions).
+The `cc` shortcut requests a commit and branch push. Confirm separate
+verification authority under AGENTS.md before running the required local
+gate. If authority or the gate is missing, record the blocker and stop
+before committing. Leave PR checks and merge to their authorized stages.
 
 Use the correct interpreter and project root based on the repository structure.
 If the repository defines a preferred virtual environment, runner, or command
