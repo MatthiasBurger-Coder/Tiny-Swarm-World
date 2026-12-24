@@ -1,5 +1,9 @@
 # Skill Audit Prompt
 
+Use the [workflow owners](../../documentation/handbook/05-development/process/skills/audit/owner-map.md#engineering-workflow)
+and [Windows verification](../../documentation/handbook/05-development/process/verification-state-policy.md#native-windows-execution)
+when classifying host and guest evidence. Run `python3 -B .agents/orchestrator/documentation_audit.py` and report each failing path before sign-off.
+
 Use for auditing skill compatibility before workflow authoring or execution.
 
 Use for `skills update` before changing skills, agents, roles, prompts, Codex agent definitions, routing rules, organigramm, skill registry or process documentation.

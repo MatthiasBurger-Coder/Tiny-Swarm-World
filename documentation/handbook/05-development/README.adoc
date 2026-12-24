@@ -23,6 +23,12 @@ discovery paths. Component-local instructions are reached through
 link:{handbook-root}handbook/05-development/manuals/tools-layout.md[the repository and tool layout]
 and the source tree; their canonical procedures stay beside the component.
 
+For cross-platform work, start with the
+link:{handbook-root}handbook/05-development/process/skills/audit/owner-map.md#engineering-workflow[rule and implementation index].
+Follow the link:https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/wiki[engineering guide] for the shared references
+and link:{handbook-root}handbook/05-development/process/verification-state-policy.md#native-windows-execution[Windows verification]
+for the native host procedure.
+
 == Source catalogue
 
 Each source below has this part as its primary handbook assignment.
@@ -45,6 +51,7 @@ Cross-references from other parts do not change that ownership.
 * link:{handbook-root}handbook/05-development/process/performance-evidence-contract.md[performance-evidence-contract.md]
 * link:{handbook-root}handbook/05-development/process/skill-agent-creation.md[skill-agent-creation.md]
 * link:{handbook-root}handbook/05-development/process/skills-update.md[skills-update.md]
+* link:{handbook-root}handbook/05-development/process/shared-capabilities.md[shared-capabilities.md]
 * link:{handbook-root}handbook/05-development/process/verification-state-policy.md[verification-state-policy.md]
 * link:{handbook-root}handbook/05-development/process/workflow-create.md[workflow-create.md]
 * link:{handbook-root}handbook/05-development/process/workflow-execute.md[workflow-execute.md]

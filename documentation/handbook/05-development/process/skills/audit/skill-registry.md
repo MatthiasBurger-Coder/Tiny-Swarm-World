@@ -20,6 +20,28 @@ remain the source of truth; this registry is an audit and navigation artifact.
 - Owner map: `documentation/handbook/05-development/process/skills/audit/owner-map.md`.
 - Organigramm: `documentation/handbook/05-development/process/skills/audit/organigramm.md`.
 
+## Cross-platform workflow
+
+| #614 requirement | Source | Verification |
+| --- | --- | --- |
+| AC-17-1 | Prompts, quality gate skill, owner map, organigramm and handbook catalogue | Follow the native Windows route to its policy, owner and adapter |
+| AC-17-2 | Documentation audit | Reject a stale Linux-only prompt or a broken destination with its path |
+| Pin and scope | Consumer lock and #613 rehearsal | Compare revision and separate engineering evidence from product acceptance |
+| Engineering guide | [TSW wiki](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/wiki) | Check the published links against the repository and shared guide |
+
+Use the [rule and implementation index](owner-map.md#engineering-workflow)
+and [review routing](organigramm.md#engineering-workflow). The reviewed
+[reference revision](https://github.com/MatthiasBurger-Coder/ai-capabilities/commit/c01fc2823abf70a2cbb06378f57b0131f22a0e42)
+is pinned by the [consumer lock](../../../../../../.agents/capabilities/lock.json).
+The [rehearsal](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/pull/643)
+verified a blocked guest probe and fresh three-context recovery. Windows
+deployment, restart and support decisions remain with #579 and #580.
+Classic operational readiness stays with #550.
+
+Run `python3 -B .agents/orchestrator/documentation_audit.py` from the
+repository root to check the workflow routes. Verify external wiki links
+separately. A reported path blocks sign-off until corrected.
+
 ## Current Registry Decision
 
 - Required Tiny Swarm World project skills use the discoverable

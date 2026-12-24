@@ -1,5 +1,9 @@
 # Requirement Intake Prompt
 
+Use the [workflow owners](../../documentation/handbook/05-development/process/skills/audit/owner-map.md#engineering-workflow)
+and [Windows verification](../../documentation/handbook/05-development/process/verification-state-policy.md#native-windows-execution)
+when classifying host and guest evidence.
+
 Use before workflow authoring when a user introduces or changes a requirement.
 
 ## Required Flow
