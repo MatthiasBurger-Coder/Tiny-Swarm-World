@@ -111,6 +111,9 @@ class WindowsLab:
         shell = PS[:2] if interactive else PS
         result = command([*shell, "-File", str(self.script), phase, scenario, run,
                           str(self.plan)], timeout=3600, interactive=interactive)
+        if result.returncode == 2:
+            from .scenario_suite import Blocked
+            raise Blocked("scenario prerequisite missing")
         if result.returncode:
             return result.returncode, {}
         return 0, json.loads(result.stdout or b"{}")
@@ -122,8 +125,10 @@ class WindowsLab:
 
     def act(self, scenario, run):
         self.verify()
-        switches = {"preview": ["-DryRun"], "repeat": ["-Install"],
-                    "resume": ["-Resume"], "diagnose": ["-Diagnose", "-SanitizedReport"]}
+        switches = {"preview": ["-DryRun"], "repeat": ["-Install"]}
+        if scenario == "resume":
+            code = self.setup(["-Resume"])
+            return code or self.adapter("Act", "session", run)[0]
         if scenario in switches:
             return self.setup(switches[scenario])
         if scenario in ("logon", "reboot"):

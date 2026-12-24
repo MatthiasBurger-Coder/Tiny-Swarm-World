@@ -31,27 +31,52 @@ Plan fields (JSON):
   The unauthenticated GET must return 401 or 403. The authenticated body must
   match the approved digest. Supply the entire header value via the named variable.
 
-Set suite to the absolute path of the approved #577 PowerShell scenario entry
-and suite_sha256 to its digest. The lab must provide this site-specific entry.
-It receives -Step, -RunId, -Plan and -Result and must write a new, sanitized
-JSON object at Result with run, step, candidate, profile, kind (windows-live)
-and a facts object, then exit zero. The bridge rejects a stale or unrelated
-result. During act-conflict the bridge already holds loopback port 443.
-Exercise safe refusal and return refused=true only after observing it.
-The bridge releases the listener even on failure. Never simulate lab facts.
+## Packaged suite and technical checks (#577)
 
-The site adapter accepts -Step, -RunId and -Plan. It returns one PowerShell
-hashtable. It is the boundary for the enrolled host's fixture manager. Never
-fill missing observations with defaults. The runner stops if this adapter is absent.
+The reviewed checkout supplies scenario_suite.py. There is no external
+scenario executable or plan-provided command. The site adapter dispatches
+only the pending controller step. Discovery, Python tests and Pester do
+not start a guest, reserve a host or execute the live plan.
 
-| Step | Required behavior |
-|---|---|
-| baseline | Verify isolation, approved upgrade pair, console, rollback snapshots, existing guest and service data markers. Return ready. |
-| act-conflict, act-interrupt, act-fault | Exercise the real approved port conflict, controlled installation interruption and service fault. Preserve evidence and return ok only on the expected outcome. |
-| confirm-environment, documented-start | Verify prepared environment or start the selected guest per the guide. Return ok. |
-| act-upgrade, act-recover_upgrade | Use separate equivalent prepared source installations. Execute normal or interrupted transition to the candidate, repeat and record markers. Return ok. |
-| act-cleanup | Restore only owned resources and approved settings. Return ok. |
-| observe-<scenario> | Return intervention and measured boolean facts named in acceptance_audit.SCENARIOS. Never mutate. Wait for bounded automatic readiness before health probes. |
+~~~powershell
+python.exe -B -m modules.tsw_windows_wsl.scenario_suite --list
+python.exe -B -m unittest modules.tsw_windows_wsl.tests.test_scenario_suite modules.tsw_windows_wsl.tests.test_acceptance
+Invoke-Pester -Path ./modules/tsw_windows_wsl/tests
+~~~
+
+Run the complete existing access, dispatch, recovery, diagnostics and upgrade
+contracts in that Pester directory. Keep native regressions separate. Pester
+also parses the bridge scripts. For #577, a missing Windows lab has no bearing
+on these fixture verdicts. For #579 the controller requires the following
+additional fields in the approved plan.
+
+- disposable_guest must be true. The profile must have no TSW-Ubuntu, previous
+  guest receipt, install checkpoint or TSW session task. protected_markers is
+  a nonempty list of absolute paths to stable Windows test files. Include an
+  unrelated distribution's exported data marker for the existing profile.
+  settings_files lists any additional configuration files to compare.
+- fault_service is an explicitly selected disposable Swarm service with one
+  running manager-local container. The test stops only that container.
+  Swarm must restore availability without manual intervention.
+- remove_disposable_guest must be true to permit cleanup. This removes the
+  owned session task and permanently unregisters the disposable TSW-Ubuntu.
+  The registration UUID and provisioning receipt must still match. No blanket
+  WSL shutdown or deletion of other distributions is allowed. Restore the
+  isolated host snapshot after the run to reset remaining host state.
+- upgrades contains upgrade and recover_upgrade. Each object names a different
+  prepared installation checkout, its active checkout, existing journal,
+  overrides file and selection file as absolute guest paths under
+  /home/tswoperator. Use the reviewed source and frozen candidate. An unsupported
+  or preview-only transition is blocked in #579. Never substitute a historical
+  revision. The repeat operation requires a structured no_op result.
+
+The bridge holds loopback port 443, checks the preflight warning and bridge
+conflict, then releases the listener in a finally block. The interruption
+scenario waits for a new started checkpoint before stopping only the selected
+guest. Logon and reboot observation cannot re-run setup. Record any manual
+intervention by placing a manual-intervention marker in the run directory.
+Step results are claimed before execution and only boolean observations are
+retained. A missing, stale or already claimed result cannot be replayed.
 
 Local probes supply preview, provision, prepare, cluster, routes, browser and API
 checks. For cleanup the adapter must independently compare user data, unrelated

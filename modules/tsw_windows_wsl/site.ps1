@@ -6,17 +6,12 @@ $ErrorActionPreference = 'Stop'
 $config = Get-Content -Raw -LiteralPath $Plan | ConvertFrom-Json -AsHashtable
 if ($RunId -cnotmatch '^[a-f0-9]{32}$') { throw 'Unexpected run id' }
 $dir = Join-Path $PSScriptRoot $RunId
-$suite = $config.suite
-if (![IO.Path]::IsPathFullyQualified($suite) -or
-    (Get-FileHash -LiteralPath $suite).Hash -ne $config.suite_sha256) {
-    throw 'Unapproved scenario entry point'
-}
-
 function Invoke-Scenario([string]$Name) {
     $outcome = Join-Path $dir "$Name.json"
     if (Test-Path -LiteralPath $outcome) { throw 'Repeated step' }
     # Keep interactive prompts on the console. Only read the structured result.
-    & pwsh.exe -NoProfile -File $suite -Step $Name -RunId $RunId -Plan $Plan -Result $outcome
+    & python.exe -B -m modules.tsw_windows_wsl.scenario_suite --step $Name --run $RunId --plan $Plan --result $outcome
+    if ($LASTEXITCODE -eq 2) { throw 'WSL12_BLOCKED' }
     if ($LASTEXITCODE -ne 0) { throw 'Scenario unavailable' }
     $item = Get-Item -LiteralPath $outcome
     if ($item.Length -gt 16384 -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {

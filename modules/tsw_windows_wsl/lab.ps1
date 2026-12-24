@@ -62,6 +62,10 @@ function Invoke-LabAction {
     }
 }
 
+trap {
+    if ($_.Exception.Message -eq 'WSL12_BLOCKED') { exit 2 }
+    break
+}
 switch ($Phase) {
     'Baseline' { $result = Invoke-LabFixture 'baseline' }
     'Act' {

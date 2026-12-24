@@ -1,0 +1,236 @@
+"""Live-only WSL-12 adapter. The controller supplies an approved plan and private run directory."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+from uuid import UUID
+
+from .acceptance_probes import cluster, docker
+from .acceptance_windows import GUEST, PS, ROOT, command, digest, inventory, read
+from .scenario_suite import Blocked
+
+SESSION = str(ROOT / "modules/tsw_windows_wsl/windows_session.ps1")
+SETUP = str(ROOT / "setup_wsl.ps1")
+TASK = "TinySwarmWorld-Session-TSW-Ubuntu"
+
+
+def require(condition):
+    if not condition:
+        raise Blocked("lab prerequisite missing")
+
+
+def checked(args):
+    if command(args, timeout=3600, interactive=True).returncode:
+        raise RuntimeError("action failed")
+
+
+def registration():
+    return str(UUID(read([*PS, "-Command",
+                          ". ./modules/tsw_windows_wsl/session_registration.ps1; "
+                          ". ./modules/tsw_windows_wsl/checkpoint.ps1; "
+                          "Get-TswRegistrationId TSW-Ubuntu"])))
+
+
+def protected_files(paths):
+    return digest(json.dumps([digest(Path(p).read_bytes()) for p in paths]).encode())
+
+
+def healthy(config, timeout=300):
+    deadline = time.monotonic() + timeout
+    while True:
+        if GUEST in inventory(True):
+            try:
+                if all(cluster(config).values()):
+                    return True
+            except (RuntimeError, ValueError, subprocess.TimeoutExpired):
+                pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(5)
+
+
+def interrupt_at(argv, checkpoint, stop, timeout=600):
+    """Interrupt only after a fresh journal appears. Never retry a mutation."""
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(argv, cwd=ROOT) as process:
+        try:
+            while process.poll() is None and time.monotonic() < deadline:
+                if checkpoint() and process.poll() is None:
+                    stop()
+                    return process.wait(timeout=60) != 0
+                time.sleep(0.1)
+            return False
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+class ScenarioLab:
+    def __init__(self, config, folder):
+        self.cfg = config
+        self.folder = folder
+        self.state = Path(os.environ["LOCALAPPDATA"]) / "TinySwarmWorld" / "WSL"
+        self.checkpoint = self.state / "TSW-Ubuntu.install.json"
+        self.target = ["-Distro", GUEST, "-LinuxUser", config["user"],
+                       "-Repository", config["repository"]]
+        self.setup = [*PS[:2], "-File", SETUP, *self.target]
+        self.session = [*PS, "-File", SESSION, "-Distro", GUEST]
+
+    def put(self, key, value):
+        with (self.folder / key).open("x", encoding="utf-8") as file:
+            json.dump(value, file)
+
+    def get(self, key):
+        return json.loads((self.folder / key).read_bytes())
+
+    def guest(self, *args):
+        return read(["wsl.exe", "-d", GUEST, "-u", self.cfg["user"], "--exec", *args])
+
+    def snapshot(self):
+        return {
+            "others": digest(json.dumps(sorted(inventory() - {GUEST})).encode()),
+            "markers": protected_files(self.cfg["protected_markers"]),
+            "settings": protected_files(self.cfg.get("settings_files", [])),
+        }
+
+    def baseline(self):
+        require(self.cfg.get("disposable_guest") is True and self.cfg.get("protected_markers"))
+        require(GUEST not in inventory() and not self.checkpoint.exists())
+        require(not (self.state / "guest.json").exists())
+        require(read([*PS, "-Command", f"@(Get-ScheduledTask | Where-Object TaskName -eq '{TASK}').Count"]) == "0")
+        self.put("initial", self.snapshot())
+        return True
+
+    def owned(self):
+        record = json.loads((self.state / "guest.json").read_bytes())
+        uid = registration()
+        require(record["Status"] == "verified" and record["Revision"] == self.cfg["candidate"])
+        require(record["Distro"] == GUEST and str(UUID(record["Id"])) == uid)
+        require(self.get("registration") == uid and self.cfg.get("disposable_guest") is True)
+
+    def phase(self, phase):
+        try:
+            row = json.loads(self.checkpoint.read_bytes())
+        except (FileNotFoundError, json.JSONDecodeError):
+            return False
+        return (row.get("Revision") == self.cfg["candidate"] and row.get("Distro") == GUEST
+                and row.get("Registration") == self.get("registration")
+                and row.get("Phase") == phase and row.get("Stage") == "install")
+
+    def owners(self):
+        session = read(self.session)
+        relay = read([*PS, "-Command",
+                      "(Get-Service -Name TinySwarmWorldWslBridge -ErrorAction Stop).Status.ToString()"])
+        return dict(task="Session task status: Running" in session, relay=relay == "Running")
+
+    def conflict(self):
+        # site.ps1 holds the port. Require a live finding and leave the listener untouched.
+        value = json.loads(read([*PS, "-File", SETUP, "-Preflight"]))
+        conflict = any(c["Check"] == "Ingress" and c["Status"] == "warning"
+                       for c in value["Checks"])
+        require(conflict and 443 in value["Facts"]["OccupiedTcpPorts"])
+        bridge = read([*PS, "-Command", ". ./modules/tsw_windows_wsl/diagnostics.ps1; "
+                       "(Get-TswBridgeRoute).Status"])
+        return dict(refused=bridge == "conflict" and self.snapshot() == self.get("initial")
+                    and GUEST not in inventory(), diagnosed=conflict)
+
+    def start(self):
+        require(GUEST not in inventory(True))
+        checked([*PS, "-Command", f"Start-ScheduledTask -TaskPath '\\' -TaskName '{TASK}'"])
+        return healthy(self.cfg)
+
+    def stop(self):
+        self.owned()
+        checked(["wsl.exe", "--terminate", GUEST])
+
+    def install_interruption(self):
+        require(not self.checkpoint.exists())
+        interrupted = interrupt_at([*self.setup, "-Install"], lambda: self.phase("started"), self.stop)
+        require(interrupted and self.phase("started"))
+        # Restart the dedicated guest only. Resume remains a distinct controller action.
+        self.guest("/usr/bin/true")
+        return {"ok": True}
+
+    def fault(self):
+        service = self.cfg["fault_service"]
+        require(service in self.cfg["services"] and re.fullmatch(r"[a-zA-Z0-9_.-]+", service))
+        require(healthy(self.cfg))
+        args = ("ps", "--no-trunc", "--quiet", "--filter", "label=com.docker.swarm.service.name=" + service)
+        ids = docker(self.cfg["user"], *args).splitlines()
+        require(len(ids) == 1 and re.fullmatch("[a-f0-9]{64}", ids[0]))
+        docker(self.cfg["user"], "stop", "--time", "10", ids[0])
+        return {"ok": ids[0] not in docker(self.cfg["user"], *args).splitlines()}
+
+    def diagnose(self):
+        before = self.snapshot(), digest(self.checkpoint.read_bytes()), self.owners()
+        report = json.loads(read([*self.setup, "-Diagnose", "-SanitizedReport"]))
+        after = self.snapshot(), digest(self.checkpoint.read_bytes()), self.owners()
+        return dict(ok=True, readonly=before == after,
+                    diagnosed=report["AccessStatus"] == "probed" and bool(report["Access"])
+                    and not report["Findings"])
+
+    def cleanup(self):
+        require(self.cfg.get("remove_disposable_guest") is True)
+        self.owned()
+        checked([*self.session, "-Remove"])
+        self.owned()
+        checked(["wsl.exe", "--unregister", GUEST])
+        return {"ok": GUEST not in inventory()}
+
+    def act(self, name):
+        if name == "conflict":
+            return self.conflict()
+        if name == "prepare":
+            self.put("registration", registration())
+        self.owned()
+        if name == "prepare":
+            return {"ok": self.guest("git", "-C", self.cfg["repository"], "rev-parse", "HEAD")
+                    == self.cfg["candidate"]}
+        if name == "interrupt":
+            return self.install_interruption()
+        if name == "resume":
+            require(self.phase("returned"))
+            checked([*self.session, "-Apply", "-StartNodes", "-ApproveRootObservations"])
+            return {"ok": True}
+        if name == "diagnose":
+            return self.diagnose()
+        if name == "wsl_restart":
+            return {"ok": self.start()}
+        if name == "fault":
+            return self.fault()
+        if name == "cleanup":
+            return self.cleanup()
+        from .scenario_upgrade import exercise
+        return exercise(self, name)
+
+    def observe(self, name):
+        facts = self.observations(name)
+        facts["intervention"] = (self.folder / "manual-intervention").exists()
+        return facts
+
+    def observations(self, name):
+        if name == "cleanup":
+            before, after = self.get("initial"), self.snapshot()
+            return dict(removed=GUEST not in inventory(), unrelated=before["others"] == after["others"],
+                        user_data=before["markers"] == after["markers"],
+                        settings=before["settings"] == after["settings"])
+        if name == "conflict":
+            facts = self.get("act-conflict.json")["facts"]
+            return dict(**facts, restored=self.get("initial") == self.snapshot())
+        self.owned()
+        if name == "interrupt":
+            return dict(interrupted=self.get("act-interrupt.json")["facts"]["ok"],
+                        journal=self.phase("started"))
+        if name == "diagnose":
+            return self.get("act-diagnose.json")["facts"]
+        ready = healthy(self.cfg)
+        if name in ("resume", "repeat"):
+            return dict(installed=self.phase("returned") and ready, **self.owners())
+        if name in ("upgrade", "recover_upgrade"):
+            return dict(**self.get("act-" + name + ".json")["facts"], **self.owners())
+        return dict(restarted=ready, automatic=ready, fault_seen=name == "fault" and
+                    self.get("act-fault.json")["facts"]["ok"])
