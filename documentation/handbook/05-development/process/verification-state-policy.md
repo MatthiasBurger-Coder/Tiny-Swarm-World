@@ -48,6 +48,42 @@ Pending PR checks use `EXTERNAL_GATE_PENDING`. Preserve the specific
 observed live and external states below. Q11 notes are advisory by default.
 Only a report explicitly required by the workflow enters D8 as mandatory.
 
+## Test profile
+
+[Issue #602](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/602)
+binds logical targets in [targets.py](../../../../.agents/orchestrator/targets.py).
+
+| Requirement | Implementation | Native verification |
+| --- | --- | --- |
+| AC-05-1 | Resolve distinct Linux, Windows and guest contexts before dispatch | Three bindings, platform, capabilities and parent tests |
+| AC-05-2 | Deny missing or changed enrollment without disclosing identity | Changed identity, absent approval and sanitized denial tests |
+| Linux trust | Read enrolled identity locally and require pinned remote transport | Enrollment file and trust tests |
+| Host Fabric alignment | Consume operator bindings and fresh observations through a narrow port | Boundary review and linked PR |
+| Evidence | Record logical outcomes only | Linked PR records candidate, environments and live omissions |
+
+The operator supplies private bindings outside Git. The adapter implements
+`Enrollment` with independent approval and observation sources. Never
+derive approval from a probe, address, SSH alias or credential. Verify
+transport pins before remote observation. Set `local` only for execution
+on the destination itself. Resolve immediately before dispatch and use the
+same verified session. Persist only logical context and fixed denial codes.
+
+- Native Linux requires the existing on-host `linux_enrolled` comparison of
+  `~/.config/tiny-swarm-world/test-host-id` against `/etc/machine-id`.
+  Verify the native platform independently and reject WSL. For SSH check
+  the operator hint, effective route and trusted Linux pin before connecting.
+- Native Windows requires separate operator approval of the machine identity
+  and independent Windows trust. Require additional capabilities such as
+  Pester for the selected command.
+- WSL2 requires the verified parent with WSL2 support, the approved guest
+  identity and the exact named distribution. A replacement needs explicit
+  reapproval. Never fall back to another distribution.
+
+The port leaves inventory to #382, trust changes to #384, capability
+discovery to #385 and distributed preflight to #386. Until those contracts
+are available, #606–#608 own platform observations. Use no implicit enrollment
+or shared scheduling. Keep the product acceptance reservation separate.
+
 ## Default local verification
 
 Unless a Three-Amigos decision classifies a live or external check as
