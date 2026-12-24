@@ -25,6 +25,8 @@ Cross-references from other parts do not change that ownership.
 
 === audit
 
+* link:{handbook-root}handbook/06-quality-security/audit/issue-598-governance.md[Governance conflict register for #598]
+
 * link:{handbook-root}handbook/06-quality-security/audit/README.md[README.md]
 * link:{handbook-root}handbook/06-quality-security/audit/audit-register.md[audit-register.md]
 * link:{handbook-root}handbook/06-quality-security/audit/audit-summary.md[audit-summary.md]
