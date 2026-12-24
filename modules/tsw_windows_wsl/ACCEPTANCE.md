@@ -86,3 +86,19 @@ python.exe -B -m modules.tsw_windows_wsl.acceptance --audit $cleanReport $existi
 
 Audit trusted evidence only. JSON files are not signed attestations.
 No live result is required for #577.
+
+## Boundary with #597
+
+Only #579 runs this destructive product qualification. Default Windows Pester
+and guest verification (#607, #608) must never launch this controller.
+The root scheduled task TSW-WSL13-HostReservation reserves an isolated host
+for one plan across logons. No other #579 plan may replace it. The launcher
+keeps it on failure for controlled recovery. Use a separate machine for #597
+while acceptance is active. The #609 scheduler owns cross-workflow exclusion
+and should check this reservation before dispatch. The task cannot prevent
+other independent tools from starting Windows jobs.
+
+Treat reports as product evidence for #579 only. They neither satisfy the
+three engineering lanes of #610 nor authorize delivery or cleanup under #612.
+The plan host fingerprint verifies continuity within a run. Enrollment and
+eligibility remain with the designated host registry in #602.

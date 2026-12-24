@@ -11,7 +11,9 @@ import sys
 import uuid
 
 from .acceptance_audit import PROFILES, SCENARIOS, audit, passed, qualify, save
-from .acceptance_windows import GUEST, WindowsLab, digest, identity, inventory, validate_checkout
+from .acceptance_windows import (
+    GUEST, WindowsLab, digest, identity, inventory, require_reservation, validate_checkout,
+)
 
 BOUNDARIES = {"logon", "reboot"}
 
@@ -58,7 +60,7 @@ def start(config, approval, lab):
     code, facts = lab.adapter("Baseline", "preview", run)
     if code or facts.get("ready") is not True:
         raise ValueError("lab not ready")
-    return dict(run=run, approval=approval, pending=None, rows=[],
+    return dict(owner="WSL-13", scope="product-acceptance", run=run, approval=approval, pending=None, rows=[],
                 **{k: config[k] for k in ("candidate", "profile", "source", "guide",
                                           "services", "versions", "recovery")})
 
@@ -116,6 +118,7 @@ def live(plan, path, approval):
     config = json.loads(raw)
     if config["user"] != "tswoperator":
         raise ValueError("unexpected guest owner")
+    require_reservation(plan, approval)
     current = identity()
     validate(config, current)
     validate_checkout(config["candidate"])

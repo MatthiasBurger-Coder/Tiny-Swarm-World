@@ -31,6 +31,14 @@ def read(argv):
     return result.stdout.replace(b"\x00", b"").decode("utf-8").strip()
 
 
+def require_reservation(plan, approval):
+    task_args = read([*PS, "-Command",
+                      r"(Get-ScheduledTask -TaskPath '\' -TaskName 'TSW-WSL13-HostReservation'"
+                      " -ErrorAction Stop).Actions.Arguments"])
+    if not task_args.endswith(f' -Plan "{plan}" -Approval {approval} -ContinueOnly'):
+        raise ValueError("unreserved acceptance host")
+
+
 def identity():
     host = read([*PS, "-Command",
                  "(Get-ItemProperty 'HKLM:/SOFTWARE/Microsoft/Cryptography').MachineGuid"])

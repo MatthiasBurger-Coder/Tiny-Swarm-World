@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from modules.tsw_windows_wsl.acceptance_probes import api_data, cluster
+from modules.tsw_windows_wsl.acceptance_windows import require_reservation
 
 from modules.tsw_windows_wsl.acceptance import advance, resumed
 from modules.tsw_windows_wsl.acceptance_audit import SCENARIOS, audit, qualify
@@ -78,3 +79,12 @@ class AcceptanceTests(unittest.TestCase):
         request.return_value = (200, b"")
         self.assertFalse(api_data({"apis": [{}]}))
         request.assert_called_once_with({}, False)
+
+    @patch("modules.tsw_windows_wsl.acceptance_windows.read")
+    def test_only_reserved_plan_can_enter_live_mode(self, read):
+        read.return_value = 'pwsh -Plan "lab.json" -Approval approved -ContinueOnly'
+        require_reservation("lab.json", "approved")
+        with self.assertRaises(ValueError):
+            require_reservation("other.json", "approved")
+        with self.assertRaises(ValueError):
+            require_reservation("lab.json", "changed")
