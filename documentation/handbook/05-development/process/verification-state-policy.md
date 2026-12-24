@@ -312,6 +312,47 @@ scenario, target and source. Route any proposed removal back to scope review. Ke
 must still authorize each action. Never automatically open a defect,
 install software or invoke repair from triage.
 
+## Git delivery reconciliation
+
+[Issue #612](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/612)
+uses the pinned git-delivery references and [local controller](../../../../.agents/orchestrator/delivery.py).
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| AC-15-1 | Confirm integration, reconcile closure, remove verified resources in order | Already closed and ordered cleanup tests |
+| AC-15-2 | Retain handoff on unknown or changed merge state | Queue, changed head and checkpoint tests |
+| Authority | Separate authoring, checkpoint, PR, merge, issue and cleanup effects | Permission and gate tests |
+| Integration | Bind release governance, push rules and git-clean | Linked PR records native results and authorized delivery |
+
+Resolve the pinned `finish` and `cleanup` routes and apply the local
+[publication modes](../../../../.agents/skills/release-branch-governance/push-rules.md#publication-modes).
+Workflow creation and checkpoint publication stop at their authorized
+branch boundary. Normal push may publish the PR. Only separately approved
+automatic delivery enters reconciliation. Enforce the creation-only guard.
+
+Bind the operator to one repository, issue, PR, task branch, canonical
+linked checkout and expected head and main base commits. Keep its private
+checkpoint directory outside the disposable tree. Inspect the retained
+checkpoint after interruption. Reconstruct permissions from the actual
+request, never from that file. Pass independent grants for merge, closure,
+remote deletion, worktree removal and local deletion.
+
+The Git operator supplies fresh observations before and after each effect.
+Verify PR identity and current base, approval, applicable CI, Sonar, D8
+and independent issue audit for the expected head. After integration verify
+the actual merge commit and its source mapping on main. Use the reviewed
+pre-merge base as the binding for that merged PR. Require completion status
+for an already closed issue. Keep unknown states unresolved.
+
+Before any removal verify ownership, current ref tips, preservation of
+unrelated work, stashes, pending operations, ignored files and other users.
+Recheck at execution time. Use expected-head merge protection and conditional
+remote deletion with an explicit lease. Verify remote absence, remove the
+clean linked checkout from outside it, verify both directory and registration
+absence, then use safe local branch deletion. Never force cleanup. If a
+requested effect is absent, skip it. On unexpected state or uncertain effect
+retain the checkpoint and reconcile from fresh independent observations.
+
 ## Default local verification
 
 Unless a Three-Amigos decision classifies a live or external check as
