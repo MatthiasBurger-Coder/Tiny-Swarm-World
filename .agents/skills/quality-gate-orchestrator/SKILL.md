@@ -28,6 +28,10 @@ The Quality Gate Orchestrator may block slice continuation, commit readiness or 
 
 ## D8 And Q11 Boundary
 
+Use [stage decisions](../../../documentation/handbook/05-development/process/verification-state-policy.md#stage-decisions)
+and the local D8 evaluator for each transition. Scope the blocking rules
+below to the checks due at that stage.
+
 `D8` is the synchronous blocking quality decision for workflow-execute commit,
 checkpoint push and release readiness. It blocks on failed build, failed tests,
 architecture violation, missing required documentation, missing workflow

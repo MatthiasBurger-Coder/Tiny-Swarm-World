@@ -24,7 +24,7 @@ Use as targeted checks:
 git diff --check
 ```
 
-Documentation-only checks do not replace the minimum quality command when claiming commit readiness.
+Follow the documented governance exception in QUALITY.md and record any omitted full gate.
 
 ## Quality Impact Matrix
 
@@ -55,8 +55,8 @@ quality rules. It must never mark a failed required gate as optional.
 
 ## Blocking Rules
 
-- Failed required gates block commit and push.
-- Missing required gate evidence blocks commit and push.
+- Apply the [D8 stage decisions](../../../documentation/handbook/05-development/process/verification-state-policy.md#stage-decisions).
+- Missing or failed mandatory checks block their assigned and later transitions.
 - Optional external checks may be documented as skipped only when they are not required by `QUALITY.md`, workflow or CI policy.
 - Ad hoc build-tool commands are diagnostic unless `QUALITY.md` defines them as required.
 
