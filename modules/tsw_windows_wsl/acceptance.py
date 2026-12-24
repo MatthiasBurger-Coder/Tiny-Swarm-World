@@ -42,7 +42,10 @@ def validate(config, current):
         for field in ("user_env", "password_env"):
             if not os.environ.get(site[field]):
                 raise ValueError("credential unavailable")
-    for key in ("services", "versions", "recovery"):
+    for probe in config["apis"]:
+        if not os.environ.get(probe["env"]):
+            raise ValueError("API credential unavailable")
+    for key in ("services", "versions", "recovery", "apis", "replicas"):
         if not config[key]:
             raise ValueError("missing lab metadata")
 
@@ -105,12 +108,14 @@ def advance(path, report, lab, current):
 
 
 def live(plan, path, approval):
-    if sys.platform != "win32" or digest(plan.read_bytes()) != approval:
+    if sys.platform != "win32":
         raise ValueError("Windows and explicit plan approval required")
     raw = plan.read_bytes()
     if digest(raw) != approval:
         raise ValueError("plan changed")
     config = json.loads(raw)
+    if config["user"] != "tswoperator":
+        raise ValueError("unexpected guest owner")
     current = identity()
     validate(config, current)
     validate_checkout(config["candidate"])

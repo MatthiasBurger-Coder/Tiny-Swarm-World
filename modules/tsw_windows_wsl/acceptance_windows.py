@@ -18,10 +18,10 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def command(argv, timeout=90):
+def command(argv, timeout=90, interactive=False):
     # Never include raw process output or arguments in evidence or exceptions.
-    return subprocess.run(argv, cwd=ROOT, stdin=subprocess.DEVNULL,
-                          capture_output=True, timeout=timeout, check=False)
+    return subprocess.run(argv, cwd=ROOT, stdin=None if interactive else subprocess.DEVNULL,
+                          capture_output=not interactive, timeout=timeout, check=False)
 
 
 def read(argv):
@@ -61,7 +61,7 @@ def browser_and_routes(config):
                 addresses = {entry[4][0] for entry in socket.getaddrinfo(host, 443)}
                 if addresses != {"127.0.0.1"}:
                     raise ValueError("unexpected route")
-                context = browser.new_context()
+                context = browser.new_context(service_workers="block")
                 origin = "https://" + host
                 context.route("**/*", lambda route: restrict(route, origin))
                 page = context.new_page()
@@ -93,16 +93,18 @@ class WindowsLab:
     def adapter(self, phase, scenario, run):
         if digest(self.script.read_bytes()) != self.config["lab_sha256"]:
             raise ValueError("unapproved lab")
-        result = command([*PS, "-File", str(self.script), phase, scenario, run,
-                          str(self.plan)], timeout=3600)
+        interactive = phase == "Act"
+        shell = PS[:2] if interactive else PS
+        result = command([*shell, "-File", str(self.script), phase, scenario, run,
+                          str(self.plan)], timeout=3600, interactive=interactive)
         if result.returncode:
             return result.returncode, {}
         return 0, json.loads(result.stdout or b"{}")
 
     def setup(self, switch):
-        args = [*PS, "-File", str(ROOT / "setup_wsl.ps1"), "-Distro", GUEST,
+        args = [*PS[:2], "-File", str(ROOT / "setup_wsl.ps1"), "-Distro", GUEST,
                 "-LinuxUser", self.config["user"], "-Repository", self.config["repository"]]
-        return command([*args, *switch], timeout=3600).returncode
+        return command([*args, *switch], timeout=3600, interactive=True).returncode
 
     def act(self, scenario, run):
         switches = {"preview": ["-DryRun"], "repeat": ["-Install"],
@@ -116,7 +118,7 @@ class WindowsLab:
 
     def observe(self, scenario, run, keys):
         # Listing never enters a stopped guest. Inspect passive state first.
-        if "nodes" in keys and scenario != "cleanup":
+        if "nodes" in keys:
             deadline = time.monotonic() + 300
             while GUEST not in inventory(True):
                 if time.monotonic() >= deadline:
@@ -125,8 +127,13 @@ class WindowsLab:
         code, raw = self.adapter("Observe", scenario, run)
         facts = {key: raw.get(key) is True for key in keys}
         if "browser" in keys:
+            from .acceptance_probes import api_data, cluster
+
+            facts.update(cluster(self.config))
             facts["browser"] = False
+            facts["api"] = facts["data"] = False
             if not code and facts["routes"] and facts["nodes"]:
                 browser_and_routes(self.config)
                 facts["browser"] = True
+                facts["api"] = facts["data"] = api_data(self.config)
         return code, facts, raw.get("intervention") is not False

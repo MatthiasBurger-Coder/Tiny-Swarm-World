@@ -70,12 +70,9 @@ switch ($Phase) {
     }
     'Observe' {
         $result = Invoke-LabFixture "observe-$Scenario"
-        if ($result.ContainsKey('nodes')) {
+        if ($Scenario -in 'resume','repeat','wsl_restart','logon','reboot','fault','upgrade','recover_upgrade') {
             $result.routes = Test-LabRoutes
-            $result.nodes = $result.nodes -is [int] -and $result.nodes -eq 3
-            $result.replicas = $result.ready -is [int] -and $result.ready -eq $config.replicas -and $config.replicas -gt 0
-            $result.networks = $result.detached -is [int] -and $result.detached -eq 0
         }
     }
 }
-$result | ConvertTo-Json -Compress -Depth 4
+if ($Phase -ne 'Act') { $result | ConvertTo-Json -Compress -Depth 4 }

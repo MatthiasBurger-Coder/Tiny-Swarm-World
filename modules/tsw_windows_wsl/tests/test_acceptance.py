@@ -3,7 +3,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+
+from modules.tsw_windows_wsl.acceptance_probes import api_data, cluster
 
 from modules.tsw_windows_wsl.acceptance import advance, resumed
 from modules.tsw_windows_wsl.acceptance_audit import SCENARIOS, audit, qualify
@@ -61,3 +63,18 @@ class AcceptanceTests(unittest.TestCase):
         pending = dict(scenario="reboot", before=self.current)
         for changes in (dict(session="B"), dict(boot="2"), dict(host="other", boot="2", session="B")):
             self.assertFalse(resumed(pending, dict(self.current, **changes)))
+
+    @patch("modules.tsw_windows_wsl.acceptance_probes.docker")
+    def test_running_task_without_network_fails(self, docker):
+        docker.side_effect = ["Ready Active\n" * 3, "web 1/1", "task",
+                              '[{"Status":{"State":"running"},"NetworksAttachments":[]}]']
+        result = cluster(dict(user="test", replicas=1, services=["web"]))
+        self.assertTrue(result["nodes"])
+        self.assertTrue(result["replicas"])
+        self.assertFalse(result["networks"])
+
+    @patch("modules.tsw_windows_wsl.acceptance_probes.request")
+    def test_public_page_is_not_authenticated_evidence(self, request):
+        request.return_value = (200, b"")
+        self.assertFalse(api_data({"apis": [{}]}))
+        request.assert_called_once_with({}, False)
