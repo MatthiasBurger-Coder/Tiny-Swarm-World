@@ -47,6 +47,13 @@ and verify its scope against accepted requirements. Reject stale, missing
 or unplanned observations. Check actual evidence for every required row.
 A coverage plan by itself cannot establish success.
 
+## Criterion verdicts
+
+Apply [evidence aggregation](../../../documentation/handbook/05-development/process/verification-state-policy.md#evidence-aggregation)
+to the frozen plan before qualification. Record each criterion verdict,
+reviewed references and gaps. Invalid input or a missing mandatory result
+blocks completion even when hosted CI succeeds.
+
 ## Audit Procedure
 
 1. Confirm the branch is not `main`, `master`, `develop` or another shared

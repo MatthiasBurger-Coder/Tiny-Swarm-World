@@ -26,6 +26,13 @@ This skill orchestrates quality evidence. It does not weaken tests, lower covera
 
 The Quality Gate Orchestrator may block slice continuation, commit readiness or push readiness when required gates fail, are missing or cannot be verified.
 
+## Criterion verdicts
+
+Apply [evidence aggregation](../../../documentation/handbook/05-development/process/verification-state-policy.md#evidence-aggregation)
+to the frozen plan before qualification. Record each criterion verdict,
+reviewed references and gaps. Invalid input or a missing mandatory result
+blocks completion even when hosted CI succeeds.
+
 ## D8 And Q11 Boundary
 
 Use [stage decisions](../../../documentation/handbook/05-development/process/verification-state-policy.md#stage-decisions)

@@ -29,6 +29,7 @@ class Check:
     expected: str
     evidence_ref: str
     owner: str
+    source: str = "LOCAL"
 
 
 @dataclass(frozen=True)
@@ -41,12 +42,15 @@ class Plan:
         if not self.candidate.strip() or not self.criteria:
             raise ValueError("candidate and mandatory criteria required")
         required = {}
+        revisions = {}
         for criterion in self.criteria:
             key = (criterion.key, criterion.revision, criterion.scenario)
             if not all(part.strip() for part in key) or key in required or not criterion.targets:
                 raise ValueError(f"invalid scope for {criterion.key}")
             if not all(isinstance(target, Target) for target in criterion.targets):
                 raise ValueError(f"invalid target for {criterion.key}")
+            if revisions.setdefault(criterion.key, criterion.revision) != criterion.revision:
+                raise ValueError(f"conflicting revisions for {criterion.key}")
             required[key] = set(criterion.targets)
 
         remaining = {key: set(targets) for key, targets in required.items()}

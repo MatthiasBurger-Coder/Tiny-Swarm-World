@@ -242,6 +242,39 @@ force a retry. Preserve prior evidence and start a new run for a retry.
 These reservations cover engineering checks on one controller. Coordinate
 external reservations separately with owners, including #577 and #579.
 
+## Evidence aggregation
+
+[Issue #610](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/610)
+uses the [criterion validator](../../../../.agents/orchestrator/verdicts.py).
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| AC-13-1 | Group verified row references by criterion | All lanes and independent criteria tests |
+| AC-13-2 | Name absent, conflicting, stale, skipped and failed observations | Earlier guest SHA with successful CI test |
+| Provenance | Check scope, time, source, command and reviewed artifact links | Mismatch and unsafe link tests |
+| Integration | Reuse the plan and D8 reviews, separate #389 and #319 | Linked PR records native results and live exclusions |
+
+Mark each planned row with its evidence source. Use `LOCAL` for direct
+local checks, `LIVE` for designated live observations, `CI` for hosted
+jobs and `PR` for pull request decisions. Separate rows even where the
+command matches. Use the same frozen revision and run ID as the dispatcher.
+
+Before calling `aggregate`, the evidence reviewer inspects the actual
+artifact, verifies the observation against it, checks provenance and
+redaction and computes SHA-256 from the approved bytes. Supply a separate
+catalogue of reviewed relative references and digests for this run.
+Do not accept a catalogue supplied by the result producer. Reject links
+outside the evidence package, private names, credentials and identifiers.
+Use logical row IDs and sanitized command templates. Supply timezone-aware
+timestamps and count skips for required observations. Preserve raw suite
+skip totals separately with reviewed exclusions.
+
+Reject invalid plans or run scopes. A criterion passes only if every
+required row has exactly one matching, current passing observation.
+Use the named gaps to request fresh evidence. An earlier guest result
+cannot be replaced by hosted CI. Preserve links to valid rows for diagnosis.
+#389 owns product run bundles and #319 owns release acceptance.
+
 ## Default local verification
 
 Unless a Three-Amigos decision classifies a live or external check as
