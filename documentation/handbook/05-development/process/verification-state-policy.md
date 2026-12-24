@@ -5,6 +5,29 @@ live, browser, installation, or external quality checks apply to a change.
 It is referenced by `AGENTS.md`, `QUALITY.md`, the workflow processes, and the
 issue-completion discipline.
 
+## Cross-platform rehearsal (#613)
+
+| Requirement | Procedure | Evidence |
+| --- | --- | --- |
+| AC-16-1 | Run the three enrolled contexts, withhold delivery on failure, review recovery and qualify a new revision | Command trail, per-context reports and delivery checkpoint |
+| AC-16-2 | Evaluate hosted checks alone | Three missing machine observations and no Git effects |
+
+Use [the rehearsal plan](../../../../.agents/orchestrator/qualification.py)
+for each immutable candidate. Record the run ID, head, base and reviewed
+authorizations before dispatch. Run the native quality gate and the
+Windows preflight and Pester contracts. Verify the selected guest separately
+with the checkout probe. Include the available #577 tests in the candidate.
+Record reset, fresh deployment and results separately. Preserve raw skips
+and withhold qualification for skipped required checks.
+
+Review each sanitized report and its digest independently. Keep CI and
+simulations outside the machine evidence catalogue. Pass every gap to the
+recovery owner and retain the original checkpoint. After review, repeat
+all three checks on the replacement revision under a new run ID. Require
+the stage decisions below and recheck the delivery binding before any Git
+effect. Record the actual merge and cleanup separately. Product decisions
+remain with #550, #579 and #580.
+
 ## Stage decisions
 
 [Issue #601](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/601)
