@@ -145,6 +145,36 @@ A timeout requires reconciliation before retry. Preserve dirty files and
 stop on checkout drift. Leave transport to #383 and operational acceptance
 to #550. The adapter has no installation or live mutation mode.
 
+## Native Windows execution
+
+[Issue #607](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/607)
+uses the [Windows adapter](../../../../.agents/orchestrator/native_windows.py).
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| AC-10-1 | Verify enrollment and clean checkout, run Pester 5, record totals and host context | Passing contract and preflight tests |
+| AC-10-2 | Reject empty discovery, required skips, failures and incomplete totals | Counterexample tests |
+| Reuse | Invoke #567 wrapper and available #577 tests without guest operations | Command and platform review |
+| Delivery | Keep hosted contracts and live acceptance distinct | Linked PR records native fixture results, revision, hosted checks and live exclusions |
+
+Use `native_windows.run` inside the designated Windows session. The
+coordinator verifies reset and fresh deployment before each Windows run
+and passes its confirmed revision. Use the private #602 enrollment port
+with independent machine observation, PowerShell and Pester 5 capability
+checks. For local observation use `LocalWindows(record)` with a private,
+operator-controlled file containing the SHA-256 of the trimmed lowercase
+MachineGuid encoded as UTF-8. Never derive the approved value during a run.
+Scope any private Pester module directory to the test process via
+`PSModulePath`. For approved preflight select `preflight=True`. A nonzero
+`setup_wsl.ps1 -Preflight` exit prevents Pester execution. The adapter
+runs the existing test directory under native PowerShell 7.3 or newer.
+Every selected test is mandatory. Zero passes, skips, failed or inconsistent
+totals and nonzero exit codes withhold verification.
+
+Record reset, deployment and contract outcomes separately. Hosted Pester
+results belong to CI only. Guest acceptance stays pending even on successful
+native Windows verification. Do not start a distribution through this adapter.
+
 ## Default local verification
 
 Unless a Three-Amigos decision classifies a live or external check as
