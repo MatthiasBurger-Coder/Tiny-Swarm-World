@@ -28,6 +28,24 @@ the stage decisions below and recheck the delivery binding before any Git
 effect. Record the actual merge and cleanup separately. Product decisions
 remain with #550, #579 and #580.
 
+Use `assess_recovery` with the preserved failed run and the reviewed
+replacement head. A successful diagnostic retry on the original revision
+cannot release the hold. Keep the provisioning record at its original
+revision when staging a new checkout within the same recovery scenario.
+Verify both replacement checkouts independently.
+
+In [PR #643](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/pull/643),
+the guest probe failed on `16407e91` before bridge registration. Native
+Windows preflight and 90 Pester tests passed. The network plan required
+Incus network project evidence. The Ubuntu 6.0.0 response omitted it.
+The [reviewed 7.8 build](../../07-evidence-release/evidence/incus-7.8-wsl-listener-qualification.md)
+provided it. The SSH session could not display the initial Windows dialog.
+Reinventory left only registration pending. A temporary PowerShell 7
+console transport for the existing network adapter allowed the owner
+prompt. The guest probe then passed on the same head. This was a
+diagnostic retry. The standard runner still requires an interactive
+Windows session. See the PR for replacement results and delivery state.
+
 ## Stage decisions
 
 [Issue #601](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/601)

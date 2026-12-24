@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from delivery import Effect, Mode, Snapshot, Task, reconcile
-from qualification import assess, rehearsal
+from qualification import assess, assess_recovery, rehearsal
 from targets import Target
 from verdicts import Observation, Run
 
@@ -71,3 +71,12 @@ class QualificationTests(unittest.TestCase):
             self.assertEqual(status, "GATES_UNVERIFIED")
             self.assertCountEqual(gaps, [f"{t}/{t}: SOURCE_MISMATCH" for t in Target])
         self.assertFalse(self.effects)
+
+    def test_repair_on_original_candidate_cannot_release_hold(self):
+        for run in (replace(self.second, candidate=self.first.candidate),
+                    replace(self.second, run_id=self.first.run_id)):
+            with self.assertRaises(ValueError):
+                assess_recovery(self.first, run.candidate, run, self.reports(run), self.catalogue)
+        verdict = assess_recovery(self.first, self.second.candidate, self.second,
+                                  self.reports(self.second), self.catalogue)
+        self.assertTrue(verdict.qualified)
