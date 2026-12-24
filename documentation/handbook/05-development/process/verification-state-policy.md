@@ -5,6 +5,47 @@ live, browser, installation, or external quality checks apply to a change.
 It is referenced by `AGENTS.md`, `QUALITY.md`, the workflow processes, and the
 issue-completion discipline.
 
+## Cross-platform rehearsal (#613)
+
+| Requirement | Procedure | Evidence |
+| --- | --- | --- |
+| AC-16-1 | Run the three enrolled contexts, withhold delivery on failure, review recovery and qualify a new revision | Command trail, per-context reports and delivery checkpoint |
+| AC-16-2 | Evaluate hosted checks alone | Three missing machine observations and no Git effects |
+
+Use [the rehearsal plan](../../../../.agents/orchestrator/qualification.py)
+for each immutable candidate. Record the run ID, head, base and reviewed
+authorizations before dispatch. Run the native quality gate and the
+Windows preflight and Pester contracts. Verify the selected guest separately
+with the checkout probe. Include the available #577 tests in the candidate.
+Record reset, fresh deployment and results separately. Preserve raw skips
+and withhold qualification for skipped required checks.
+
+Review each sanitized report and its digest independently. Keep CI and
+simulations outside the machine evidence catalogue. Pass every gap to the
+recovery owner and retain the original checkpoint. After review, repeat
+all three checks on the replacement revision under a new run ID. Require
+the stage decisions below and recheck the delivery binding before any Git
+effect. Record the actual merge and cleanup separately. Product decisions
+remain with #550, #579 and #580.
+
+Use `assess_recovery` with the preserved failed run and the reviewed
+replacement head. A successful diagnostic retry on the original revision
+cannot release the hold. Keep the provisioning record at its original
+revision when staging a new checkout within the same recovery scenario.
+Verify both replacement checkouts independently.
+
+In [PR #643](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/pull/643),
+the guest probe failed on `16407e91` before bridge registration. Native
+Windows preflight and 90 Pester tests passed. The network plan required
+Incus network project evidence. The Ubuntu 6.0.0 response omitted it.
+The [reviewed 7.8 build](../../07-evidence-release/evidence/incus-7.8-wsl-listener-qualification.md)
+provided it. The SSH session could not display the initial Windows dialog.
+Reinventory left only registration pending. A temporary PowerShell 7
+console transport for the existing network adapter allowed the owner
+prompt. The guest probe then passed on the same head. This was a
+diagnostic retry. The standard runner still requires an interactive
+Windows session. See the PR for replacement results and delivery state.
+
 ## Stage decisions
 
 [Issue #601](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/601)
