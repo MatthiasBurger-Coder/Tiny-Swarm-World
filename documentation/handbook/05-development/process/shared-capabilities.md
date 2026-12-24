@@ -30,6 +30,44 @@ Record the printed revision before the next selection replaces the active
 pointer. If startup fails, stop and follow the recovery instructions below.
 A stale pointer is insufficient evidence of this run.
 
+## Review selection
+
+[Issue #604](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/604)
+connects the [local review gate](../../../../.agents/skills/three-amigos-requirement-gatekeeper/SKILL.md)
+and [decision record](../../../../.agents/orchestrator/review.py).
+
+| Requirement | Implementation | Native evidence |
+| --- | --- | --- |
+| AC-07-1 | One record per scoped question, including findings, objections and next owner | Shared recovery and high-risk tests |
+| AC-07-2 | Keep missing perspectives and unresolved questions open | Missing input and veto tests |
+| Routine reuse | Match the reviewed candidate, question, applicable contexts and evidence | Reuse and stale scope tests |
+| Lifecycle | Preserve local roles and selection rules at the pinned revision | Source review and linked PR with revision, checks and live exclusions |
+
+Resolve `review` at the locked revision before selection. Use the upstream
+lifecycle R1–R6 table for the question. Preserve permissions, mandatory
+guards and vetoes at R1. Route disputed incidents through R2 and diagnosis
+through R3 before selecting a solution review. Unresolved causes stay with
+diagnosis. Record the originating question and gate, exact candidate,
+reviewed contexts, risk, source references and evidence revision together.
+
+For R4 resolve `five-amigos` at the same pin. One cross-platform or high-risk
+decision covers every affected context, even for a small change. Also mark
+upstream material questions such as migrations and changed user journeys.
+Use the four local Three Amigos roles for requirements, testing, Python
+development and architecture. Add the key-user perspective from actual
+task evidence. Label hypotheses and never invent a user response. Retain
+conditional console review in either mode.
+
+Submit the actual contributions, reasons, source or finding IDs, objections,
+outstanding vetoes and next owner together. Preserve unanswered questions
+and return missing input to its owner. For routine R5 decisions reuse an
+equivalent complete local record only when scope, revision, owner and
+evidence still match. Update the evidence revision for changed assumptions,
+permissions or objections. Reopen stale findings. At R6 return the single
+record to the originating gate for its independent decision. Record the
+owner decision and supporting evidence there. A completed review alone
+cannot authorize delivery.
+
 ## Select only the current decision
 
 Run from the project root. `.agents/capabilities/routes.json` maps the existing
