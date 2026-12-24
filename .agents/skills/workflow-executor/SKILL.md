@@ -29,6 +29,15 @@ workflow execute
 
 or otherwise asks Codex to execute the active workflow through the configured subagent workflow.
 
+## Pinned startup
+
+After local routing, before any workflow step, run
+`python3 -B .agents/capabilities/resolver.py workflow-executor` from the root.
+Follow [source and recovery rules](../../../documentation/handbook/05-development/process/shared-capabilities.md#workflow-start).
+Require successful activation and record the emitted full revision in the
+workflow handoff before proceeding. On failure stop the workflow and retain
+local gates. A previous selection cannot authorize this attempt.
+
 ## Required Inputs
 
 Read these files before implementation:
