@@ -54,6 +54,12 @@ Classic labels such as Requirement Analyst, Architecture Validator and Quality
 Validator are optional perspectives. They do not replace the four mandatory
 roles.
 
+## Coverage before readiness
+
+For cross-platform workflows build the [revisioned test matrix](../../../documentation/handbook/05-development/process/issue-completion-discipline.md#cross-platform-trace)
+from accepted scenarios and required contexts. Persist the plan outside
+the disposable checkout. Report uncovered IDs and block readiness on gaps.
+
 ## Mandatory Branch-First Rule
 
 Every workflow creation must start by ensuring a dedicated Git branch for that workflow exists and is active.

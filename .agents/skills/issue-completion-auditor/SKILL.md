@@ -40,6 +40,13 @@ Compare:
 - architecture and safety rules from `AGENTS.md`;
 - quality commands and failure policy from `QUALITY.md`.
 
+## Cross-platform evidence
+
+Read the durable [test matrix](../../../documentation/handbook/05-development/process/issue-completion-discipline.md#cross-platform-trace)
+and verify its scope against accepted requirements. Reject stale, missing
+or unplanned observations. Check actual evidence for every required row.
+A coverage plan by itself cannot establish success.
+
 ## Audit Procedure
 
 1. Confirm the branch is not `main`, `master`, `develop` or another shared
