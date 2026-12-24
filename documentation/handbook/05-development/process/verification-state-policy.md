@@ -204,6 +204,44 @@ a default guest. This check covers the available staged verification path
 from #571–#574. Keep additional #577 regression suites as separate checks.
 Installation, journal recovery and service repair remain with #565.
 
+## Coordinated runs
+
+[Issue #609](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/609)
+connects the workflow executor to the [verification coordinator](../../../../.agents/orchestrator/coordinator.py).
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| AC-12-1 | Bind every job to a frozen revision and run ID, lock resources | Parallel hosts and serialized guest test |
+| AC-12-2 | Retain unresolved operations and inspect before retry | Disconnection, timeout and reconciliation tests |
+| Isolation | Require distinct verified checkouts, bounded time and durable results | Refusal and persistence tests |
+| Boundaries | Reuse #606–#608 adapters and #388 ordering principles | Linked PR records native results and live exclusions |
+
+Use one private persistent POSIX controller directory outside disposable
+checkouts for every run sharing these machines. Pass the frozen full Git
+revision and one `Lane` per selected target to `dispatch`. Before dispatch
+apply D8, target authorization and the profile matrix. Bind each inspection
+to its own isolated checkout on the verified destination. Check root,
+revision and cleanliness inside the reservation. Use the same checkout
+for execution. Retain the reset and fresh deployment requirements.
+
+Supply asynchronous callbacks. Pass the immutable job to each operation,
+invoke the matching #606–#608 adapter under the existing trusted route,
+save its sanitized observation by run and target and return its verified
+boolean. Wrap blocking destination calls with `asyncio.to_thread` or the
+existing asynchronous transport. Bound the transport timeout as well.
+Cancellation, transport exceptions and unknown effects must propagate. Keep Windows
+and guest operations ordered. Linux runs independently.
+
+Inspect the durable plan and each target file before advancing. A missing
+result, busy resource, interrupted dispatch or failed check blocks readiness.
+The shared Windows resource also covers guest operations. After unknown
+effects inspect the pending job on its destination, compare run, target
+and revision, establish that the operation ended and verify resulting state.
+Call `reconcile` only with that inspection. Never clear a pending marker to
+force a retry. Preserve prior evidence and start a new run for a retry.
+These reservations cover engineering checks on one controller. Coordinate
+external reservations separately with owners, including #577 and #579.
+
 ## Default local verification
 
 Unless a Three-Amigos decision classifies a live or external check as

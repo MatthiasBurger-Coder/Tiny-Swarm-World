@@ -121,6 +121,13 @@ continuing.
 Do not rely on workflow notes or execution summaries as proof that the branch
 exists.
 
+## Coordinated candidate verification
+
+After S3D planning and required reviews, freeze the reviewed candidate
+and use [coordinated runs](../../../documentation/handbook/05-development/process/verification-state-policy.md#coordinated-runs).
+Require a complete result for every planned job. Stop on busy targets,
+missing observations or unresolved effects. Preserve run IDs on handoff.
+
 ## S3D Execution Orchestrator
 
 After `S3_CLASSIFY` and before write-capable slice execution, run S3D as the
