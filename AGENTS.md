@@ -52,6 +52,25 @@ explicit task changes the product scope.
   from `~/.access`. Keep credentials, host identity and host-key values out of
   tool output, logs, command arguments and repository files. Host identity and
   credentials establish neither authorization nor a qualifying live fixture.
+- Keep the Windows and Linux SSH access entries in the operator's protected
+  local `~/.access` file. Select the Windows and Linux entries
+  separately. Check the native profile against the current test-host hint.
+  Require the trusted SSH pin for each destination. Never copy the access
+  file into a checkout, guest, test bundle or evidence package.
+- Before every Windows test run, reset the dedicated TSW test installation
+  and redeploy the candidate from scratch. Verify ownership and the ability
+  to reinstall before removing anything. Discard local changes in the
+  designated TSW test installation without backing them up or archiving
+  them. Preserve the development workspace, unrelated distributions and
+  shared host settings. If ownership, reinstall prerequisites or required
+  live authorization are missing, stop before mutation.
+- Coordinate Windows tests through three roles. The orchestrator owns the
+  candidate revision, sequencing and evidence. The Windows agent verifies
+  the target, registration and host-side reset. The WSL agent verifies the
+  guest, resets TSW-owned state and installs the same revision. Confirm a
+  fresh installation before testing. Keep state between steps of a single
+  repeat, recovery or upgrade scenario. Record reset, deployment and test
+  results separately.
 - Do not introduce external static-analysis CI configuration unless explicitly
   requested.
 

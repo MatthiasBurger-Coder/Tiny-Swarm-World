@@ -13,6 +13,16 @@ BeforeAll {
 }
 
 Describe 'WSL adapter boundaries' {
+    It 'returns usage and refusal codes without echoing unsafe arguments' {
+        $pwsh = (Get-Process -Id $PID).Path
+        $output = & $pwsh -NoProfile -File $wrapper -DryRun -Distro Test-Guest -LinuxUser operator -Repository '/mnt/c/private-marker' 2>&1
+        $LASTEXITCODE | Should -Be 2
+        "$output" | Should -Not -Match 'private-marker'
+        $output = & $pwsh -NoProfile -File $wrapper -Update -SourceRevision private-marker -TargetRevision unknown 2>&1
+        $LASTEXITCODE | Should -Be 3
+        "$output" | Should -Not -Match 'private-marker'
+    }
+
     It 'keeps protected inventory separate from setup and node dispatch' {
         $target = @{ Distro = 'Selected'; LinuxUser = 'operator'; Repository = '/home/operator/helper' }
         $argv = Get-TswGuestArguments $target ('a' * 40) SessionInventory '1-245'
@@ -546,6 +556,26 @@ Describe 'WSL setup contracts' {
         }
     }
 
+    It 'preserves an interrupted repair and resumes instead of replaying a returned install' {
+        $fake.Registration = { '00000000-0000-0000-0000-000000000001' }
+        $fake.Linux = { param($target) $calls.Add($target.Mode); 130 }
+        $options.Install = $true
+        (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 130
+        $path = Join-Path $stateRoot 'Test-Guest.install.json'
+        $before = (Get-FileHash $path).Hash
+        $options.Install = $false
+        $options.Repair = $true
+        (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 130
+        (Get-FileHash $path).Hash | Should -BeExactly $before
+        $fake.Linux = { param($target) $calls.Add($target.Mode); 0 }
+        (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 0
+        $options.Repair = $false
+        $options.Install = $true
+        (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 0
+        ($calls | Where-Object { $_ -in 'Install','Repair','Resume' }) -join '/' |
+            Should -BeExactly 'Install/Repair/Repair/Resume'
+    }
+
     It 'reconciles an interrupted installation using the same handoff without replay' {
         $fake.Registration = { '00000000-0000-0000-0000-000000000001' }
         $fake.Linux = { throw 'interrupted after guest exit' }
@@ -1016,6 +1046,23 @@ Describe 'Read-only Windows preflight' {
 }
 
 Describe 'Opt-in session observations' {
+    It 'invalidates stale success and releases the startup lock on a changed handoff' {
+        $original = $env:LOCALAPPDATA
+        try {
+            $env:LOCALAPPDATA = $TestDrive
+            $root = Join-Path $TestDrive 'TinySwarmWorld/WSL'
+            [IO.Directory]::CreateDirectory($root) | Out-Null
+            $digest = 'A' * 64
+            $result = Join-Path $root 'Selected.session-result'
+            Set-TswSessionResult $result $digest 'nodes-verified'
+            [IO.File]::WriteAllText((Join-Path $root 'Selected.install.json'), '{}')
+            { & "$PSScriptRoot/../session_start.ps1" -Distro Selected -Digest $digest -ApproveRootObservations } |
+                Should -Throw '*Session checkpoint changed*'
+            Get-TswSessionResult $result $digest | Should -Match 'preflight-unverified'
+            (Open-TswSetupLock $root).Dispose()
+        } finally { $env:LOCALAPPDATA = $original }
+    }
+
     It 'requires both node and root observation consent and preserves plain keepalive' {
         foreach ($apply in $true, $false) {
             Assert-TswSessionConsent $apply $false $false

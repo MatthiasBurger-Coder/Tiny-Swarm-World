@@ -16,18 +16,76 @@ jobs:
   wsl-contracts:
     name: WSL planner contracts (no live guest)
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Run isolated PowerShell contracts
+      - name: Analyze Windows orchestration
         shell: pwsh
         run: |
+          Import-Module PSScriptAnalyzer -ErrorAction Stop
+          $files = @(Get-Item ./setup_wsl.ps1) + @(Get-ChildItem ./modules/tsw_windows_wsl -Recurse -Filter *.ps1)
+          foreach ($file in $files) {
+            $errors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
+            if ($errors.Count) { throw "Parse failed for $($file.Name)" }
+            $issues = @(Invoke-ScriptAnalyzer -Path $file.FullName -Severity Error -ErrorAction Stop)
+            if ($issues.Count) { $issues; throw "Analysis failed for $($file.Name)" }
+          }
+      - name: Run isolated PowerShell contracts
+        shell: pwsh
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
           Import-Module Pester -MinimumVersion 5.0 -ErrorAction Stop
+          $pin = git rev-parse HEAD
+          if ($LASTEXITCODE -or $pin -cne $env:CANDIDATE) { throw 'Unexpected revision' }
+          foreach ($suite in 'Setup','Bridge','ScenarioSuite') {
+            Get-Item "./modules/tsw_windows_wsl/tests/$suite.Tests.ps1" -ErrorAction Stop | Out-Null
+          }
           $result = Invoke-Pester -Path ./modules/tsw_windows_wsl/tests -PassThru
-          if ($result.Result -ne 'Passed' -or !$result.PassedCount -or $result.SkippedCount) { exit 1 }
+          $empty = @($result.Containers | Where-Object { !$_.TotalCount })
+          $passed = !$empty.Count -and $result.Result -eq 'Passed' -and $result.PassedCount -gt 0 -and $result.PassedCount -eq $result.TotalCount
+          @{ revision = $pin; passed = $passed; tests = $result.TotalCount } |
+            ConvertTo-Json > "$env:RUNNER_TEMP/pester.json"
+          if (!$passed) { exit 1 }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: wsl-pester-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pester.json
+          if-no-files-found: error
+
+  wsl-adapters:
+    name: WSL Linux adapter contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Run access, dispatch and lifecycle contracts
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          sudo apt-get update
+          sudo apt-get install -y python3-venv
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/adapter"
+          source "$RUNNER_TEMP/adapter/bin/activate"
+          python -m pip install --require-hashes -r requirements.lock
+          python -m modules.tsw_windows_wsl.tests.contracts --access-lock > "$RUNNER_TEMP/access.lock"
+          python -m pip install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/access.lock"
+          python -m modules.tsw_windows_wsl.tests.contracts > "$RUNNER_TEMP/adapters.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: wsl-adapters-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/adapters.json
+          if-no-files-found: error
 
   quality:
     name: Locked Python quality gate
@@ -76,7 +134,16 @@ jobs:
 
       - name: Generate Sonar Coverage Handoff
         run: |
-          PYTHONPATH=. python3 -m coverage run --branch --source=modules -m unittest discover -s modules -t .
+          set -o pipefail
+          PYTHONPATH=. python3 -m coverage run --branch --source=modules -m unittest discover -s modules -t . -v 2>&1 |
+            awk '/^test_[[:alnum:]_]+ \(modules\.[[:alnum:]_.]+\) \.\.\. skipped / {
+              reason = "unclassified"
+              if (/TSW_RUN_[A-Z_]+=1/) reason = "opt-in integration disabled"
+              if (/Requires guest python3-cryptography/) reason = "cryptography unavailable in native job"
+              if (/procfs namespace descriptors inaccessible/) reason = "procfs namespace descriptors inaccessible"
+              print $2, reason
+            }
+            /^(Ran [0-9]+ tests|OK|FAILED|FAIL:|ERROR:)/ { print }'
           python3 -m coverage xml -o coverage.xml
 
       - name: Upload Sonar Coverage Handoff

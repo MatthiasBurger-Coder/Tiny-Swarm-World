@@ -991,3 +991,26 @@ The `staging` and `switched` cases inject an exception after journal
 persistence and require explicit recovery with a new service instance.
 These checks do not qualify the Windows update command, production
 admission, power loss, actual workloads, persistent volumes or logins.
+
+### WSL-12 automated regression checks (#577)
+
+Run from the reviewed checkout. List the 15 packaged scenarios without
+starting a guest. Use a disposable Linux virtual environment with the locked
+runtime and access wheels installed as in the WSL Linux adapter job.
+
+```sh
+python3 -B -m modules.tsw_windows_wsl.scenario_suite --list
+python3 -m modules.tsw_windows_wsl.tests.contracts
+python3 modules/tsw_core/tools/linux/quality_gate.py quality
+```
+
+The Windows PR job parses and analyzes the scripts and runs Setup, Bridge
+and ScenarioSuite with Pester. The Linux adapter job checks access, dispatch,
+session startup, recovery, upgrade, diagnostics and the scenario controller
+with fixtures. Missing, empty, skipped or failed required suites fail the
+technical gate. Retain both JSON reports with the checked revision.
+Report native Linux regressions and skip reasons separately.
+
+Use the [packaged scenario guide](../../../../modules/tsw_windows_wsl/ACCEPTANCE.md)
+for prerequisites, expected outcomes and cleanup. [#579](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/579)
+owns privileged execution and acceptance. PR jobs never run the host plan.
