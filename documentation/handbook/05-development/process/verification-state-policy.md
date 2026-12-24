@@ -175,6 +175,35 @@ Record reset, deployment and contract outcomes separately. Hosted Pester
 results belong to CI only. Guest acceptance stays pending even on successful
 native Windows verification. Do not start a distribution through this adapter.
 
+## WSL2 guest execution
+
+[Issue #608](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/608)
+uses the [guest adapter](../../../../.agents/orchestrator/wsl_guest.py).
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| AC-11-1 | Bind the guest to the verified Windows parent, named registration and exact checkout | Profile and revision tests |
+| AC-11-2 | Reject unavailable targets without provisioning or default selection | Missing, stopped and unrelated guest tests |
+| Reuse | Invoke registration, session, bridge and checkout contracts from #587 and #588 | Command review and adapter tests |
+| Delivery | Keep #565 product operations and #577 coverage separate | Linked PR records environments, revision, checks and live exclusions |
+
+Run `wsl_guest.run` from the exact clean Windows checkout after confirming
+fresh deployment, an active owner session and approval for this check.
+Pass the private profile with the verified Windows parent digest, the
+SHA-256 of the UTF-8 lowercase registration GUID in D format, exact
+distribution, non-root Linux user and staged repository under /home.
+Use an operator-approved baseline independent of runtime observations.
+Keep those values out of the evidence. Record the logical profile, candidate,
+guest result and parent separately from the Pester report.
+
+The adapter inspects the session without applying changes. It requires the
+selected registered WSL2 guest to be running before calling the existing
+checkout and bridge verifier. Preserve the active session through completion.
+Any timeout or uncertain effect requires reconciliation. Never retry using
+a default guest. This check covers the available staged verification path
+from #571–#574. Keep additional #577 regression suites as separate checks.
+Installation, journal recovery and service repair remain with #565.
+
 ## Default local verification
 
 Unless a Three-Amigos decision classifies a live or external check as
