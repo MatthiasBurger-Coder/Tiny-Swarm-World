@@ -58,6 +58,7 @@ def qualify(left, right):
     return (
         {left["profile"], right["profile"]} == PROFILES
         and left["run"] != right["run"]
+        and left["approval"] != right["approval"]
         and all(left[key] == right[key] for key in ("candidate", "source", "guide"))
         and audit(left) == audit(right) == "PASS"
     )

@@ -10,7 +10,7 @@ Install no credentials in tasks or command lines.
 ## Lab contract
 
 Place a reviewed copy of lab.ps1 and fixtures.ps1 in a private directory outside
-Git beside plan.json and the site-owned site.ps1. Protect all files from other
+Git beside plan.json and the bundled site.ps1. Protect all files from other
 users. Use a separate directory for each run. The controller does not provision
 Windows credentials, invent release pairs or select a destructive fault target.
 
@@ -30,6 +30,15 @@ Plan fields (JSON):
 - apis lists protected stable data markers with name, path, header, env and sha256.
   The unauthenticated GET must return 401 or 403. The authenticated body must
   match the approved digest. Supply the entire header value via the named variable.
+
+Set suite to the absolute path of the approved #577 PowerShell scenario entry
+and suite_sha256 to its digest. The lab must provide this site-specific entry.
+It receives -Step, -RunId, -Plan and -Result and must write a new, sanitized
+JSON object at Result with run, step, candidate, profile, kind (windows-live)
+and a facts object, then exit zero. The bridge rejects a stale or unrelated
+result. During act-conflict the bridge already holds loopback port 443.
+Exercise safe refusal and return refused=true only after observing it.
+The bridge releases the listener even on failure. Never simulate lab facts.
 
 The site adapter accepts -Step, -RunId and -Plan. It returns one PowerShell
 hashtable. It is the boundary for the enrolled host's fixture manager. Never

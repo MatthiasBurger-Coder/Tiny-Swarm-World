@@ -119,10 +119,12 @@ def live(plan, path, approval):
     current = identity()
     validate(config, current)
     validate_checkout(config["candidate"])
-    lab = WindowsLab(plan, config)
+    lab = WindowsLab(plan, config, approval)
     if path.exists():
         report = json.loads(path.read_bytes())
-        if report["approval"] != approval:
+        if report["approval"] != approval or any(
+            report[k] != config[k] for k in ("candidate", "profile", "source", "guide")
+        ):
             raise ValueError("plan changed")
     else:
         report = start(config, approval, lab)

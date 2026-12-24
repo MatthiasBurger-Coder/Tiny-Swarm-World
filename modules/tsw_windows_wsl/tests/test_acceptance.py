@@ -16,7 +16,7 @@ class AcceptanceTests(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.path = Path(work.name) / "result.json"
-        self.report = dict(profile="clean", run="one", candidate="abc", source="def",
+        self.report = dict(profile="clean", approval="first", run="one", candidate="abc", source="def",
                            guide="rev", rows=[], pending=None)
         self.lab = Mock()
         self.lab.act.return_value = 0
@@ -36,7 +36,7 @@ class AcceptanceTests(unittest.TestCase):
         self.current.update(session="C", boot="2")
         self.assertEqual(self.step(), 0)
         self.assertEqual([call.args[0] for call in self.lab.act.call_args_list], list(SCENARIOS))
-        other = dict(self.report, profile="existing", run="two")
+        other = dict(self.report, profile="existing", approval="second", run="two")
         self.assertTrue(qualify(self.report, other))
         self.assertFalse(qualify(self.report, dict(other, candidate="different")))
         self.report["rows"][0]["kind"] = "fixture"

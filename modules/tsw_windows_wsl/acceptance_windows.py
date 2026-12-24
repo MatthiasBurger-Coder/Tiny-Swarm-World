@@ -85,12 +85,18 @@ def restrict(route, origin):
 
 
 class WindowsLab:
-    def __init__(self, plan, config):
+    def __init__(self, plan, config, approval):
+        self.approval = approval
         self.plan = plan
         self.config = config
         self.script = plan.parent / "lab.ps1"
 
+    def verify(self):
+        if digest(self.plan.read_bytes()) != self.approval:
+            raise ValueError("plan changed")
+
     def adapter(self, phase, scenario, run):
+        self.verify()
         if digest(self.script.read_bytes()) != self.config["lab_sha256"]:
             raise ValueError("unapproved lab")
         interactive = phase == "Act"
@@ -107,6 +113,7 @@ class WindowsLab:
         return command([*args, *switch], timeout=3600, interactive=True).returncode
 
     def act(self, scenario, run):
+        self.verify()
         switches = {"preview": ["-DryRun"], "repeat": ["-Install"],
                     "resume": ["-Resume"], "diagnose": ["-Diagnose", "-SanitizedReport"]}
         if scenario in switches:

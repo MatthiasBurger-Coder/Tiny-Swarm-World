@@ -1,0 +1,65 @@
+#requires -Version 7.3
+# Bind the reviewed #577 scenario suite to one approved isolated profile.
+param([string]$Step, [string]$RunId, [string]$Plan)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$config = Get-Content -Raw -LiteralPath $Plan | ConvertFrom-Json -AsHashtable
+if ($RunId -cnotmatch '^[a-f0-9]{32}$') { throw 'Unexpected run id' }
+$dir = Join-Path $PSScriptRoot $RunId
+$suite = $config.suite
+if (![IO.Path]::IsPathFullyQualified($suite) -or
+    (Get-FileHash -LiteralPath $suite).Hash -ne $config.suite_sha256) {
+    throw 'Unapproved scenario entry point'
+}
+
+function Invoke-Scenario([string]$Name) {
+    $outcome = Join-Path $dir "$Name.json"
+    if (Test-Path -LiteralPath $outcome) { throw 'Repeated step' }
+    # Keep interactive prompts on the console. Only read the structured result.
+    & pwsh.exe -NoProfile -File $suite -Step $Name -RunId $RunId -Plan $Plan -Result $outcome
+    if ($LASTEXITCODE -ne 0) { throw 'Scenario unavailable' }
+    $item = Get-Item -LiteralPath $outcome
+    if ($item.Length -gt 16384 -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Invalid result'
+    }
+    $record = Get-Content -LiteralPath $outcome -Raw | ConvertFrom-Json -AsHashtable
+    if ($record.run -cne $RunId -or $record.step -cne $Name -or
+        $record.candidate -cne $config.candidate -or $record.profile -cne $config.profile -or
+        $record.kind -cne 'windows-live') { throw 'Unrelated result' }
+    return [hashtable]$record.facts
+}
+
+function Invoke-Conflict {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,443)
+    $listener.ExclusiveAddressUse = $true
+    try {
+        $listener.Start()
+        $details = & pwsh.exe -NoProfile -File ./setup_wsl.ps1 -Preflight | ConvertFrom-Json
+        $warning = @($details.Checks | Where-Object { $_.Check -eq 'Ingress' -and $_.Status -eq 'warning' })
+        if ($warning.Count -ne 1) { throw 'Conflict not detected' }
+        $reply = Invoke-Scenario 'act-conflict'
+        if ($reply.refused -isnot [bool] -or !$reply.refused -or !$listener.Server.IsBound) {
+            throw 'Safe refusal unverified'
+        }
+    } finally { $listener.Stop() }
+    return @{ok=$true}
+}
+
+switch ($Step) {
+    'baseline' {
+        New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
+        & pwsh.exe -NoProfile -File ./setup_wsl.ps1 -Preflight *> $null
+        if ($LASTEXITCODE) { throw 'Host unavailable' }
+        & pwsh.exe -NoProfile -File ./setup_wsl.ps1 -PlanResources *> $null
+        if ($LASTEXITCODE) { throw 'Resources unavailable' }
+        return Invoke-Scenario $Step
+    }
+    'act-conflict' { return Invoke-Conflict }
+    'observe-conflict' {
+        $facts = Invoke-Scenario $Step
+        $busy = @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | ForEach-Object Port)
+        $facts.restored = $facts.restored -and 443 -notin $busy
+        return $facts
+    }
+    default { return Invoke-Scenario $Step }
+}
