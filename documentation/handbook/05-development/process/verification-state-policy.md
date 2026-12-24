@@ -84,6 +84,39 @@ discovery to #385 and distributed preflight to #386. Until those contracts
 are available, #606–#608 own platform observations. Use no implicit enrollment
 or shared scheduling. Keep the product acceptance reservation separate.
 
+## Cross-platform impact
+
+[Issue #603](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/603)
+extends [quality impact classification](../../../../.agents/skills/quality-impact-classifier/SKILL.md)
+with the [context matrix](../../../../.agents/orchestrator/impact.py).
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| AC-06-1 | Union path and criterion impacts, with reasons and checks for each target | Shared installer and shared criteria tests |
+| AC-06-2 | Retain every context and require review for unknown impact | Unclassified bootstrap and invalid input tests |
+| Scope | Native baseline, WSL regression, explicit exclusions and live applicability | Native, WSL and mixed scope tests |
+| Delivery | Reuse quality-impact-classifier and #602 contexts | Linked PR records native results, revision, hosted checks and live exclusions |
+
+Use repository-relative POSIX paths including both sides of renames.
+For each acceptance criterion provide a unique ID, reviewed impact scope
+and explicit live applicability. Use multiple scenario IDs for differing
+live scopes. Scope and path requirements accumulate. Until dispatch is
+automated, review the following matrix manually with ongoing WSL changes.
+
+| Impact | Native Linux | Native Windows | Named WSL2 guest |
+| --- | --- | --- | --- |
+| Confirmed native only | Python quality gate | Record exclusion | Record exclusion |
+| WSL | Native regression gate | Pester 5 and setup preflight | Registration, bridge and available #577 regression checks |
+| Shared installer, runtime, network, service or release | Python quality gate | Pester 5 and setup preflight | Registration, bridge and available #577 regression checks |
+| Unknown path or criterion | Retain checks | Retain checks | Retain checks |
+
+Escalate any review request before dispatch. Record the resolution and
+rerun classification after an approved mapping change. An unavailable
+mandatory suite remains a gap. Report missing regression coverage to #577.
+`LIVE_REQUIRED` is a planning flag. A WSL-only live criterion retains
+non-live native regression. Apply the consent gate separately to every
+mutation. Neither a plan nor an exclusion constitutes evidence of execution.
+
 ## Default local verification
 
 Unless a Three-Amigos decision classifies a live or external check as
