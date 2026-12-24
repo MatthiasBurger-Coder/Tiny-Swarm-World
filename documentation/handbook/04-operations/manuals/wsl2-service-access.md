@@ -872,7 +872,7 @@ checkout or installation is switched by this preview.
 ### WSL-10 live acceptance and handoff
 
 For [#575](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/575)
-and [#577](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/577),
+and [#579](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/579),
 record the management commit, exact source and target commits, preparation
 path and reviewed release decision. A schema 2 successor with activation
 and recovery support is still required for live acceptance.
