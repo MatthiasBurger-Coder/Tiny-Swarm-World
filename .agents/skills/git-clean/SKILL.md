@@ -51,6 +51,14 @@ worktree with uncommitted changes or unclear ownership.
 
 Do not treat Gradle's `clean` task as this workflow unless the request is about Git or PR cleanup.
 
+## Disposable issue worktrees
+
+For individually authorized issue cleanup use [Git delivery reconciliation](../../../documentation/handbook/05-development/process/verification-state-policy.md#git-delivery-reconciliation).
+From outside the disposable worktree verify integration and ownership,
+remove that clean linked checkout and verify absence before safe local
+branch deletion. Keep primary and unrelated checkouts unchanged. The
+single-checkout switch and broader branch sweep below do not apply here.
+
 ## Mandatory Behavior
 
 You must:
