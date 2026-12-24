@@ -40,6 +40,9 @@ class CapabilityTests(unittest.TestCase):
         self.assertEqual(lock["source"], resolver.UPSTREAM)
         routes = profile["routes"]
         self.assertEqual(resolver.closure(routes, routes, lock["files"]), lock["files"])
+        start = profile["skills"]["workflow-executor"]
+        expected = resolver.closure(routes, ["transitions", "review", "trace", "finish"], lock["files"])
+        self.assertEqual(resolver.closure(routes, [start], lock["files"]), expected)
         for skill, name in profile["skills"].items():
             entry = resolver.PROJECT / ".agents" / "skills" / skill / "SKILL.md"
             self.assertTrue(entry.is_file(), skill)
@@ -100,6 +103,25 @@ class CapabilityTests(unittest.TestCase):
             self.select()
         self.assertFalse(self.cache.exists())
 
+    def test_workflow_start_rejects_mismatch(self):
+        lock = resolver.read_json(resolver.LOCK)
+        profile = resolver.read_json(resolver.HERE / "routes.json")
+        start = profile["skills"]["workflow-executor"]
+        pins = resolver.closure(profile["routes"], [start], lock["files"])
+        blob = self.cache / "objects" / next(iter(pins.values()))
+        blob.parent.mkdir(parents=True)
+        blob.write_bytes(b"mismatch")
+        result = subprocess.run(
+            [resolver.sys.executable, "-B", resolver.__file__, "workflow-executor", "--offline"],
+            env={**resolver.os.environ, "AI_CAPABILITIES_CACHE": str(self.cache)},
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("integrity failure", result.stderr)
+        self.assertIn("--source", result.stderr)
+        self.assertFalse(resolver.pointer(self.cache).exists())
+
     def test_explicit_update_interruption_and_offline_rollback(self):
         source = self.root / "source"
         source.mkdir()
@@ -119,11 +141,18 @@ class CapabilityTests(unittest.TestCase):
             return resolver.propose(source, revision, self.routes)
 
         old = commit()
+        resolver.git(source, "update-ref", "refs/heads/main", old["revision"])
         self.lock = old
         self.select(source=source)
         pointer = next((self.cache / "active").iterdir())
         (source / self.path).write_bytes(b"second")
-        self.lock = commit()
+        updated = commit()
+        resolver.git(source, "update-ref", "refs/heads/main", updated["revision"])
+        moved = resolver.resolve(self.routes, ["review"], old, self.root / "cold", source)
+        self.assertEqual(moved[self.path], "first")
+        self.assertEqual(self.select()[self.path], "first")
+        self.assertEqual(json.loads(pointer.read_bytes())["revision"], old["revision"])
+        self.lock = updated
         with self.assertRaisesRegex(ValueError, "cache miss"):
             self.select()
         self.select(source=source, read_only=True)

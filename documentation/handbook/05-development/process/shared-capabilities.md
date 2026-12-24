@@ -8,6 +8,28 @@ with the adopter tooling in Cognitive-Gateway and distributed as reviewed
 source copies. It requires Python 3.10+ and Git for local imports. No Gateway
 process, model call, credentials or background sync is required.
 
+## Workflow start
+
+[Issue #599](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/599)
+uses the reviewed [consumer revision](https://github.com/MatthiasBurger-Coder/ai-capabilities/commit/c01fc2823abf70a2cbb06378f57b0131f22a0e42).
+The lock remains the authority for subsequent upgrades.
+
+| Requirement | Implementation | Native Linux evidence |
+| --- | --- | --- |
+| Scope | Compose lifecycle transitions, review, trace and delivery through existing routes | `test_project_profile` |
+| AC-02-1 | Publish the verified revision in the worktree selection | `test_explicit_update_interruption_and_offline_rollback` moves the upstream branch and checks the old pin |
+| AC-02-2 | Fail before workflow steps on integrity errors | `test_workflow_start_rejects_mismatch` checks exit, output and recovery |
+| Operations | Reuse offline cache, review lock diff and restore previous lock | Activation and recovery below |
+| Delivery | Bind native results and hosted checks to the candidate | Linked PR records revision, checks and live exclusions |
+
+Run `python3 -B .agents/capabilities/resolver.py workflow-executor --offline`
+for a warm cache. Use the same command with `--source ../ai-capabilities`
+instead of `--offline` to populate it from a trusted checkout. The composite
+route reuses the upstream documents without copying them into this repository.
+Record the printed revision before the next selection replaces the active
+pointer. If startup fails, stop and follow the recovery instructions below.
+A stale pointer is insufficient evidence of this run.
+
 ## Select only the current decision
 
 Run from the project root. `.agents/capabilities/routes.json` maps the existing

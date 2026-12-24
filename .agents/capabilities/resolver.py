@@ -231,4 +231,8 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError, http.client.HTTPException) as error:
-        sys.exit(f"Shared workflow unavailable: {error}")
+        sys.exit(
+            f"Shared workflow unavailable: {error}. Stop before execution. "
+            "Verify the reviewed lock and retry with a fresh private "
+            "AI_CAPABILITIES_CACHE and --source pointing to the trusted checkout."
+        )
