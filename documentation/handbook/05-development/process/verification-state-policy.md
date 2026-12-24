@@ -117,6 +117,34 @@ mandatory suite remains a gap. Report missing regression coverage to #577.
 non-live native regression. Apply the consent gate separately to every
 mutation. Neither a plan nor an exclusion constitutes evidence of execution.
 
+## Native Linux execution
+
+[Issue #606](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/606)
+uses the [destination adapter](../../../../.agents/orchestrator/native_linux.py).
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| AC-09-1 | Execute an allowlisted gate in a verified clean checkout, return revision, exit and totals | Clean candidate and skip count tests |
+| AC-09-2 | Reject WSL, mismatched and dirty checkouts without repair | Refusal and preservation tests |
+| Scope | Reuse #602 enrollment, existing pinned transport and QUALITY.md | Native gate results and independent review |
+| Delivery | Keep live mutations separate from local quality | Linked PR records candidate, environment and exclusions |
+
+Run `native_linux.run(root, candidate, gate, authorized=...)` on the
+verified destination, locally or through the existing pinned session.
+Confirm the effective SSH route against the current operator hint first.
+Use a dedicated clean checkout, an activated environment with locked
+dependencies, the full reviewed Git SHA and authorization from D8.
+The adapter rechecks local enrollment, native platform and checkout.
+It executes only named quality gates with a bounded timeout. Use
+`quality` for the canonical command. Record the returned command, target,
+revision, exit code and final unittest totals, including skips. The
+architecture suite also runs independently within the full gate, so its
+tests must not be added twice. Missing counts cannot prove a test pass.
+
+A timeout requires reconciliation before retry. Preserve dirty files and
+stop on checkout drift. Leave transport to #383 and operational acceptance
+to #550. The adapter has no installation or live mutation mode.
+
 ## Default local verification
 
 Unless a Three-Amigos decision classifies a live or external check as
