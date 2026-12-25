@@ -899,6 +899,13 @@ activation, inspect the separately approved draft with `-InspectSource`.
 Review the six private digests before approving the final plan. A draft
 cannot authorize a release, a new registration or an upgrade.
 
+For #579 AC-08, the observed 18/19 split includes 18 long-running services
+with 20 replicas and one completed `pulsar_pulsar-manager-bootstrap`.
+Keep all 19 names in the plan. Count only the 20 running replicas in this
+fixture. Verify the latest bootstrap task separately at 0/1, state
+`complete`, exit code 0. A running retry or a failed latest task blocks
+the upgrade. See the [cluster regression](../../../../modules/tsw_windows_wsl/tests/test_acceptance.py).
+
 Check that unknown and unapproved targets exit with code 3 before host
 inspection. Once an executable transition is approved, compare a normal
 upgrade and an interrupted upgrade on separate equivalent installations.

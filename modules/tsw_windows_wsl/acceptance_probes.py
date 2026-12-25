@@ -17,6 +17,31 @@ def docker(user, *args):
                  "incus", "exec", "swarm-manager", "--", "docker", *args])
 
 
+def check_bootstrap(user, name, ratio):
+    if ratio != "0/1":
+        raise ValueError("bootstrap not settled")
+    ids = docker(user, "service", "ps", name, "--no-trunc", "--quiet").splitlines()
+    if not ids or len(set(ids)) != len(ids):
+        raise ValueError("invalid bootstrap history")
+    tasks = json.loads(docker(user, "inspect", "--type", "task", *ids))
+    if len(tasks) != len(ids) or {task["ID"] for task in tasks} != set(ids):
+        raise ValueError("incomplete bootstrap history")
+    # A retry may supersede an earlier completion. Never infer recency from list order.
+    for task in tasks:
+        if (task["Slot"] != 1 or task["DesiredState"] != "shutdown"
+                or task["Status"]["State"] not in ("complete", "failed", "rejected", "shutdown")
+                or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z", task["CreatedAt"])):
+            raise ValueError("unsettled bootstrap history")
+    latest = max(task["CreatedAt"][:-1] for task in tasks)
+    current = [task for task in tasks if task["CreatedAt"][:-1] == latest]
+    if len(current) != 1:
+        raise ValueError("ambiguous bootstrap history")
+    status = current[0]["Status"]
+    code = status.get("ContainerStatus", {}).get("ExitCode")
+    if status["State"] != "complete" or type(code) is not int or code != 0:
+        raise ValueError("bootstrap unsuccessful")
+
+
 def cluster(config):
     user = config["user"]
     nodes = docker(user, "node", "ls", "--format", "{{.Status}} {{.Availability}}").splitlines()
@@ -26,6 +51,10 @@ def cluster(config):
     seen = set()
     for line in services.splitlines():
         name, ratio = line.split()
+        if name == "pulsar_pulsar-manager-bootstrap":
+            check_bootstrap(user, name, ratio)
+            seen.add(name)
+            continue
         ready, desired = map(int, ratio.split("/"))
         if ready != desired or desired < 1:
             raise ValueError("replicas unavailable")

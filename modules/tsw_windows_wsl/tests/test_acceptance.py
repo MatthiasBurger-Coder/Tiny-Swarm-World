@@ -125,6 +125,42 @@ class AcceptanceTests(unittest.TestCase):
         self.assertTrue(result["replicas"])
         self.assertFalse(result["networks"])
 
+    def bootstrap_cluster(self, tasks, ratio="0/1", name="pulsar_pulsar-manager-bootstrap"):
+        services = [f"service{i}" for i in range(18)]
+        counts = [3] + [1] * 17
+        rows = [f"{service} {n}/{n}" for service, n in zip(services, counts)]
+        responses = ["Ready Active\n" * 3, "\n".join([*rows, f"{name} {ratio}"])]
+        for n in counts:
+            responses.extend(["\n".join(map(str, range(n))),
+                              json.dumps([{"Status": {"State": "running"},
+                                           "NetworksAttachments": [{}]}] * n)])
+        responses.extend(["\n".join(t["ID"] for t in tasks), json.dumps(tasks)])
+        with patch("modules.tsw_windows_wsl.acceptance_probes.docker", side_effect=responses):
+            return cluster(dict(user="test", replicas=20, services=[*services, name]))
+
+    def test_ac08_completed_bootstrap_with_18_running_services(self):
+        success = dict(ID="b", Slot=1, DesiredState="shutdown", CreatedAt="2026-01-01T00:00:00.1Z",
+                       Status=dict(State="complete", ContainerStatus=dict(ExitCode=0)))
+        failed = dict(success, ID="a", CreatedAt="2026-01-01T00:00:00Z",
+                      Status=dict(State="failed", ContainerStatus=dict(ExitCode=1)))
+        for history in ([success], [failed, success], [success, failed]):
+            self.assertTrue(all(self.bootstrap_cluster(history).values()))
+        for history in ([], [failed], [success, dict(failed, CreatedAt="2026-01-02T00:00:00Z")],
+                        [success, dict(failed, CreatedAt=success["CreatedAt"])],
+                        [success, dict(failed, DesiredState="running")],
+                        [dict(success, Status=dict(State="running", ContainerStatus=dict(ExitCode=0)))],
+                        [dict(success, Status=dict(State="complete"))]):
+            with self.subTest(history=history), self.assertRaises(ValueError):
+                self.bootstrap_cluster(history)
+        for code in (1, False, "0"):
+            with self.subTest(code=code), self.assertRaises(ValueError):
+                self.bootstrap_cluster([dict(success, Status=dict(State="complete",
+                                                                  ContainerStatus=dict(ExitCode=code)))])
+        with self.assertRaises(ValueError):
+            self.bootstrap_cluster([success], ratio="1/1")
+        with self.assertRaises(ValueError):
+            self.bootstrap_cluster([success], name="other_pulsar-manager-bootstrap")
+
     @patch("modules.tsw_windows_wsl.acceptance_probes.request")
     def test_public_page_is_not_authenticated_evidence(self, request):
         request.return_value = (200, b"")

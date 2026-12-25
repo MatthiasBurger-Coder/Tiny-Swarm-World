@@ -46,7 +46,10 @@ Plan fields (JSON):
 - user is tswoperator. repository is the guest checkout under its home.
   image is the approved local Ubuntu image path. image_sha256, lab_sha256,
   hooks_sha256 and site_sha256 pin the image, lab.ps1, fixtures.ps1 and site.ps1.
-- services lists exact Swarm service names. replicas is the desired total.
+- services lists all exact Swarm service names, including the one-shot
+  `pulsar_pulsar-manager-bootstrap`. replicas counts only long-running replicas.
+  The bootstrap must settle at 0/1 with a uniquely latest completed task
+  and exit code 0. An older success cannot satisfy a failed or pending retry.
   versions and recovery are nonsecret environment and recovery metadata.
   routes maps service labels under tsw.local to expected HTTP status numbers.
 - sites lists login definitions with name, path, user, password, submit, signed_in,
