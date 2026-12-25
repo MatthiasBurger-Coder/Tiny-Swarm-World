@@ -1,6 +1,8 @@
 """CLI confirmation and explicit live-consent safeguards."""
 
 from argparse import Namespace
+import os
+import sys
 
 from tiny_swarm_world.application.services.platform.workflow.types import (
     PlatformWorkflowKind,
@@ -70,7 +72,13 @@ def _live_consent_from_args(args: Namespace) -> LiveConsent:
     confirmed = bool(args.approve_live)
     if args.live and not confirmed:
         try:
-            answer = input(f"{LIVE_CONSENT_PROMPT} ")
+            if (getattr(args, "product_upgrade_command", False) and args.json
+                    and os.environ.get("TSW_WSL_MANAGEMENT_REVISION")):
+                # The Windows controller reads only the structured result on stdout.
+                print(LIVE_CONSENT_PROMPT, end=" ", file=sys.stderr, flush=True)
+                answer = input()
+            else:
+                answer = input(f"{LIVE_CONSENT_PROMPT} ")
             confirmed = answer.strip().lower() in LIVE_CONSENT_YES_VALUES
         except EOFError:
             confirmed = False

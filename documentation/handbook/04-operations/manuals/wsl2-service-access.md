@@ -869,6 +869,21 @@ original schema 2 installation and requests only `--preview --json`.
 The guest rejects missing or ambiguous release mappings. No task,
 checkout or installation is switched by this preview.
 
+### Execution and recovery controls
+
+Both Windows pin lists are empty. For a future approved transition,
+`Get-TswSuccessorExecutionPins` must also contain the exact preview target
+once. Linux enforces its own execution list. Keep the management checkout,
+running recovery task, linked installation and relay unchanged. A product
+switch grants no permission to start a new session.
+
+After separate release and operator approval, add `-ApplyUpdate` to the
+reviewed request and confirm the Linux prompt. For an interrupted operation
+use the same source and target with `-ApplyUpdate -RecoverUpdate`. Omit
+adoption and infrastructure arguments on recovery. Stop on any ownership
+change. Inspect the journal before retrying because the guest may already
+have committed. Repeat the original apply request to verify `no_op`.
+
 ### WSL-10 live acceptance and handoff
 
 For [#575](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/575)
@@ -876,6 +891,13 @@ and [#579](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/579),
 record the management commit, exact source and target commits, preparation
 path and reviewed release decision. A schema 2 successor with activation
 and recovery support is still required for live acceptance.
+
+For each #579 source installation, follow the
+[source preparation and inspection contract](../../../../modules/tsw_windows_wsl/ACCEPTANCE.md#lab-contract).
+Use the original guest CLI at `17807468`. After explicit linked recovery
+activation, inspect the separately approved draft with `-InspectSource`.
+Review the six private digests before approving the final plan. A draft
+cannot authorize a release, a new registration or an upgrade.
 
 Check that unknown and unapproved targets exit with code 3 before host
 inspection. Once an executable transition is approved, compare a normal

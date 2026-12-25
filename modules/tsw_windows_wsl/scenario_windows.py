@@ -70,14 +70,17 @@ def interrupt_at(argv, checkpoint, stop, timeout=600):
 
 
 class ScenarioLab:
-    def __init__(self, config, folder):
+    def __init__(self, config, folder, plan, approval):
         self.cfg = config
+        self.approval = approval
         self.folder = folder
         self.state = Path(os.environ["LOCALAPPDATA"]) / "TinySwarmWorld" / "WSL"
         self.checkpoint = self.state / "TSW-Ubuntu.install.json"
         self.target = ["-Distro", GUEST, "-LinuxUser", config["user"],
                        "-Repository", config["repository"]]
         self.setup = [*PS[:2], "-File", SETUP, *self.target]
+        self.update = [*PS[:2], "-File", str(Path(__file__).with_name("acceptance_update.ps1")),
+                       "-Plan", str(plan), "-Approval", approval, "-RunId", folder.name]
         self.session = [*PS, "-File", SESSION, "-Distro", GUEST]
 
     def put(self, key, value):
@@ -99,6 +102,14 @@ class ScenarioLab:
 
     def baseline(self):
         require(self.cfg.get("disposable_guest") is True and self.cfg.get("protected_markers"))
+        if self.cfg["track"] != "platform":
+            require(self.cfg.get("remove_disposable_guest") is False)
+            self.require_running()
+            uid = registration()
+            require(digest(uid.encode()) == self.cfg["fixture"]["guest"])
+            self.put("registration", uid)
+            self.owned()
+            return True
         require(GUEST not in inventory() and not self.checkpoint.exists())
         require(not (self.state / "guest.json").exists())
         require(read([*PS, "-Command", f"@(Get-ScheduledTask | Where-Object TaskName -eq '{TASK}').Count"]) == "0")
@@ -123,9 +134,50 @@ class ScenarioLab:
 
     def owners(self):
         session = read(self.session)
+        return dict(task="Session task status: Running" in session, relay=self.bridge_running())
+
+    def bridge_running(self):
         relay = read([*PS, "-Command",
                       "(Get-Service -Name TinySwarmWorldWslBridge -ErrorAction Stop).Status.ToString()"])
-        return dict(task="Session task status: Running" in session, relay=relay == "Running")
+        return relay == "Running"
+
+    def upgrade_session(self, name, mode):
+        require(name in ("upgrade", "recover_upgrade") and mode in ("bind", "baseline", "check", "observe"))
+        task = command([*self.update, "-Scenario", name, "-SessionCheck", mode]).returncode == 0
+        require(task)
+        relay = self.bridge_running()
+        require(relay)
+        return dict(task=task, relay=relay)
+
+    def require_running(self):
+        require(GUEST in inventory(True))
+
+    def stop_upgrade(self):
+        self.require_running()
+        self.stop()
+        # Confirm before waiting for the interrupted wrapper to exit.
+        require(GUEST not in inventory(True))
+        self.put("upgrade-stopped", self.approval)
+
+    def await_upgrade_restart(self, timeout=300):
+        # Listing running registrations is passive. An exec, even /usr/bin/true,
+        # would start the guest and invalidate the recovery observation.
+        self.owned()
+        require(self.get("upgrade-stopped") == self.approval)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.owned()
+            if GUEST in inventory(True):
+                self.upgrade_session("recover_upgrade", "check")
+                try:
+                    ready = cluster(self.cfg)
+                except (RuntimeError, ValueError, subprocess.TimeoutExpired):
+                    ready = {}
+                if all(ready.get(key) is True for key in ("nodes", "replicas", "networks")):
+                    self.upgrade_session("recover_upgrade", "check")
+                    return
+            time.sleep(5)
+        raise Blocked("independent upgrade session recovery unavailable")
 
     def conflict(self):
         # site.ps1 holds the port. Require a live finding and leave the listener untouched.
@@ -174,6 +226,7 @@ class ScenarioLab:
                     and not report["Findings"])
 
     def cleanup(self):
+        require(self.cfg.get("track") == "platform")
         require(self.cfg.get("remove_disposable_guest") is True)
         self.owned()
         checked([*self.session, "-Remove"])
@@ -188,8 +241,17 @@ class ScenarioLab:
             self.put("registration", registration())
         self.owned()
         if name == "prepare":
-            return {"ok": self.guest("git", "-C", self.cfg["repository"], "rev-parse", "HEAD")
-                    == self.cfg["candidate"]}
+            require(self.guest("git", "-C", self.cfg["repository"], "rev-parse", "HEAD")
+                    == self.cfg["candidate"])
+            return {"ok": True}
+        if name == "source_baseline":
+            self.upgrade_session(self.cfg["track"], "bind")
+            self.require_running()
+            require(command([*self.update, "-Scenario", "prepare"], timeout=1800).returncode == 0)
+            self.require_running()
+            require(self.guest("git", "-C", self.cfg["management_repository"], "rev-parse", "HEAD")
+                    == self.cfg["management"])
+            return {"ok": True}
         if name == "interrupt":
             return self.install_interruption()
         if name == "resume":
@@ -227,10 +289,14 @@ class ScenarioLab:
                         journal=self.phase("started"))
         if name == "diagnose":
             return self.get("act-diagnose.json")["facts"]
+        if name in ("source_baseline", "upgrade", "recover_upgrade"):
+            from .scenario_upgrade import verify_source_identity
+            before = name == "source_baseline"
+            session = self.upgrade_session(self.cfg["track"], "baseline" if before else "observe")
+            verify_source_identity(self, before)
+            return dict(**self.get("act-" + name + ".json")["facts"], identity=True, **session)
         ready = healthy(self.cfg)
         if name in ("resume", "repeat"):
             return dict(installed=self.phase("returned") and ready, **self.owners())
-        if name in ("upgrade", "recover_upgrade"):
-            return dict(**self.get("act-" + name + ".json")["facts"], **self.owners())
         return dict(restarted=ready, automatic=ready, fault_seen=name == "fault" and
                     self.get("act-fault.json")["facts"]["ok"])

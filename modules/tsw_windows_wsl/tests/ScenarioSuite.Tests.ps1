@@ -1,11 +1,13 @@
 BeforeAll {
     $module = (Resolve-Path "$PSScriptRoot/..").Path
     $root = (Resolve-Path "$module/../..").Path
+    . "$module/setup_plan.ps1"
+    . "$module/acceptance_preflight.ps1"
 }
 
 Describe 'WSL-12 technical gate without a live runner' {
     It 'parses the complete acceptance bridge without executing it' {
-        foreach ($script in 'lab.ps1','fixtures.ps1','site.ps1','resume_acceptance.ps1') {
+        foreach ($script in 'lab.ps1','fixtures.ps1','site.ps1','resume_acceptance.ps1','acceptance_preflight.ps1','acceptance_update.ps1') {
             $tokens = $null
             $errors = $null
             $null = [Management.Automation.Language.Parser]::ParseFile(
@@ -14,12 +16,222 @@ Describe 'WSL-12 technical gate without a live runner' {
         }
     }
 
+    It 'keeps noisy child output out of action and observation records' {
+        $display = [Collections.Generic.List[string]]::new()
+        function Out-Host { process { $display.Add($_) } }
+        function python.exe {
+            $stepName = $args[4]
+            $id = $args[6]
+            $destination = $args[10]
+            Write-Output 'child progress'
+            @{run=$id;step=$stepName;candidate='fixture';management='policy';profile='clean';kind='windows-live'
+              facts=@{ok=$true}} | ConvertTo-Json | Set-Content -LiteralPath $destination
+            $global:LASTEXITCODE = 0
+        }
+        Copy-Item "$module/site.ps1" $TestDrive
+        $run = 'b' * 32
+        $null = New-Item -ItemType Directory -Path (Join-Path $TestDrive $run)
+        $plan = Join-Path $TestDrive 'profile.json'
+        @{candidate='fixture';management='policy';profile='clean'} | ConvertTo-Json | Set-Content -LiteralPath $plan
+        foreach ($step in 'act-session','observe-resume') {
+            $reply = & "$TestDrive/site.ps1" -Step $step -RunId $run -Plan $plan
+            ($reply -is [hashtable]) | Should -BeTrue
+            $reply.ok | Should -BeTrue
+        }
+        $display.Count | Should -Be 1
+        $display[0] | Should -BeExactly 'child progress'
+    }
+
+    It 'preserves blocked and failed child exits even with progress' {
+        function Out-Host { process {} }
+        function python.exe {
+            Write-Output 'child progress'
+            $global:LASTEXITCODE = if ($args[4] -ceq 'act-session') { 2 } else { 1 }
+        }
+        Copy-Item "$module/site.ps1" $TestDrive
+        $plan = Join-Path $TestDrive 'profile.json'
+        '{}' | Set-Content -LiteralPath $plan
+        { & "$TestDrive/site.ps1" -Step act-session -RunId ('c' * 32) -Plan $plan } |
+            Should -Throw '*WSL12_BLOCKED*'
+        { & "$TestDrive/site.ps1" -Step observe-resume -RunId ('c' * 32) -Plan $plan } |
+            Should -Throw '*Scenario unavailable*'
+        $global:LASTEXITCODE = 0
+    }
+
+    It 'returns blocked before attempting a host reservation for an unsupported upgrade' {
+        $lab = New-Item -ItemType Directory -Path "$TestDrive/controller/modules/wsl" -Force
+        foreach ($file in 'resume_acceptance.ps1','acceptance_update.ps1','acceptance_preflight.ps1') {
+            Copy-Item "$module/$file" $lab.FullName
+        }
+        $management = Join-Path $TestDrive ('tsw-management-' + ('e'*40))
+        $policy = New-Item -ItemType Directory -Path "$management/modules/tsw_windows_wsl" -Force
+        Copy-Item "$module/setup_plan.ps1","$module/diagnostics.ps1" $policy.FullName
+        @'
+param($Distro,$LinuxUser,$Repository,$InstallationRepository,$SourceRevision,$TargetRevision,
+      [switch]$Update,[switch]$ApproveRelayInspection,[switch]$ApplyUpdate,[switch]$RecoverUpdate)
+if ($Update -and $ApproveRelayInspection -and $ApplyUpdate -and $RecoverUpdate -and
+    $Repository -ceq '/home/tswoperator/management' -and $InstallationRepository -ceq '/home/tswoperator/two' -and
+    $TargetRevision -ceq ('d'*40) -and $SourceRevision -ceq '1780746861b9e09ed3abf4717ee63229a1819a15') { exit 0 }
+exit 9
+'@ | Set-Content "$management/setup_wsl.ps1"
+        @'
+function Get-TswWindowsRevision { if ($args.Count) { 'e' * 40 } else { 'd' * 40 } }
+function python.exe { $global:LASTEXITCODE = 0 }
+function New-ScheduledTaskAction { throw 'Unexpected task action' }
+function Register-ScheduledTask { throw 'Unexpected registration' }
+'@ | Set-Content "$lab/setup_adapters.ps1"
+        $plan = Join-Path $TestDrive 'denied.json'
+        $config = @{user='tswoperator';repository='/home/tswoperator/controller'
+          fixture=@{creation=('b'*64)}
+          source='1780746861b9e09ed3abf4717ee63229a1819a15';candidate=('d'*40)
+          management=('e'*40);management_repository='/home/tswoperator/management';upgrades=@{}}
+        foreach ($name in 'upgrade','recover_upgrade') {
+            $path = if ($name -eq 'upgrade') { '/home/tswoperator/one' } else { '/home/tswoperator/two' }
+            $config.upgrades[$name] = @{installation=$path;active="$path/.tiny-swarm-world/product/active/code"
+                journal="$path/.tiny-swarm-world/installation/product-upgrade.json"}
+        }
+        $config | ConvertTo-Json -Depth 4 | Set-Content $plan
+        $hash = (Get-FileHash $plan).Hash
+        & "$PSHOME/pwsh.exe" -NoProfile -NonInteractive -File "$lab/resume_acceptance.ps1" -Plan $plan -Approval $hash 2>$null
+        $LASTEXITCODE | Should -Be 2
+        $arguments = @('-NoProfile','-NonInteractive','-File',"$lab/acceptance_update.ps1",
+            '-Plan',$plan,'-Approval',$hash,'-RunId',('f'*32),'-Scenario','recover_upgrade','-ApplyUpdate','-RecoverUpdate')
+        & "$PSHOME/pwsh.exe" @arguments
+        $LASTEXITCODE | Should -Be 3
+        @'
+function Get-TswSuccessorPreviewPins { 'd'*40 }
+function Get-TswSuccessorExecutionPins { 'd'*40 }
+'@ | Add-Content "$policy/setup_plan.ps1"
+        @'
+function Test-TswRunningGuest { $true }
+function New-TswSetupAdapters {
+    @{ UpdateSnapshot = { @{ Snapshot=('A'*64); Correlation=('b'*64); Services=('c'*64) } } }
+}
+'@ | Set-Content "$policy/setup_adapters.ps1"
+        $null = New-Item -ItemType Directory -Path (Join-Path $TestDrive ('f'*32))
+        $inspect = $arguments[0..($arguments.Count-3)]
+        & "$PSHOME/pwsh.exe" @arguments
+        $LASTEXITCODE | Should -Be 3
+        & "$PSHOME/pwsh.exe" @inspect -SessionCheck bind
+        $LASTEXITCODE | Should -Be 0
+        & "$PSHOME/pwsh.exe" @inspect -SessionCheck bind
+        $LASTEXITCODE | Should -Be 3
+        & "$PSHOME/pwsh.exe" @arguments
+        $LASTEXITCODE | Should -Be 0
+        $adapter = Get-Content -Raw "$policy/setup_adapters.ps1"
+        foreach ($drift in @(
+            $adapter.Replace("'A'*64","'D'*64"),
+            $adapter.Replace("'b'*64","'d'*64"),
+            $adapter.Replace("'c'*64","'d'*64"),
+            $adapter.Replace('$true','$false')
+        )) {
+            Set-Content "$policy/setup_adapters.ps1" $drift
+            & "$PSHOME/pwsh.exe" @arguments
+            $LASTEXITCODE | Should -Be 3
+        }
+        Set-Content "$policy/setup_adapters.ps1" $adapter
+        $config.track = 'upgrade'
+        $config.fixture = @{guest=('a'*64)}
+        $config | ConvertTo-Json -Depth 4 | Set-Content $plan
+        $inspectArgs = @('-NoProfile','-NonInteractive','-File',"$lab/resume_acceptance.ps1",
+            '-Plan',$plan,'-Approval',(Get-FileHash $plan).Hash,'-InspectSource')
+        Copy-Item "$module/provision.ps1" $lab.FullName
+        @'
+function Get-TswGuestInventory {
+    @{Target=@{Name='TSW-Ubuntu';Version=2;Id='owned';Path='dedicated'}; ExpectedPath='dedicated'
+      Record=@{Distro='TSW-Ubuntu';LinuxUser='tswoperator';Id='owned';Status='verified';Revision=('d'*40)}}
+}
+'@ | Set-Content "$lab/provision_adapters.ps1"
+        @'
+function Get-ScheduledTask {}
+function python.exe {
+    $global:LASTEXITCODE = 0
+    if ($args[-1] -eq 'observe') {
+        @{guest=('a'*64);creation=('b'*64);manager=('c'*64);worker1=('d'*64);worker2=('e'*64)
+          installation=('f'*64)} | ConvertTo-Json -Compress
+    }
+}
+function New-TswBundleDirectory { New-Item -ItemType Directory -Path "$PSScriptRoot/private" }
+'@ | Add-Content "$lab/setup_adapters.ps1"
+        Set-Content "$policy/setup_adapters.ps1" $adapter.Replace("'b'*64","'a'*64")
+        & "$PSHOME/pwsh.exe" @inspectArgs 2>$null
+        $LASTEXITCODE | Should -Be 2
+        Test-Path "$lab/private" | Should -BeFalse
+        Set-Content "$policy/setup_adapters.ps1" $adapter
+        $result = & "$PSHOME/pwsh.exe" @inspectArgs
+        $LASTEXITCODE | Should -Be 0
+        $result | Should -BeExactly 'private'
+        (Get-Content -Raw "$lab/private/fixture.json" | ConvertFrom-Json -AsHashtable).Count | Should -Be 6
+        & "$PSHOME/pwsh.exe" @inspectArgs -Remove 2>$null
+        $LASTEXITCODE | Should -Be 2
+        Add-Content $plan ' '
+        & "$PSHOME/pwsh.exe" @arguments
+        $LASTEXITCODE | Should -Be 3
+        $global:LASTEXITCODE = 0
+    }
+
+    It 'requires the running recovery task for the exact installation' {
+        . "$module/successor_session.ps1"
+        function Get-TswReviewedSuccessorPlan($Plan) { $Plan }
+        function Get-TswSessionOwnerSid { 'fixture-owner' }
+        function Assert-TswSuccessorHelper {}
+        function Assert-TswPhysicalSessionDirectory {}
+        function Assert-TswSessionRegistration {}
+        function Get-TswSessionTarget { $fixtureLink }
+        $id = [guid]::NewGuid().ToString()
+        $guest = [pscustomobject]@{DistributionName='TSW-Ubuntu';PSChildName=$id}
+        $plan = @{Distro='TSW-Ubuntu';LinuxUser='tswoperator';Repository='/home/tswoperator/management'
+            InstallationRepository='/home/tswoperator/one'}
+        $fixtureLink = @{LinuxUser=$plan.LinuxUser;InstallationRepository=$plan.InstallationRepository
+            Repository='/home/tswoperator/helper';Registration=$id;Services=('c'*64)
+            Revision='46071658a0773693b9205290183a2d02e144d55a'}
+        $digest = 'A'*64
+        $helper = "$env:USERPROFILE\fixture\modules\tsw_windows_wsl"
+        $action = @{Execute=(Join-Path $PSHOME 'pwsh.exe')
+            Arguments=('-NoProfile -NonInteractive -File "{0}/session_start.ps1" -Distro TSW-Ubuntu -Digest {1} -ApproveRootObservations -Linked -ApproveServiceRecovery' -f $helper,$digest)}
+        $task = @{State='Running';Actions=@($action);TaskName='TinySwarmWorld-Session-TSW-Ubuntu'
+            Description="Tiny Swarm World WSL session v1 fixture-owner TSW-Ubuntu recovery-nodes $digest"}
+        { Get-TswSuccessorLink $plan $task @($guest) 'TSW-Ubuntu' } | Should -Not -Throw
+        $plan.InstallationRepository = '/home/tswoperator/two'
+        { Get-TswSuccessorLink $plan $task @($guest) 'TSW-Ubuntu' } | Should -Throw '*does not match*'
+        $plan.InstallationRepository = $fixtureLink.InstallationRepository
+        $task.State = 'Ready'
+        { Get-TswSuccessorLink $plan $task @($guest) 'TSW-Ubuntu' } | Should -Throw '*linked recovery*'
+        $task.State = 'Running'
+        $task.Description = $task.Description.Replace('recovery-nodes','observed-nodes')
+        { Get-TswSuccessorLink $plan $task @($guest) 'TSW-Ubuntu' } | Should -Throw '*linked recovery*'
+    }
+
+    It 'admits only executable, disjoint upgrade fixtures on the reviewed candidate' {
+        function New-TestInstallation([string]$Path) {
+            @{installation=$Path; active="$Path/.tiny-swarm-world/product/active/code"
+              journal="$Path/.tiny-swarm-world/installation/product-upgrade.json"}
+        }
+        $config = @{user='tswoperator';repository='/home/tswoperator/controller'
+            management_repository='/home/tswoperator/management'
+            source='1780746861b9e09ed3abf4717ee63229a1819a15';candidate=('d'*40)
+            upgrades=@{upgrade=(New-TestInstallation '/home/tswoperator/one')
+                       recover_upgrade=(New-TestInstallation '/home/tswoperator/two')}}
+        { Assert-TswAcceptanceUpgrade $config ('e'*40) } | Should -Throw '*mismatch*'
+        Mock Get-TswSuccessorPreviewPins { 'd'*40 }
+        { Assert-TswAcceptanceUpgrade $config $config.candidate } | Should -Throw '*executable*'
+        Mock Get-TswSuccessorExecutionPins { 'd'*40 }
+        { Assert-TswAcceptanceUpgrade $config $config.candidate } | Should -Not -Throw
+        $config.upgrades.upgrade.active = '/home/tswoperator/other'
+        { Assert-TswAcceptanceUpgrade $config $config.candidate } | Should -Throw '*evidence*'
+        foreach ($path in '/home/tswoperator/two','/home/tswoperator/two/nested','/home/tswoperator/controller/src',
+                          '/home/tswoperator/management/src') {
+            $config.upgrades.upgrade = New-TestInstallation $path
+            { Assert-TswAcceptanceUpgrade $config $config.candidate } | Should -Throw '*overlap*'
+        }
+    }
+
     It 'discovers the packaged entry point without invoking Windows setup' {
         Push-Location $root
         try {
             $manifest = python.exe -B -m modules.tsw_windows_wsl.scenario_suite --list | ConvertFrom-Json
             $LASTEXITCODE | Should -Be 0
-            $manifest.scenarios.Count | Should -Be 15
+            $manifest.scenarios.Count | Should -Be 16
             $manifest.steps.'act-session' | Should -BeExactly 'resume'
             $manifest.steps.'act-recover_upgrade' | Should -BeExactly 'recover_upgrade'
             $manifest.steps.'observe-cleanup' | Should -BeExactly 'cleanup'

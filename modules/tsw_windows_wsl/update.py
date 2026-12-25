@@ -30,7 +30,7 @@ def revision_refusal(observed: str, *, successor: bool = False) -> str:
         "9d1de0ae3213804aefcc7bb6321134643ddf5c6f": "package 0.6.3 (Beta-1 development, #574 merge 9d1de0ae)",
         TARGET_REVISION: f"release {TARGET_RELEASE} (target checkout)",
     }.get(observed, "unknown revision")
-    expected = (f"WSL preview requires source {WSL_BETA_SOURCE.product.revision}."
+    expected = (f"WSL update requires source {WSL_BETA_SOURCE.product.revision}."
                 if successor else f"Prepared Git requires source {SOURCE_RELEASE} ({SOURCE_REVISION}) -> "
                 f"target {TARGET_RELEASE} ({TARGET_REVISION}).")
     return (
@@ -83,13 +83,16 @@ def verify_relay(distro: str) -> tuple[str, str, str]:
     return nodes, relay, handle
 
 
-def recorded_version(root: Path, *, successor: bool = False) -> str:
+def recorded_version(root: Path, *, successor: str | None = None) -> str:
     manifest = JsonManifestRepository(root / ".tiny-swarm-world/installation/manifest.json").load().manifest
     if successor:
+        executable = policy.executable_wsl_successor(successor)
         require(manifest is not None and manifest.host == "wsl2" and manifest.schema_version == 2
-                and manifest.installation_profile is not None and manifest.product == WSL_BETA_SOURCE.product,
-                "Expected the original WSL installation")
-        return WSL_BETA_SOURCE.product.release
+                and manifest.installation_profile is not None
+                and (manifest.product == WSL_BETA_SOURCE.product
+                     or (executable is not None and manifest.product == executable.product)),
+                "Expected the pinned WSL installation")
+        return manifest.product.release
     if manifest is None:
         return "unrecorded (Linux inventory or recovery journal required)"
     product = manifest.product
@@ -105,11 +108,13 @@ def target_release(args: argparse.Namespace) -> str:
         return TARGET_RELEASE
     require(args.source == WSL_BETA_SOURCE.product.revision
             and bool(re.fullmatch("[0-9a-f]{64}", args.session_correlation or ""))
-            and not (args.apply or args.resume or args.inventory), "Initial WSL preview only")
+            and not args.inventory, "Expected a linked WSL installation without adoption")
     matches = [item for item in policy.WSL_SUCCESSORS if item.product.revision == args.target]
     require(len(matches) == 1, "Unknown or ambiguous WSL successor")
     tag = matches[0].product.release
     require(policy.wsl_successor(tag) == matches[0], "Unreviewed WSL successor")
+    if args.apply or args.resume:
+        require(policy.executable_wsl_successor(tag) == matches[0], "WSL successor is preview only")
     return tag
 
 
@@ -138,7 +143,7 @@ def prepare(args: argparse.Namespace) -> tuple[str, str, list[str]]:
         verify_session(root, os.environ["WSL_DISTRO_NAME"], args.session_correlation)
     else:
         workspace.verify_checkout(root, args.source, upgrade_source=True)
-    current = recorded_version(root, successor=successor)
+    current = recorded_version(root, successor=target if successor else None)
     if args.infrastructure:
         workspace.directory(args.infrastructure, private=True)
     if args.inventory:
@@ -212,7 +217,8 @@ def main(argv: list[str]) -> None:
         sys.exit("Update blocked. Check source, inventory, relay ownership and original operation.")
     successor = args.source == WSL_BETA_SOURCE.product.revision
     source = WSL_BETA_SOURCE.product.release if successor else SOURCE_RELEASE
-    impact = ("Linux: initial preview only. Activation unavailable." if successor else
+    preview_only = successor and policy.executable_wsl_successor(target) is None
+    impact = ("Linux: initial preview only. Activation unavailable." if preview_only else
               "Linux: stage code, environment and configuration, retain component images.")
     print(f"Current manifest: {current}. Prepared Git source {source} ({args.source}) "
           f"-> target {target} ({args.target}).\n"
@@ -223,9 +229,9 @@ def main(argv: list[str]) -> None:
     os.environ.pop("TSW_INFRA_ROOT", None)
     if args.infrastructure:
         os.environ["TSW_INFRA_ROOT"] = str(args.infrastructure)
-    if args.apply:
-        run_checked(["--preview" if value == "--live" else value for value in command], distro, identity)
     session = (args.installation, args.session_correlation) if successor else None
+    if args.apply:
+        run_checked(["--preview" if value == "--live" else value for value in command], distro, identity, session)
     run_checked(command, distro, identity, session)
 
 

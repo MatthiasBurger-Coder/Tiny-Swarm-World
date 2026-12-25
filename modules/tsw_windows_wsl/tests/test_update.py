@@ -24,6 +24,18 @@ class UpdateTests(unittest.TestCase):
         self.relay = self.enterContext(patch.object(update, "verify_relay"))
         self.cli = self.enterContext(patch("tiny_swarm_world.__main__.cli"))
 
+    def test_wsl_json_consent_requires_an_answer_and_keeps_stdout_clean(self):
+        from tiny_swarm_world.infrastructure.adapters.cli.consent import _live_consent_from_args
+        from tiny_swarm_world.domain.preflight import LIVE_CONSENT_PROMPT
+
+        args = Mock(product_upgrade_command=True, json=True, live=True, approve_live=False)
+        with patch.dict(os.environ, TSW_WSL_MANAGEMENT_REVISION="a" * 40):
+            for answer, expected in (("", False), ("no\n", False), ("yes\n", True)):
+                with patch("sys.stdin", StringIO(answer)), patch("sys.stdout", StringIO()) as output:
+                    self.assertEqual(_live_consent_from_args(args).accepted, expected)
+                    self.assertEqual(output.getvalue(), "")
+        self.assertEqual(self.output.getvalue().count(LIVE_CONSENT_PROMPT), 3)
+
     def test_preview_anchors_existing_checkout_and_preserves_consent(self):
         update.main(self.args)
         self.checkout.assert_called_once_with(Path(self.args[0]), update.SOURCE_REVISION, upgrade_source=True)
@@ -77,6 +89,47 @@ class UpdateTests(unittest.TestCase):
             with patch.object(update.policy, "WSL_SUCCESSORS", (pin, other)), self.assertRaises(SystemExit):
                 update.main(args)
         self.checkout.assert_not_called()
+        self.relay.assert_not_called()
+        self.cli.assert_not_called()
+
+    def executable_fixture(self):
+        args, pin = self.successor_fixture()
+        self.enterContext(patch.object(update.policy, "WSL_EXECUTABLE_REVISIONS", (pin.product.revision,)))
+        return args, pin
+
+    def test_executable_successor_previews_before_apply_recovery_and_repeat_without_auto_consent(self):
+        args, pin = self.executable_fixture()
+        update.main([*args, "--apply"])
+        self.record.return_value.load.return_value.manifest.product = pin.product
+        update.main([*args, "--apply", "--resume"])
+        update.main([*args, "--apply"])
+        self.assertIn(f"Current manifest: {pin.product.release}", self.output.getvalue())
+        self.assertNotIn("Activation unavailable", self.output.getvalue())
+        self.assertEqual(self.cli.call_args_list, [
+            call(["product", "upgrade", "--to", pin.product.release, mode, "--json", *extra])
+            for extra in ([], ["--recover"], []) for mode in ("--preview", "--live")
+        ])
+        self.assertEqual(self.checkpoint.call_count, 9)
+        self.assertEqual(self.relay.call_count, 9)
+
+    def test_executable_successor_blocks_changed_creation_between_preview_and_live(self):
+        args, pin = self.executable_fixture()
+        self.checkpoint.side_effect = [b"creation", b"changed"]
+        with self.assertRaises(SystemExit) as stopped:
+            update.main([*args, "--apply"])
+        self.assertEqual(stopped.exception.code, 1)
+        self.cli.assert_called_once_with(["product", "upgrade", "--to", pin.product.release, "--preview", "--json"])
+
+    def test_executable_successor_rejects_adoption_recovery_overrides_and_target_drift(self):
+        args, pin = self.executable_fixture()
+        for extra in (["--inventory", "/home/operator/file"],
+                      ["--resume", "--infrastructure", "/home/operator/private"]):
+            with self.assertRaises(SystemExit):
+                update.main([*args, "--apply", *extra])
+        self.record.return_value.load.return_value.manifest.product = pin.product.model_copy(
+            update={"dependency_lock": "sha256:" + "0" * 64})
+        with self.assertRaises(SystemExit):
+            update.main([*args, "--apply", "--resume"])
         self.relay.assert_not_called()
         self.cli.assert_not_called()
 

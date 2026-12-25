@@ -6,10 +6,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from modules.tsw_windows_wsl.acceptance_probes import api_data, cluster
-from modules.tsw_windows_wsl.acceptance_windows import require_reservation
+from modules.tsw_windows_wsl.acceptance_windows import ROOT, require_reservation
 
-from modules.tsw_windows_wsl.acceptance import advance, resumed
-from modules.tsw_windows_wsl.acceptance_audit import SCENARIOS, audit, qualify
+from modules.tsw_windows_wsl.acceptance import advance, resumed, start
+from modules.tsw_windows_wsl.acceptance_audit import SOURCE_IDS, TRACKS, audit, qualify, scenarios
 
 
 class AcceptanceTests(unittest.TestCase):
@@ -17,8 +17,10 @@ class AcceptanceTests(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.path = Path(work.name) / "result.json"
-        self.report = dict(profile="clean", approval="first", run="one", candidate="abc", source="def",
-                           guide="rev", rows=[], pending=None)
+        self.report = dict(profile="clean", approval="first", run="one", candidate="a"*40, source="b"*40,
+                           track="platform", campaign="f"*32, configuration="e"*64,
+                           services=["web"], versions={"test": 1}, recovery={"enabled": True},
+                           management="c"*40, guide="d"*40, rows=[], pending=None)
         self.lab = Mock()
         self.lab.act.return_value = 0
         self.lab.observe.side_effect = lambda name, run, keys: (0, dict.fromkeys(keys, True), False)
@@ -36,12 +38,61 @@ class AcceptanceTests(unittest.TestCase):
         self.report = json.loads(self.path.read_bytes())
         self.current.update(session="C", boot="2")
         self.assertEqual(self.step(), 0)
-        self.assertEqual([call.args[0] for call in self.lab.act.call_args_list], list(SCENARIOS))
+        self.assertEqual([call.args[0] for call in self.lab.act.call_args_list], list(scenarios("platform")))
         other = dict(self.report, profile="existing", approval="second", run="two")
-        self.assertTrue(qualify(self.report, other))
+        self.assertFalse(qualify(self.report, other))
+        self.assertIn(other["management"], self.path.with_suffix(".md").read_text(encoding="utf-8"))
+        self.assertFalse(qualify(self.report, dict(other, management="e"*40)))
+        for revision in (None, other["source"], other["candidate"], "short"):
+            self.assertEqual(audit(dict(other, management=revision)), "FAIL")
+        legacy = other.copy()
+        del legacy["management"]
+        self.assertEqual(audit(legacy), "FAIL")
         self.assertFalse(qualify(self.report, dict(other, candidate="different")))
         self.report["rows"][0]["kind"] = "fixture"
-        self.assertFalse(qualify(self.report, other))
+        self.assertEqual(audit(self.report), "FAIL")
+
+    def test_only_six_disjoint_complete_runs_in_one_campaign_qualify(self):
+        reports = []
+        for profile in ("clean", "existing"):
+            for track in TRACKS:
+                n = len(reports) + 1
+                fixture = None if track == "platform" else {
+                    key: f"{10*n+i:064x}" for i, key in enumerate(SOURCE_IDS)}
+                report = dict(self.report, run=f"{n:032x}", approval=f"{n:064x}", rows=[],
+                              profile=profile, track=track, fixture=fixture)
+                self.lab.reset_mock()
+                for i in range(3):
+                    code = advance(self.path, report, self.lab, dict(host="test", session=i, boot=i//2))
+                    if code != 3:
+                        break
+                self.assertEqual(code, 0)
+                calls = [call.args[0] for call in self.lab.act.call_args_list]
+                self.assertEqual(calls, list(scenarios(track)))
+                if fixture:
+                    self.assertEqual(calls, ["source_baseline", track])
+                reports.append(report)
+        self.assertTrue(qualify(*reversed(reports)))
+        self.assertFalse(qualify(*reports[:-1]))
+        for change in (dict(profile="clean"), dict(track="upgrade"), dict(run=reports[2]["run"]),
+                       dict(approval=reports[1]["approval"]), dict(services=["other"]), dict(campaign="e"*32),
+                       dict(configuration="a"*64), dict(management="d"*40), dict(rows=reports[-1]["rows"][1:])):
+            self.assertFalse(qualify(*reports[:-1], dict(reports[-1], **change)))
+        for key in SOURCE_IDS:
+            reused = dict(reports[-1]["fixture"], **{key: reports[1]["fixture"][key]})
+            self.assertFalse(qualify(*reports[:-1], dict(reports[-1], fixture=reused)))
+        reports[-1]["rows"][0]["actual"]["data"] = False
+        self.assertFalse(qualify(*reports))
+
+    @patch("modules.tsw_windows_wsl.acceptance.inventory")
+    def test_retained_guest_requires_running_registration_and_right_profile(self, inventory):
+        cfg = dict(self.report, track="upgrade")
+        for installed, running in ((set(), set()), ({"TSW-Ubuntu"}, set()),
+                                   ({"TSW-Ubuntu", "Other"}, {"TSW-Ubuntu"})):
+            inventory.side_effect = [installed, running]
+            with self.assertRaises(ValueError):
+                start(cfg, "approval", self.lab)
+        self.lab.adapter.assert_not_called()
 
     def test_failed_or_repaired_observations_stop_execution(self):
         for facts, repaired in [({}, False), ({"readonly": "true"}, False),
@@ -82,9 +133,13 @@ class AcceptanceTests(unittest.TestCase):
 
     @patch("modules.tsw_windows_wsl.acceptance_windows.read")
     def test_only_reserved_plan_can_enter_live_mode(self, read):
-        read.return_value = 'pwsh -Plan "lab.json" -Approval approved -ContinueOnly'
+        launcher = ROOT / "modules/tsw_windows_wsl/resume_acceptance.ps1"
+        read.return_value = f'-NoProfile -File "{launcher}" -Plan "lab.json" -Approval approved -ContinueOnly'
         require_reservation("lab.json", "approved")
         with self.assertRaises(ValueError):
             require_reservation("other.json", "approved")
         with self.assertRaises(ValueError):
             require_reservation("lab.json", "changed")
+        read.return_value = 'pwsh -Plan "lab.json" -Approval approved -ContinueOnly'
+        with self.assertRaises(ValueError):
+            require_reservation("lab.json", "approved")

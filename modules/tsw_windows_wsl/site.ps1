@@ -10,9 +10,16 @@ function Invoke-Scenario([string]$Name) {
     $outcome = Join-Path $dir "$Name.json"
     if (Test-Path -LiteralPath $outcome) { throw 'Repeated step' }
     # Keep interactive prompts on the console. Only read the structured result.
-    & python.exe -B -m modules.tsw_windows_wsl.scenario_suite --step $Name --run $RunId --plan $Plan --result $outcome
-    if ($LASTEXITCODE -eq 2) { throw 'WSL12_BLOCKED' }
-    if ($LASTEXITCODE -ne 0) { throw 'Scenario unavailable' }
+    $arguments = @('-B', '-m', 'modules.tsw_windows_wsl.scenario_suite', '--step', $Name,
+        '--run', $RunId, '--plan', $Plan, '--result', $outcome)
+    if ($Name.StartsWith('act-', [StringComparison]::Ordinal)) {
+        & python.exe @arguments | Out-Host
+    } else {
+        & python.exe @arguments | Out-Null
+    }
+    $code = $LASTEXITCODE
+    if ($code -eq 2) { throw 'WSL12_BLOCKED' }
+    if ($code -ne 0) { throw 'Scenario unavailable' }
     $item = Get-Item -LiteralPath $outcome
     if ($item.Length -gt 16384 -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw 'Invalid result'
@@ -20,7 +27,7 @@ function Invoke-Scenario([string]$Name) {
     $record = Get-Content -LiteralPath $outcome -Raw | ConvertFrom-Json -AsHashtable
     if ($record.run -cne $RunId -or $record.step -cne $Name -or
         $record.candidate -cne $config.candidate -or $record.profile -cne $config.profile -or
-        $record.kind -cne 'windows-live') { throw 'Unrelated result' }
+        $record.management -cne $config.management -or $record.kind -cne 'windows-live') { throw 'Unrelated result' }
     return [hashtable]$record.facts
 }
 
@@ -43,6 +50,7 @@ function Invoke-Conflict {
 switch ($Step) {
     'baseline' {
         New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
+        if ($config.track -in 'upgrade','recover_upgrade') { return Invoke-Scenario $Step }
         & pwsh.exe -NoProfile -File ./setup_wsl.ps1 -Preflight *> $null
         if ($LASTEXITCODE) { throw 'Host unavailable' }
         & pwsh.exe -NoProfile -File ./setup_wsl.ps1 -PlanResources *> $null

@@ -10,7 +10,9 @@ import re
 import sys
 import uuid
 
-from .acceptance_audit import PROFILES, SCENARIOS, audit, passed, qualify, save
+from .acceptance_audit import (
+    PROFILES, REVISIONS, SCENARIOS, audit, passed, qualify, save, scenarios, valid_revisions, valid_track,
+)
 from .acceptance_windows import (
     GUEST, WindowsLab, digest, identity, inventory, require_reservation, validate_checkout,
 )
@@ -33,10 +35,7 @@ def resumed(pending, current):
 def validate(config, current):
     if config["profile"] not in PROFILES or current["host"] != config["host"]:
         raise ValueError("unapproved host")
-    for field in ("candidate", "source", "guide"):
-        if not re.fullmatch("[0-9a-f]{40}", config[field]):
-            raise ValueError("missing revision")
-    if config["candidate"] == config["source"] or not config["sites"] or not config["routes"]:
+    if not valid_track(config) or not valid_revisions(config) or not config["sites"] or not config["routes"]:
         raise ValueError("missing upgrade pair or login")
     for site in config["sites"]:
         if not re.fullmatch("[a-z0-9-]+", site["name"]) or not site["path"].startswith("/"):
@@ -52,17 +51,24 @@ def validate(config, current):
             raise ValueError("missing lab metadata")
 
 
+def metadata(config):
+    settings = {k: config[k] for k in ("services", "versions", "recovery", "replicas", "sites", "apis", "routes")}
+    return dict(configuration=digest(json.dumps(settings, sort_keys=True).encode()), fixture=config.get("fixture"),
+                **{k: config[k] for k in (*REVISIONS, "profile", "campaign", "track", "services", "versions", "recovery")})
+
+
 def start(config, approval, lab):
     distros = inventory()
-    if GUEST in distros or bool(distros) != (config["profile"] == "existing"):
+    retained = config["track"] != "platform"
+    if ((GUEST in distros) != retained or bool(distros - {GUEST}) != (config["profile"] == "existing")
+            or (retained and GUEST not in inventory(True))):
         raise ValueError("wrong profile")
     run = uuid.uuid4().hex
-    code, facts = lab.adapter("Baseline", "preview", run)
+    code, facts = lab.adapter("Baseline", scenarios(config["track"])[0], run)
     if code or facts.get("ready") is not True:
         raise ValueError("lab not ready")
     return dict(owner="WSL-13", scope="product-acceptance", run=run, approval=approval, pending=None, rows=[],
-                **{k: config[k] for k in ("candidate", "profile", "source", "guide",
-                                          "services", "versions", "recovery")})
+                **metadata(config))
 
 
 def record(path, report, code, facts, intervention, status="FAIL"):
@@ -82,7 +88,7 @@ def record(path, report, code, facts, intervention, status="FAIL"):
 def advance(path, report, lab, current):
     if audit(report) != "INCOMPLETE":
         return 0 if audit(report) == "PASS" else 1
-    for name in list(SCENARIOS)[len(report["rows"]):]:
+    for name in scenarios(report["track"])[len(report["rows"]):]:
         if report["pending"]:
             if report["pending"]["scenario"] != name or not resumed(report["pending"], current):
                 return 2  # uncertain outcome: never replay an action
@@ -125,9 +131,7 @@ def live(plan, path, approval):
     lab = WindowsLab(plan, config, approval)
     if path.exists():
         report = json.loads(path.read_bytes())
-        if report["approval"] != approval or any(
-            report[k] != config[k] for k in ("candidate", "profile", "source", "guide")
-        ):
+        if report["approval"] != approval or any(report.get(k) != v for k, v in metadata(config).items()):
             raise ValueError("plan changed")
     else:
         report = start(config, approval, lab)
@@ -137,7 +141,7 @@ def live(plan, path, approval):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--audit", type=Path, nargs=2)
+    parser.add_argument("--audit", type=Path, nargs=6)
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--approve-isolated-lab")
     args = parser.parse_args()
@@ -146,7 +150,7 @@ def main():
         print("PASS" if success else "NOT QUALIFIED")
         return 0 if success else 1
     if not args.plan or not args.approve_isolated_lab or sys.platform != "win32":
-        parser.error("provide both reports or an approved Windows lab")
+        parser.error("provide six reports or an approved Windows lab")
     import msvcrt
 
     plan = args.plan.resolve(strict=True)

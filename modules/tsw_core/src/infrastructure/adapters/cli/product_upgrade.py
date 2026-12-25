@@ -3,7 +3,7 @@ from argparse import ArgumentParser, Namespace
 import json
 
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
-from tiny_swarm_world.domain.lifecycle.product_upgrade import PRODUCT_UPGRADE_TARGETS, wsl_successor
+from tiny_swarm_world.domain.lifecycle.product_upgrade import PRODUCT_UPGRADE_TARGETS, executable_wsl_successor, wsl_successor
 from tiny_swarm_world.infrastructure import composition
 
 
@@ -14,7 +14,9 @@ def validate_product_args(parser: ArgumentParser, args: Namespace):
             parser.error('--adoption-manifest requires product upgrade')
         return
     if wsl_successor(args.to) is not None:
-        if not args.preview or args.live or args.recover or args.adoption_manifest:
+        if args.adoption_manifest or args.preview == args.live:
+            parser.error('WSL successor requires exactly one of --preview or --live and no adoption.')
+        if (args.live or args.recover) and executable_wsl_successor(args.to) is None:
             parser.error('Reviewed WSL successor permits initial preview only. Activation requires separate approval.')
     elif args.to not in PRODUCT_UPGRADE_TARGETS or args.preview == args.live:
         parser.error(f"product upgrade requires --to {' or '.join(PRODUCT_UPGRADE_TARGETS)} and exactly one of --preview or --live")
@@ -40,7 +42,10 @@ async def run_product_upgrade(args):
             service = composition.build_product_upgrade(adoption_file=args.adoption_manifest)
             result = await _run_request(args, service, consent)
     except (ValueError, OSError) as error:
-        if wsl_successor(args.to) is not None:
+        if executable_wsl_successor(args.to) is not None:
+            result = {'status': 'failed' if isinstance(error, OSError) else 'blocked',
+                      'diagnostics': ['WSL upgrade unavailable. Preserve both checkouts and inspect the pinned checkpoint.']}
+        elif wsl_successor(args.to) is not None:
             result = {'status': 'failed' if isinstance(error, OSError) else 'blocked',
                       'activation_allowed': False,
                       'diagnostics': ['WSL preview unavailable. Preserve the original installation and journal. '

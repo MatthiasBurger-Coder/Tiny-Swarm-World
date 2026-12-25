@@ -2,12 +2,17 @@
 import asyncio
 
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
-from tiny_swarm_world.domain.lifecycle.product_upgrade import wsl_successor
+from tiny_swarm_world.domain.lifecycle.product_upgrade import executable_wsl_successor, wsl_successor
 
 
 async def preview_product_upgrade(installation, journal, target: str, *, recovery: bool = False) -> dict[str, object]:
     checkpoint = journal.load()
-    if wsl_successor(target) is not None:
+    successor = executable_wsl_successor(target)
+    if successor and checkpoint is not None:
+        if checkpoint.plan.target != successor:
+            raise LifecycleStateError('Another product target owns the checkpoint.')
+        await asyncio.to_thread(installation.validate, checkpoint.plan)
+    if wsl_successor(target) is not None and successor is None:
         if recovery or checkpoint is not None:
             raise LifecycleStateError('WSL successor preview requires a direct installation without a product journal.')
         preview = await asyncio.to_thread(installation.preview_wsl_successor, target)

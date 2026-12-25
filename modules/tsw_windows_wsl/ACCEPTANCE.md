@@ -16,8 +16,33 @@ Windows credentials, invent release pairs or select a destructive fault target.
 
 Plan fields (JSON):
 
+- Use a unique campaign ID of 32 lowercase hexadecimal characters across
+  six separately approved plans and run directories. Set `track` to
+  `platform`, `upgrade` or `recover_upgrade` once for each profile.
+  Keep platform checks from preview through cleanup on one deployment.
+  Each upgrade track has its own running, independently provisioned source
+  installation and its own before and after checks. No task changes or
+  source removal are performed by an upgrade track.
+- Keep services, versions, recovery, replicas, sites, routes and APIs
+  identical within a profile. Use the same reviewed data markers and
+  environment variable names. Never place the credentials in a plan.
 - profile is clean or existing. host is the SHA-256 of the UTF-8 MachineGuid
-  with no trailing newline. candidate, source and guide are full Git SHAs.
+  with no trailing newline. candidate, management, source and guide are full
+  lowercase Git SHAs. The first three must be distinct. Both profiles must
+  use the same four revisions. Earlier reports without management cannot qualify.
+- Keep the candidate checkout for the controller, provisioning, installation
+  and the expected active product. Prepare a clean sibling Windows checkout
+  named `tsw-management-<management SHA>` from the independently reviewed
+  management revision. Its release policy must explicitly admit the candidate
+  for preview and execution. Plan approval cannot supply a missing release pin.
+  Set management_repository to a fresh ext4 guest path under /home/tswoperator
+  with an existing parent. During each upgrade baseline the controller stages that
+  revision, installs hash-locked dependencies in its own virtual environment,
+  prepares its own binding and verifies the checkout. Existing state blocks
+  preparation. Only updates use these management checkouts.
+  Each management handoff checks the approved plan, reservation, host,
+  registration and pending run. Each phase is claimed once. After a failed
+  handoff preserve the run and review the evidence before resetting the lab.
 - user is tswoperator. repository is the guest checkout under its home.
   image is the approved local Ubuntu image path. image_sha256, lab_sha256,
   hooks_sha256 and site_sha256 pin the image, lab.ps1, fixtures.ps1 and site.ps1.
@@ -50,7 +75,7 @@ also parses the bridge scripts. For #577, a missing Windows lab has no bearing
 on these fixture verdicts. For #579 the controller requires the following
 additional fields in the approved plan.
 
-- disposable_guest must be true. The profile must have no TSW-Ubuntu, previous
+- disposable_guest must be true. The platform run must have no TSW-Ubuntu, previous
   guest receipt, install checkpoint or TSW session task. protected_markers is
   a nonempty list of absolute paths to stable Windows test files. Include an
   unrelated distribution's exported data marker for the existing profile.
@@ -58,17 +83,91 @@ additional fields in the approved plan.
 - fault_service is an explicitly selected disposable Swarm service with one
   running manager-local container. The test stops only that container.
   Swarm must restore availability without manual intervention.
-- remove_disposable_guest must be true to permit cleanup. This removes the
+- On the platform track omit `fixture` and set remove_disposable_guest to
+  true to permit cleanup. This removes the
   owned session task and permanently unregisters the disposable TSW-Ubuntu.
   The registration UUID and provisioning receipt must still match. No blanket
   WSL shutdown or deletion of other distributions is allowed. Restore the
   isolated host snapshot after the run to reset remaining host state.
+- For each upgrade track set remove_disposable_guest to false. Before starting
+  the controller, use an independently authorized disposable guest provisioned
+  by the candidate with a verified receipt. Install the original reviewed
+  source directly from the official repository on ext4. At `17807468` use the
+  source checkout's own environment and host binding as tswoperator. Run
+  `python -B -m modules.tsw_windows_wsl --check` and, only with separate live
+  approval, `python -B -m modules.tsw_windows_wsl --live --approve-live`.
+  This revision predates the Windows install and workspace staging wrappers.
+  Retain the clean source checkout,
+  creation journal, manifest and binding. Follow the
+  [linked recovery procedure](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md)
+  with the separate approved session helper, protected inventory and explicit
+  service approval. Keep the task running. Do not copy a deployment or
+  reuse the platform guest. Restore each lab externally after collecting evidence.
+- Prepare a private draft outside Git with the intended plan fields and only
+  the independently authorized registration digest in `fixture.guest`.
+  Obtain separate approval for read-only inspection of these exact draft bytes.
+  From the candidate checkout run
+  `./modules/tsw_windows_wsl/resume_acceptance.ps1 -InspectSource -Plan $draft -Approval $approvedDraftSha256`
+  in PowerShell. This requires an unreserved host, matching verified candidate
+  receipt, approved release pair, running guest and linked recovery task.
+  The only successful output is a new owner-only directory name under
+  `$env:LOCALAPPDATA`. Review its `fixture.json` against the original records.
+  Copy the object into the final plan and obtain a new approval for that plan.
+  Inspection neither reserves the host nor registers a task. The final launch
+  rechecks the full fixture before reserving the host.
+- The protected upgrade plan's `fixture` object contains six lowercase SHA-256
+  values. Hash each canonical lowercase UUID separately as UTF-8 without a
+  newline. Use `guest` for the WSL registration, `installation` for the manifest
+  installation ID, `manager` for the Incus manager and `worker1` and `worker2`
+  for the two Incus workers sorted by node name. Set `creation` to the SHA-256
+  of the original private `profile-operation.json` bytes. It must match
+  the authorized session correlation. Verify against original
+  enrollment and creation records. Keep these records private. The controller
+  checks the active node UUIDs and installation on both sides of the upgrade.
+  The audit rejects reuse across source deployments.
 - upgrades contains upgrade and recover_upgrade. Each object names a different
-  prepared installation checkout, its active checkout, existing journal,
+  prepared installation checkout, its active checkout, product journal path,
   overrides file and selection file as absolute guest paths under
   /home/tswoperator. Use the reviewed source and frozen candidate. An unsupported
   or preview-only transition is blocked in #579. Never substitute a historical
-  revision. The repeat operation requires a structured no_op result.
+  revision. Set active to `<installation>/.tiny-swarm-world/product/active/code`.
+  First apply and recovery must report `completed` for the candidate.
+  The final repeat result must report `no_op` for the candidate and the
+  active checkout must still match. For recovery start with no
+  `<installation>/.tiny-swarm-world/installation/product-upgrade.json`.
+  The guest uses `/usr/bin/python3` to check a private nonterminal checkpoint
+  and compare its plan and service identities across interruption.
+  Declare four separate, non-overlapping guest checkout paths under
+  `/home/tswoperator`. Only the selected installation must exist on each
+  upgrade guest. The recovery helper needs its own separate path.
+  Before creating a reservation the Windows launcher
+  checks the clean candidate, both release approvals and the active and
+  journal paths. An unsupported upgrade exits with code 2 before creating
+  a reservation or report. This check grants no session or Linux authorization.
+  Each installation needs its own authorized running recovery task. The
+  controller binds the installation, task snapshot, creation commitment and
+  service identity to a private per-scenario digest. It checks the binding
+  before each handoff, after successful execution and during observation.
+  The ordinary node-start task does not qualify. The lab cannot transfer
+  session permission between installations.
+  Before interrupting the upgrade, the controller rechecks the task and
+  requires a fresh nonterminal journal with the same plan and no stage
+  regression. It checks the running distribution list before guest reads.
+  After the upgrade interruption, the controller must observe the named
+  guest stopped and then running independently. It waits up to five minutes
+  for recovery, checking task ownership and the bridge before cluster probes.
+  Only after nodes, replicas, networks and the binding are verified again
+  can it read the journal and release recovery. Missing evidence blocks the
+  run. A logon trigger alone does not guarantee restart after termination.
+  If the controller times out, inspect the task and journal before any
+  further action. Exiting PowerShell cannot prove the guest operation ended.
+  Run apply, recovery and repeat in a protected interactive console. Linux prompts
+  on stderr for each live request. The controller reads the JSON result on
+  stdout. No console, EOF or refusal blocks the operation.
+
+Refresh the protected site.ps1 copy and its approved digest after a runner
+change. Action progress goes to the console. Only the matching result file
+supplies observations. A blocked or failed child cannot supply a pass.
 
 The bridge holds loopback port 443, checks the preflight warning and bridge
 conflict, then releases the listener in a finally block. The interruption
@@ -103,10 +202,12 @@ Never delete a checkpoint to force a retry. Preserve the first result.
 
 Each plan produces .report.json and .report.md. Exit 3 means awaiting sign-in,
 2 means blocked, 1 means unsuccessful and 0 means the requested check passed.
-Audit the pair independently from the reviewed checkout.
+Audit all six reports independently from the reviewed checkout. A single
+successful report covers only its own track. Older reports without track
+and campaign cannot qualify.
 
 ~~~powershell
-python.exe -B -m modules.tsw_windows_wsl.acceptance --audit $cleanReport $existingReport
+python.exe -B -m modules.tsw_windows_wsl.acceptance --audit $cleanPlatform $cleanUpgrade $cleanRecovery $existingPlatform $existingUpgrade $existingRecovery
 ~~~
 
 Audit trusted evidence only. JSON files are not signed attestations.

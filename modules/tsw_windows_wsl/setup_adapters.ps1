@@ -1,6 +1,6 @@
-function Get-TswWindowsRevision {
+function Get-TswWindowsRevision([string]$Root = "$PSScriptRoot/../..") {
     if (!$IsWindows) { throw 'Windows required' }
-    $root = (Get-Item -LiteralPath "$PSScriptRoot/../..").FullName
+    $root = (Get-Item -LiteralPath $Root).FullName
     $gitArgs = @('--no-optional-locks', '-C', $root)
     $top = & git.exe @gitArgs rev-parse --show-toplevel 2>$null
     if ($LASTEXITCODE -or !$top -or [IO.Path]::GetFullPath($top) -ne $root) { throw 'Wrong checkout' }
@@ -222,10 +222,11 @@ exec "$python" -B -m modules.tsw_windows_wsl --check
             throw 'Relay inspection requires approval'
         }
         $wslArgs += @($Target.InstallationRepository, $Target.SourceRevision, $Target.TargetRevision, '--inspect-relay')
-        if ($Target['SuccessorPreview']) {
-            if ($Target['ApplyUpdate'] -or $Target['RecoverUpdate'] -or $Target['AdoptionManifest'] -or
-                $Target['SessionCorrelation'] -isnot [string] -or $Target['SessionCorrelation'] -cnotmatch '^[a-f0-9]{64}\z') {
-                throw 'Expected an attested initial successor preview'
+        if ($Target['SuccessorPreview'] -or $Target['SuccessorExecution'] -or
+            $Target.SourceRevision -ceq '1780746861b9e09ed3abf4717ee63229a1819a15') {
+            $null = Get-TswReviewedSuccessorPlan $Target
+            if ($Target['SessionCorrelation'] -isnot [string] -or $Target['SessionCorrelation'] -cnotmatch '^[a-f0-9]{64}\z') {
+                throw 'Expected an attested successor session'
             }
             $wslArgs += @('--session-correlation', $Target.SessionCorrelation)
         }
@@ -292,7 +293,7 @@ function New-TswSetupAdapters {
         Registration = { param($target) Get-TswRegistrationId $target.Distro }
         Revision = { Get-TswWindowsRevision }
         UpdateSnapshot = { param($target)
-            if ($target['SuccessorPreview']) {
+            if ($target['SuccessorPreview'] -or $target['SuccessorExecution']) {
                 & "$PSScriptRoot/windows_session.ps1" -Distro $target.Distro -UpdateSnapshot -SuccessorPlan $target
             } else {
                 & "$PSScriptRoot/windows_session.ps1" -Distro $target.Distro -UpdateSnapshot

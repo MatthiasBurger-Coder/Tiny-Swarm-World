@@ -18,10 +18,11 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def command(argv, timeout=90, interactive=False):
+def command(argv, timeout=90, interactive=False, capture_result=False):
     # Never include raw process output or arguments in evidence or exceptions.
     return subprocess.run(argv, cwd=ROOT, stdin=None if interactive else subprocess.DEVNULL,
-                          capture_output=not interactive, timeout=timeout, check=False)
+                          stdout=subprocess.PIPE if capture_result or not interactive else None,
+                          stderr=None if interactive else subprocess.PIPE, timeout=timeout, check=False)
 
 
 def read(argv):
@@ -32,10 +33,18 @@ def read(argv):
 
 
 def require_reservation(plan, approval):
-    task_args = read([*PS, "-Command",
-                      r"(Get-ScheduledTask -TaskPath '\' -TaskName 'TSW-WSL13-HostReservation'"
-                      " -ErrorAction Stop).Actions.Arguments"])
-    if not task_args.endswith(f' -Plan "{plan}" -Approval {approval} -ContinueOnly'):
+    task_args = read([*PS, "-Command", r"""
+$task = Get-ScheduledTask -TaskPath '\' -TaskName 'TSW-WSL13-HostReservation' -ErrorAction Stop
+$owner = $task.Principal.UserId
+if ($owner -notmatch '^S-1-') {
+    $owner = [Security.Principal.NTAccount]::new($owner).Translate([Security.Principal.SecurityIdentifier]).Value
+}
+if (@($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $PSHOME 'pwsh.exe') -or
+    $owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { exit 1 }
+$task.Actions[0].Arguments
+"""])
+    launcher = ROOT / "modules/tsw_windows_wsl/resume_acceptance.ps1"
+    if task_args != f'-NoProfile -File "{launcher}" -Plan "{plan}" -Approval {approval} -ContinueOnly':
         raise ValueError("unreserved acceptance host")
 
 
@@ -145,10 +154,14 @@ class WindowsLab:
                     return 1, {}, False
                 time.sleep(5)
         code, raw = self.adapter("Observe", scenario, run)
+        if code:
+            return code, {}, False
         facts = {key: raw.get(key) is True for key in keys}
         if "browser" in keys:
             from .acceptance_probes import api_data, cluster
 
+            if GUEST not in inventory(True):
+                return 1, {}, False
             facts.update(cluster(self.config))
             facts["browser"] = False
             facts["api"] = facts["data"] = False

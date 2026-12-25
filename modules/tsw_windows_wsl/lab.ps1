@@ -74,7 +74,7 @@ switch ($Phase) {
     }
     'Observe' {
         $result = Invoke-LabFixture "observe-$Scenario"
-        if ($Scenario -in 'resume','repeat','wsl_restart','logon','reboot','fault','upgrade','recover_upgrade') {
+        if ($Scenario -in 'resume','repeat','wsl_restart','logon','reboot','fault','source_baseline','upgrade','recover_upgrade') {
             $result.routes = Test-LabRoutes
         }
     }

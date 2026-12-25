@@ -44,7 +44,25 @@ files or symlinks under `modules/` block preview. Preserve local changes
 for review. A matching working tree
 alone establishes neither the historical transfer route nor release approval.
 
-Activation needs a separate decision and a compatible session helper.
+### Execution approval and interrupted upgrades
+
+The execution list `WSL_EXECUTABLE_REVISIONS` is empty. Execution requires
+one exact revision in that list, one matching reviewed successor and a
+matching independent Windows approval. Publishing a tag alone grants no
+permission. The published `beta-1` commit `e229c4ca` differs from the
+prepared source above. Do not substitute one for the other.
+
+For an execution-approved pair, use the official source throughout.
+Before applying, Linux checks the original committed profile and clean
+source, resolves the release again and requires live consent. Keep the
+creation journal intact. After interruption preserve the product journal,
+both checkouts and the active links. Recovery checks the recorded plan,
+manifest and activation against the last durable stage. It can finish a
+pending manifest commit without switching a second time. Repeating a
+completed operation checks the active product, runtime and service identities
+before returning `no_op`.
+
+Session startup needs a separate decision and a compatible session helper.
 The existing task binds the original creation manifest. A pending product
 journal or activation prevents this helper from authorizing a new session.
 Keep the original creation journal intact. A future session review must

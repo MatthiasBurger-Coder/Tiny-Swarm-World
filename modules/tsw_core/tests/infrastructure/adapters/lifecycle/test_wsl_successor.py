@@ -7,10 +7,11 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from modules.tsw_core.tests.domain.lifecycle.test_models import manifest_fixture
 from modules.tsw_core.tests.domain.lifecycle.test_profile_lifecycle import intent_fixture
+from modules.tsw_core.tests.infrastructure.adapters.lifecycle.test_installation_operation_lock import FakeInstallationLock
 from modules.tsw_core.tests.infrastructure.adapters.lifecycle.test_product_upgrade import response
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
 from tiny_swarm_world.application.services.product_upgrade import ProductUpgradeService
@@ -213,6 +214,7 @@ class SuccessorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bundle_does_not_authorize_regular_validation(self):
         service, bundle = self.bundle_fixture()
+        self.enterContext(patch.object(policy, 'WSL_EXECUTABLE_REVISIONS', (TARGET.product.revision,)))
         with patch.dict(self.commands, {'remote': OFFICIAL_REPOSITORY,
                                         'config': 'remote.origin.url\n' + OFFICIAL_REPOSITORY + '\0'}):
             plan = service.installation.plan(TAG)
@@ -261,20 +263,151 @@ class SuccessorTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(LifecycleStateError):
             service.installation.plan(TAG)
 
-    async def test_completed_journal_cannot_grant_preview_or_session_on_drift(self):
+    def execution_service(self):
         service = self.fixture()
+        self.enterContext(patch.object(policy, 'WSL_EXECUTABLE_REVISIONS', (TARGET.product.revision,)))
+        self.source._get.side_effect = self.responses * 20
+        prefix = ['product', 'upgrade', '--to', TAG]
+        self.assertTrue(parse_args(prefix + ['--live', '--recover']).recover)
+        service.operation_lock = FakeInstallationLock()
+        operation = Mock(verify_effective_routes=AsyncMock())
+        service.profile_runtime_factory = AsyncMock(return_value=operation)
+        service.runtime.verify = AsyncMock(return_value={'stack': 'id'})
         adapter = service.installation
-        plan = adapter.plan(TAG)
-        checkpoint = policy.ProductCheckpoint(plan=plan, stage='completed', service_identities={})
-        service.journal.save(checkpoint)
-        for recover in (False, True):
+        adapter.stage = Mock()
+        adapter.migrate = Mock()
+        adapter.verify_product = Mock()
+        adapter.verify_target_runtime = Mock()
+        adapter.activate = Mock(side_effect=lambda plan: self.activate_fixture(adapter))
+        return service
+
+    async def test_successor_apply_preserves_services_and_requires_unique_approval(self):
+        service = self.execution_service()
+        consent = LiveConsent(True, confirmed=True)
+        with patch.object(policy, 'WSL_EXECUTABLE_REVISIONS', (TARGET.product.revision,) * 2):
             with self.assertRaises(LifecycleStateError):
-                await service.preview(TAG, recovery=recover)
-        original = service.manifests.load()
+                await service.run(TAG, consent=consent)
+        service.installation.stage.assert_not_called()
+        before = service.manifests.load().manifest
+        self.assertEqual((await service.run(TAG, consent=consent))['status'], 'completed')
+        self.assertEqual(service.manifests.load().manifest, before.model_copy(update={'product': TARGET.product}))
+        self.assertEqual(service.journal.load().stage, 'completed')
+
+    async def test_successor_requires_explicit_recovery_after_staging_failure(self):
+        service = self.execution_service()
+        consent = LiveConsent(True, confirmed=True)
+        service.installation.stage.side_effect = [RuntimeError('interrupted'), None]
+        with self.assertRaisesRegex(RuntimeError, 'interrupted'):
+            await service.run(TAG, consent=consent)
+        with self.assertRaisesRegex(LifecycleStateError, 'explicit --recover'):
+            await service.run(TAG, consent=consent)
+        self.assertEqual((await service.preview(TAG, recovery=True))['checkpoint'], 'staging')
+        self.assertEqual((await service.run(TAG, consent=consent, recovery=True))['status'], 'completed')
+        service.installation.activate.assert_called_once()
+
+    async def test_executable_successor_recovers_after_manifest_commit_then_verifies_no_op(self):
+        service = self.execution_service()
+        adapter = service.installation
+        consent = LiveConsent(True, confirmed=True)
+        self.assertEqual((await service.preview(TAG))['status'], 'preview')
+        self.assertEqual((await service.run(TAG, consent=LiveConsent(False)))['status'], 'refused')
+        self.assertIsNone(service.journal.load())
+        save = service.journal.save
+
+        def stop_before_completion(checkpoint):
+            if checkpoint.stage == 'completed':
+                raise RuntimeError('lost power')
+            save(checkpoint)
+
+        with patch.object(service.journal, 'save', stop_before_completion), self.assertRaisesRegex(RuntimeError, 'lost power'):
+            await service.run(TAG, consent=consent)
+        self.assertEqual((await service.preview(TAG, recovery=True))['checkpoint'], 'committing')
+        self.assertEqual((await service.run(TAG, consent=consent, recovery=True))['status'], 'completed')
+        self.assertEqual((await service.preview(TAG))['status'], 'verification_required')
+        result = await service.run(TAG, consent=consent)
+        self.assertEqual((result['status'], result['product']['revision']), ('no_op', TARGET.product.revision))
+        adapter.stage.assert_called_once()
+        adapter.activate.assert_called_once()
+        service.runtime.verify.return_value = {'stack': 'changed'}
         with self.assertRaises(LifecycleStateError):
-            wsl_successor.verify_session_transition(adapter, checkpoint, original)
-        committed = service.manifests.save(plan.committed_manifest(), expected_token=original.token)
+            await service.run(TAG, consent=consent)
+
+    def executable_fixture(self):
+        service = self.fixture()
+        self.enterContext(patch.object(policy, 'WSL_EXECUTABLE_REVISIONS', (TARGET.product.revision,)))
+        self.source._get.side_effect = self.responses * 20
+        plan = service.installation.plan(TAG)
+        checkpoint = policy.ProductCheckpoint(plan=plan, stage='admitted', service_identities={'stack': 'id'})
+        service.journal.save(checkpoint)
+        return service, checkpoint
+
+    def test_persisted_upgrade_requires_exact_plan_origin_commitment_and_checkout(self):
+        service, checkpoint = self.executable_fixture()
+        adapter, plan = service.installation, checkpoint.plan
+        adapter.validate(plan)
+        with patch.object(policy, 'WSL_EXECUTABLE_REVISIONS', ()), self.assertRaises(LifecycleStateError):
+            adapter.validate(plan)
+        for key in ('config', 'remote', 'HEAD^{tree}', 'ls-tree'):
+            with self.subTest(key=key), patch.dict(self.commands, {key: 'drift'}), self.assertRaises(LifecycleStateError):
+                adapter.validate(plan)
+        with patch.object(wsl_successor, 'JsonProfileLifecycleJournal') as creation:
+            creation.return_value.load.return_value = None
+            with self.assertRaises(LifecycleStateError):
+                adapter.validate(plan)
+        with self.assertRaises(LifecycleStateError):
+            adapter.validate(plan.model_copy(update={'manifest_token': 'a' * 64}))
+        service.manifests.path.write_bytes(service.manifests.path.read_bytes() + b' ')
+        with self.assertRaises(LifecycleStateError):
+            adapter.validate(plan)
+        service.journal.path.chmod(0o644)
+        with self.assertRaisesRegex(LifecycleStateError, 'Unsafe WSL product checkpoint'):
+            adapter.validate(plan)
+
+    def test_manifest_switch_during_admission_is_refused(self):
+        service, checkpoint = self.executable_fixture()
+        plan = checkpoint.plan
+        service.installation._host_and_resources.side_effect = lambda _: service.manifests.save(
+            plan.committed_manifest(), expected_token=plan.manifest_token)
+        with self.assertRaisesRegex(LifecycleStateError, 'WSL manifest changed'):
+            service.installation.validate(plan)
+
+    def test_switch_and_commit_crash_windows_require_matching_activation_and_manifest(self):
+        service, checkpoint = self.executable_fixture()
+        adapter, plan = service.installation, checkpoint.plan
+
+        def validate(stage):
+            service.journal.save(checkpoint.model_copy(update={'stage': stage}))
+            adapter.validate(plan)
+
+        for stage in ('staging', 'staged', 'migrating', 'migrated', 'verifying', 'verified', 'switching'):
+            validate(stage)
+        with self.assertRaises(LifecycleStateError):
+            validate('switched')
+        activation = self.activate_fixture(adapter)
+        with self.assertRaises(LifecycleStateError):
+            validate('verified')
+        for stage in ('switching', 'switched', 'committing'):
+            validate(stage)
+        with self.assertRaises(LifecycleStateError):
+            validate('completed')
+        service.manifests.save(plan.committed_manifest(), expected_token=plan.manifest_token)
+        for stage in ('switching', 'switched'):
+            with self.assertRaises(LifecycleStateError):
+                validate(stage)
+        validate('committing')
+        validate('completed')
+        adapter._verify_checkout.assert_called_with(plan)
+        adapter.verify_active.assert_called_with(plan)
+        (activation / 'infra').unlink()
+        (activation / 'infra').symlink_to(self.root)
+        with self.assertRaises(LifecycleStateError):
+            validate('completed')
+
+    def activate_fixture(self, adapter):
         state = adapter.state
+        state.mkdir(mode=0o700, exist_ok=True)
+        for folder in ('activations', 'releases', 'infra'):
+            (state / folder).mkdir(mode=0o700)
         activation = state / 'activations' / TARGET.product.revision
         activation.mkdir(parents=True)
         (state / 'active').symlink_to(activation)
@@ -284,6 +417,23 @@ class SuccessorTests(unittest.IsolatedAsyncioTestCase):
             (activation / name).symlink_to(path)
         adapter._verify_checkout = Mock()
         adapter.verify_active = Mock()
+        return activation
+
+    async def test_completed_journal_cannot_grant_preview_or_session_on_drift(self):
+        service = self.fixture()
+        adapter = service.installation
+        with patch.object(policy, 'WSL_EXECUTABLE_REVISIONS', (TARGET.product.revision,)):
+            plan = adapter.plan(TAG)
+        checkpoint = policy.ProductCheckpoint(plan=plan, stage='completed', service_identities={})
+        service.journal.save(checkpoint)
+        for recover in (False, True):
+            with self.assertRaises(LifecycleStateError):
+                await service.preview(TAG, recovery=recover)
+        original = service.manifests.load()
+        with self.assertRaises(LifecycleStateError):
+            wsl_successor.verify_session_transition(adapter, checkpoint, original)
+        committed = service.manifests.save(plan.committed_manifest(), expected_token=original.token)
+        activation = self.activate_fixture(adapter)
         wsl_successor.verify_session_transition(adapter, checkpoint, committed)
         adapter.verify_active.assert_called_once_with(plan)
         with self.assertRaises(LifecycleStateError):

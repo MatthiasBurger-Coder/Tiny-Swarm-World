@@ -320,6 +320,79 @@ Describe 'WSL setup contracts' {
         $calls | Should -Not -Contain 'Linux'
     }
 
+    Context 'Reviewed successor execution' {
+        BeforeEach {
+            $options.Update = $true
+            $options.SourceRevision = '1780746861b9e09ed3abf4717ee63229a1819a15'
+            $options.TargetRevision = 'd' * 40
+            $options.InstallationRepository = '/home/operator/installed'
+            $options.ApproveRelayInspection = $true
+            $options.ApplyUpdate = [switch]$true
+            $options.RecoverUpdate = $false
+            $options.AdoptionManifest = ''
+            Mock Get-TswSuccessorExecutionPins { 'd' * 40 }
+        }
+
+        It 'requires a unique matching preview pin before any host access' {
+            (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 3
+            Mock Get-TswSuccessorPreviewPins { 'd' * 40 }
+            Mock Get-TswSuccessorExecutionPins { 'd' * 40; 'd' * 40 }
+            (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 3
+            $calls.Count | Should -Be 0
+        }
+
+        It 'refuses adoption, unapproved recovery and unpinned recovery inputs' {
+            Mock Get-TswSuccessorPreviewPins { 'd' * 40 }
+            $options.AdoptionManifest = '/home/operator/inventory'
+            (New-TswSetupPlan $options).Code | Should -Be 3
+            $options.AdoptionManifest = ''
+            $options.RecoverUpdate = $true
+            foreach ($approval in 'ApplyUpdate','ApproveRelayInspection') {
+                $bad = $options.Clone()
+                $bad[$approval] = $false
+                (New-TswSetupPlan $bad).Code | Should -Be 2
+            }
+            $options.InfrastructureRoot = '/home/operator/infra'
+            (New-TswSetupPlan $options).Code | Should -Be 2
+        }
+
+        It 'binds apply and recovery to the same attested task and refuses post-handoff drift' {
+            Mock Get-TswSuccessorPreviewPins { 'd' * 40 }
+            $fake.UpdateSnapshot = {
+                $calls.Add('Snapshot')
+                $services = if ($drift -and $calls.Contains('Linux')) { 'e' * 64 } else { 'c' * 64 }
+                @{ Snapshot = 'A' * 64; Correlation = 'b' * 64; Services = $services }
+            }
+            $fake.Linux = { param($guestPlan, $revision)
+                $calls.Add('Linux')
+                $argv = Get-TswGuestArguments $guestPlan $revision Update '-'
+                $argv | Should -Contain '--inspect-relay'
+                $argv | Should -Contain '--session-correlation'
+                $argv | Should -Contain ('b' * 64)
+                $argv | Should -Contain '--apply'
+                ($argv -contains '--resume') | Should -Be $recover
+                0
+            }
+            foreach ($recover in $false, $true) {
+                $options.RecoverUpdate = $recover
+                $plan = New-TswSetupPlan $options
+                $plan.SuccessorExecution | Should -BeTrue
+                { Get-TswGuestArguments $plan ('a' * 40) Update '-' } | Should -Throw '*attested*'
+                $bad = $plan.Clone()
+                $bad.SessionCorrelation = 'b' * 64
+                $bad.TargetRevision = 'e' * 40
+                { Get-TswGuestArguments $bad ('a' * 40) Update '-' } | Should -Throw '*reviewed*'
+                foreach ($drift in $false, $true) {
+                    $calls.Clear()
+                    $result = Invoke-TswSetupPlan $plan $fake
+                    $result.Code | Should -Be ([int]$drift)
+                    if ($drift) { $result.Message | Should -Match 'Linux may have committed' }
+                    ($calls -join ',') | Should -Be 'Revision,Snapshot,Running,Verify,Snapshot,Linux,Snapshot'
+                }
+            }
+        }
+    }
+
     It 'rechecks session and bridge on interruption, recovery and repeat without registering anything' {
         $options.Update = $true
         $options.SourceRevision = '346f4a43dbdc43380e7bc703ab185bc06746965b'

@@ -21,6 +21,11 @@ function Get-TswSuccessorPreviewPins {
     return @()
 }
 
+# Execution also requires an exact preview pin.
+function Get-TswSuccessorExecutionPins {
+    return @()
+}
+
 # Validate mode and consent before accessing the host.
 function New-TswSetupPlan {
     param([hashtable]$Options)
@@ -73,12 +78,21 @@ function New-TswSetupPlan {
         $preview = $false
         if ($ordinal.Equals($Options['SourceRevision'], '1780746861b9e09ed3abf4717ee63229a1819a15')) {
             $pins = @(Get-TswSuccessorPreviewPins | Where-Object {
-                $_ -cmatch '^[0-9a-f]{40}\z' -and $ordinal.Equals($_, $Options['TargetRevision'])
+                $_ -is [string] -and $_ -cmatch '^[0-9a-f]{40}\z' -and $ordinal.Equals($_, $Options['TargetRevision'])
             })
             $preview = $pins.Count -eq 1
         }
         if ($preview -and ($Options['ApplyUpdate'] -or $Options['RecoverUpdate'] -or $Options['AdoptionManifest'])) {
-            return @{ Code = 3; Message = 'WSL successor supports initial preview only. Omit apply, recovery and adoption.' }
+            $executionPins = @(Get-TswSuccessorExecutionPins | Where-Object {
+                $_ -is [string] -and $ordinal.Equals($_, $Options['TargetRevision'])
+            })
+            if ($executionPins.Count -ne 1 -or $Options['AdoptionManifest']) {
+                return @{ Code = 3; Message = 'Successor execution or adoption unsupported. Preserve the installation and journal.' }
+            }
+            if (!$Options['ApplyUpdate'] -or ($Options['ApplyUpdate'] -isnot [bool] -and
+                $Options['ApplyUpdate'] -isnot [switch])) {
+                return @{ Code = 2; Message = 'Successor execution requires -ApplyUpdate.' }
+            }
         }
         if (!$historical -and !$preview) {
             $from = Get-TswUpdateLabel $Options['SourceRevision'] $source $target
@@ -96,13 +110,15 @@ function New-TswSetupPlan {
         return @{ Code = 2; Message = 'Specify a distribution, non-root Linux user and absolute checkout under /home.' }
     }
     if ($mode -eq 'Update') {
-        if (!$Options['ApproveRelayInspection'] -or $Options['InstallationRepository'] -cnotmatch $path -or
+        if ($Options['ApproveRelayInspection'] -isnot [bool] -or !$Options['ApproveRelayInspection'] -or
+            $Options['InstallationRepository'] -cnotmatch $path -or
             $Options['InstallationRepository'] -ceq $Options.Repository -or
             ($Options['InfrastructureRoot'] -and ($Options['RecoverUpdate'] -or $Options['InfrastructureRoot'] -cnotmatch $path)) -or
             ($Options['AdoptionManifest'] -and ($Options['RecoverUpdate'] -or $Options['AdoptionManifest'] -cnotmatch $path))) {
             return @{ Code = 2; Message = 'Require -ApproveRelayInspection and a separate -InstallationRepository under /home. Omit adoption and infrastructure inputs for recovery.' }
         }
-        return $Options + @{ Code = 0; Mode = $mode; SuccessorPreview = $preview }
+        return $Options + @{ Code = 0; Mode = $mode; SuccessorPreview = ($preview -and !$Options['ApplyUpdate'])
+            SuccessorExecution = ($preview -and $Options['ApplyUpdate']) }
     }
     return @{
         Code = 0
@@ -114,14 +130,32 @@ function New-TswSetupPlan {
     }
 }
 
+function Get-TswReviewedSuccessorPlan([hashtable]$Plan) {
+    $options = $Plan.Clone()
+    foreach ($field in 'Code','Mode','SuccessorPreview','SuccessorExecution','SessionCorrelation') {
+        $options.Remove($field)
+    }
+    $review = New-TswSetupPlan $options
+    if ($review.Code -ne 0 -or $review.Mode -cne 'Update' -or
+        !($review.SuccessorPreview -or $review.SuccessorExecution) -or
+        !$review.SuccessorPreview.Equals($Plan['SuccessorPreview']) -or
+        !$review.SuccessorExecution.Equals($Plan['SuccessorExecution'])) {
+        throw 'Expected a reviewed successor plan'
+    }
+    return $review
+}
+
 function Read-TswUpdateSnapshot($Plan, $Adapters) {
+    $successor = $Plan['SuccessorPreview'] -or $Plan['SuccessorExecution'] -or
+        $Plan['SourceRevision'] -ceq '1780746861b9e09ed3abf4717ee63229a1819a15'
+    if ($successor) { $null = Get-TswReviewedSuccessorPlan $Plan }
     $snapshot = & $Adapters.UpdateSnapshot $Plan
-    if ($Plan['SuccessorPreview']) {
+    if ($successor) {
         if ($snapshot -isnot [hashtable] -or $snapshot.Snapshot -isnot [string] -or
             $snapshot.Snapshot -cnotmatch '^[A-F0-9]{64}\z' -or
             $snapshot.Correlation -isnot [string] -or $snapshot.Correlation -cnotmatch '^[a-f0-9]{64}\z' -or
             $snapshot.Services -isnot [string] -or $snapshot.Services -cnotmatch '^[a-f0-9]{64}\z') {
-            throw 'Missing successor preview task identity'
+            throw 'Missing successor task identity'
         }
         return @{ Snapshot = $snapshot.Snapshot; Correlation = $snapshot.Correlation; Services = $snapshot.Services }
     }
@@ -146,7 +180,7 @@ function Invoke-TswUpdateHandoff($Plan, $Adapters, $Revision, $Snapshot) {
         throw 'Session changed before update'
     }
     $guestPlan = $Plan.Clone()
-    if ($Plan['SuccessorPreview']) { $guestPlan.SessionCorrelation = $Snapshot.Correlation }
+    if ($Plan['SuccessorPreview'] -or $Plan['SuccessorExecution']) { $guestPlan.SessionCorrelation = $Snapshot.Correlation }
     $code = $null
     $stable = $false
     try {
