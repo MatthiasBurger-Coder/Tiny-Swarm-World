@@ -2,7 +2,9 @@
 
 The controller contains separate prepared-Git transitions for Classic.
 **0.5.0 (RC-5) → 0.6.3 (RC-6 follow-up)** is implemented for direct native
-Linux installations and needs exact-candidate live qualification.
+Linux installations. [Issue #516](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/516)
+records live apply, repeat and recovery for the tagged target `a0b89db7`.
+That result is specific to the prepared native installation and tested revisions.
 The existing `0.6.0` and `0.6.1` targets remain available for their original operations.
 The historical **0.4.0 → 0.5.0 (RC-5)** path retains its pinned release policy.
 

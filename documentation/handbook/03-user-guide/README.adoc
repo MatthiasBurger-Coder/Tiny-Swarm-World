@@ -6,6 +6,14 @@ endif::[]
 
 link:{handbook-root}README.adoc[Product Handbook] / Part 3
 
+== Visual guide
+
+* link:{handbook-root}handbook/03-user-guide/installation-flow.md[Installation by platform]
+* link:{handbook-root}handbook/03-user-guide/commands.md[Command purpose and side effects]
+* link:{handbook-root}handbook/03-user-guide/changes.md[Selection and update decisions]
+
+== Reference
+
 Use link:{handbook-root}handbook/03-user-guide/user_guide/installation.adoc[Installation],
 link:{handbook-root}handbook/03-user-guide/user_guide/usage.adoc[Usage] and
 link:{handbook-root}handbook/03-user-guide/user_guide/troubleshooting.adoc[Troubleshooting] for
@@ -17,6 +25,10 @@ qualification boundaries. The continuous handbook includes the three main
 guides from those same sources; reference pages remain linked.
 
 == Source catalogue
+
+* link:{handbook-root}handbook/03-user-guide/installation-flow.md[installation-flow.md]
+* link:{handbook-root}handbook/03-user-guide/commands.md[commands.md]
+* link:{handbook-root}handbook/03-user-guide/changes.md[changes.md]
 
 Each source below has this part as its primary handbook assignment.
 Cross-references from other parts do not change that ownership.

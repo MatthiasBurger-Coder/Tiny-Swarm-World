@@ -32,6 +32,10 @@ and causal edges, source evidence register, known limits, and correction options
 Keep the RCA read-only. When the RCA report is the only available input, resolve
 its load-bearing evidence and causal links before admitting the handoff.
 
+Check the [RCA stop gate](../root-cause-analysis/SKILL.md#stop-gate--loop-breaker)
+on entry and before every repair retry, including for existing reports.
+Honor holds before proceeding even when the cause is confirmed.
+
 **Gate 1.** Require `confirmed` and evidence covering the agreed resolution scope.
 For `inconclusive`, record the missing evidence, next acquisition, and owner.
 Return to RCA only when new evidence or access can close the gap, respecting its

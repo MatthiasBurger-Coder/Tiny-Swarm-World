@@ -7,14 +7,11 @@ ifndef::user-reference-prefix[]
 :user-reference-prefix: ../../../
 endif::[]
 
-Tiny Swarm World contains two different kinds of workflows:
-
-* development workflows that are safe to run during normal coding
-* live infrastructure workflows that change Incus/LXC provider state,
-  Docker, Portainer, Nexus, networking, or service stacks
-
-Use a Linux or WSL shell from the repository root unless a command explicitly
-states otherwise.
+Start with the link:{user-guide-prefix}../commands.md[command map].
+Run Linux commands from the installation checkout. Use the
+link:{user-guide-prefix}windows-preparation.md[Windows wrapper] for host tasks.
+See link:{user-reference-prefix}handbook/04-operations/system/live-operation-surfaces.adoc[operation classifications]
+(`documentation/handbook/04-operations/system/live-operation-surfaces.adoc`).
 
 [[daily-operation]]
 == Daily Operation
@@ -23,71 +20,34 @@ Activate the Python environment before using the installed CLI:
 
 [source,bash]
 ----
-source .venv/bin/activate
+source .tiny-swarm-world/install-venv/bin/activate
 tiny-swarm-world --service-profile service-access platform verify
 ----
 
 Replace `service-access` if you installed a different profile. Keep the same
-backend and effective configuration used for installation. If the source is
-intentionally on a WSL Windows mount, the applicable commands also need
-`--allow-wsl-windows-filesystem`.
+backend and effective configuration used for installation. For the staged WSL2 workflow keep the checkout under the Linux home directory.
 
 [options="header"]
 |===
 | Goal | Command or next step | Effect
 | Inspect current platform | `platform verify` | Read-only checks; does not repair.
 | Reconcile managed platform | `platform reconcile --live` | Mutates managed platform state; does not constitute a full service update.
-| Run the broader setup again | `setup run --live` | Mutates infrastructure and services without the wrapper's preliminary reset.
+| Run the broader setup again | `setup run --live` | Mutates infrastructure and services without a reset.
 | Prepare a native Ubuntu 24.04 or 26.04 host | `modules/tsw_native_linux/boostrap/prepare_linux.sh` | Separately installs only missing approved host packages after confirmation.
 | Install or reconcile on native Ubuntu 24.04 or 26.04 | `install.sh` | Checks preparation and runs setup without a reset.
-| Install or reconcile on supported WSL2 Ubuntu | `install.sh` | Checks preparation and runs setup without reset.
-| Recreate a disposable WSL2 environment | `./install.sh --confirm-reset` | Explicit deprecated destructive compatibility; live approval remains separate.
+| Install from Windows into staged WSL2 Ubuntu | `.\setup_wsl.ps1 @target -Install` in PowerShell | Validates the selected session and uses the Linux installer without reset.
 | Update one existing stack-service image | `platform update --stack ... --service ... --from-image ... --to-image ...` | Preview first; requires live consent and preserves image-recovery metadata; does not upgrade the TSW product.
 |===
 
-Classic lifecycle commands support selection, component planning and a bounded
-product release transition. Start with the read-only previews below; the
-link:{user-reference-prefix}handbook/01-product/contracts/lifecycle.md[Classic lifecycle contract]
-and linked guides describe admission, recovery and qualification limits.
+For selection, component updates and release upgrades use
+link:{user-guide-prefix}../changes.md[the change decision diagram]. Start with inspection.
 
 [source,bash]
 ----
-tiny-swarm-world setup run --minimal --preview
-tiny-swarm-world setup run --services jenkins,sonarqube --preview
-tiny-swarm-world services add --services swagger --preview
+tiny-swarm-world product version --json
 tiny-swarm-world services list --json
 tiny-swarm-world services updates --json
-tiny-swarm-world services update --services swagger --preview --json
-tiny-swarm-world product version --json
-tiny-swarm-world product upgrade --to 0.5.0 --preview --json
 ----
-
-Incus/LXC is a host prerequisite and Portainer a mandatory managed foundation.
-The preview explains additional dependencies, such as Nexus for Jenkins.
-Apply only after reviewing prerequisites and the plan: replace `--preview`
-with `--live --approve-live` for explicit noninteractive consent. The product
-upgrade uses a separate management checkout and may require an adoption
-manifest; read the link:{user-guide-prefix}product-upgrades.md[product upgrade
-guide] first. The link:{user-guide-prefix}selective-setup.md[selective setup]
-and link:{user-guide-prefix}component-updates.md[component update] guides cover
-selection persistence, currently admitted transitions and recovery. Some
-previews may correctly return blocked when their prerequisites are absent.
-Replacing `--preview` does not make an unqualified component transition
-executable. Inspection commands remain read-only and need no live consent.
-
-For a mutating setup or service-add operation, the selection flow is:
-
-[mermaid]
-....
-flowchart LR
-    A[Requested services] --> B[Resolve dependencies]
-    I[Incus host prerequisite] --> B
-    P[Portainer foundation] --> B
-    B --> C[Preview and review]
-    C --> D[Explicit live consent]
-    D --> E[Apply and verify]
-    E --> F[Persist resolved selection]
-....
 
 For an intentional platform reconciliation, followed by verification:
 
@@ -112,23 +72,26 @@ The direct CLI is a separate entry point. Do not assume it inherits the
 installer wrapper's resolved credentials or the environment of an earlier
 process. Ensure its effective configuration is supplied through the supported
 operator contract; if prerequisites are missing, diagnose them rather than
-using the reset wrapper as a workaround. See
+using reset as a workaround. See
 link:{user-reference-prefix}handbook/02-architecture/arc42/08_configuration/operator-configuration-contract.md[the operator contract].
 
 After changes, verify routes and actual logins as described in
 link:{user-guide-prefix}installation.adoc#verify-installed-runtime[Verify the runtime].
 Platform readiness or a login page alone is not authenticated acceptance.
 
-The legacy `platform update` handles one existing stack service image transition. A
+[[image-transition]]
+=== One image transition
+
+The command `platform update` handles one existing stack service image transition. A
 preview validates image references and configured stack/service membership
 without mutation or runtime observation; it does not qualify the running image:
 
 [source,bash]
 ----
-PYTHONPATH=. python3 -m tiny_swarm_world platform update \
-  --stack jenkins --service jenkins \
-  --from-image 127.0.0.1:13500/jenkins:0.2.0 \
-  --to-image 127.0.0.1:13500/jenkins:0.3.0 --preview --json
+tiny-swarm-world platform update \
+  --stack "${STACK:?Set the deployed stack}" --service "${SERVICE:?Set the deployed service}" \
+  --from-image "${FROM_IMAGE:?Set the running image}" --to-image "${TO_IMAGE:?Set the reviewed target}" \
+  --preview --json
 ----
 
 Apply the reviewed transition with `--live --approve-live`. The command
@@ -264,6 +227,12 @@ Keep the installed backend, service profile and effective configuration.
 [source,bash]
 ----
 tiny-swarm-world --service-profile service-access platform reset --confirm RESET_TINY_SWARM_PLATFORM --live
+----
+
+Alternatively, for a deliberate teardown only:
+
+[source,bash]
+----
 tiny-swarm-world --service-profile service-access platform destroy --confirm DESTROY_TINY_SWARM_PLATFORM --live
 ----
 
@@ -272,51 +241,12 @@ settings block removal, follow
 link:{user-guide-prefix}troubleshooting.adoc#_refused_workflow_confirmation_missing[the reset diagnosis]
 before retrying. Do not delete unrelated Incus resources.
 
-== Development Quality Gate
+== Linux command entry points
 
-For code contributors, install `requirements-dev.txt` in the active environment
-and run the full gate before handing off changes:
-
-[source,bash]
-----
-python3 modules/tsw_core/tools/linux/quality_gate.py quality
-----
-
-Available subcommands:
-
-[source,bash]
-----
-python3 modules/tsw_core/tools/linux/quality_gate.py lint
-python3 modules/tsw_core/tools/linux/quality_gate.py arch-lint
-python3 modules/tsw_core/tools/linux/quality_gate.py arch-tests
-python3 modules/tsw_core/tools/linux/quality_gate.py typecheck
-python3 modules/tsw_core/tools/linux/quality_gate.py test
-----
-
-The gate runs Ruff, import-linter, architecture tests, mypy, and unittest
-discovery against the `modules/tsw_core/src` source tree and root `tests/`
-directory.
-
-== Main Python Entrypoint
-
-After installing the repository in editable mode, the main workflow entry point
-is:
-
-[source,bash]
-----
-tiny-swarm-world
-----
-
-For source-checkout diagnostics before installation, the equivalent module
-fallback remains `PYTHONPATH=. python3 -m tiny_swarm_world`.
-
-Running without arguments does not execute infrastructure commands. List the
-workflow-level commands first:
-
-[source,bash]
-----
-tiny-swarm-world --list-workflows
-----
+Use `tiny-swarm-world --list-workflows` in the installed environment.
+The repository launcher `./tsw` uses the active Linux Python interpreter.
+See the link:{user-guide-prefix}../commands.md[complete workflow table] for effects,
+including host inspection, artifacts, deployment, migration and service selection.
 
 == Detect The Host Platform
 
@@ -337,8 +267,7 @@ tiny-swarm-world --json host detect
 The read-only result identifies `native_linux`, `wsl2`,
 `wsl1_unsupported`, an unsupported/ambiguous host, or an explicitly
 unverifiable sandbox. It reports the distribution, kernel release, Windows
-interop availability, supported setup path, and remediation. WSL2 is a
-dedicated supported platform; it is not reported as native Linux. A confirmed
+interop availability, supported setup path, and remediation. WSL2 is detected separately from native Linux. Windows acceptance is tracked independently. A confirmed
 WSL2 host can report Windows interop as unavailable without changing its host
 type. WSL1 and ambiguous signals exit with status `1` after printing the
 structured result and remediation.
@@ -359,7 +288,6 @@ The dedicated host commands keep those stages visible:
 ----
 tiny-swarm-world host detect
 tiny-swarm-world host preflight
-tiny-swarm-world --live --approve-live host prepare
 tiny-swarm-world --json host verify
 ----
 
@@ -367,184 +295,9 @@ tiny-swarm-world --json host verify
 `host prepare` is the explicit, bounded host-preparation mutation boundary. On
 WSL2 it verifies or reconciles the registered Windows bridge through the
 dedicated infrastructure adapter; it does not perform platform deployment.
-When the repository is on a Windows-mounted WSL filesystem, add
-`--allow-wsl-windows-filesystem` and retain the emitted override evidence.
+Use the staged Linux checkout for the Windows workflow.
 `host verify` collects bounded, read-only process and Docker diagnostics; it
 does not repair networking, change Incus limits, or modify deployments.
-
-== Check The Project Filesystem
-
-For either checkout location, preflight reads operator secrets from the file
-selected by `TSW_INSTALL_ENV_FILE`, or from
-`.tiny-swarm-world/local/live-installation.env` when that variable is unset.
-Exported `TSW_*` values take precedence over file entries. Select an existing
-protected file without sourcing it:
-
-[source,bash]
-----
-export TSW_INSTALL_ENV_FILE="$HOME/.local/state/tiny-swarm-world/live-installation.env"
-----
-
-Keep this export in the terminal used for preflight and setup. The file must
-remain on the Linux filesystem with mode `0600` in a user-owned `0700`
-directory. Missing values still block preflight; an unreadable or malformed
-file produces a `SECRET-SOURCE` blocker without exposing its contents.
-
-Static preflight evaluates the repository filesystem immediately after the
-typed host result without live-infrastructure consent:
-
-[source,bash]
-----
-tiny-swarm-world --preflight
-----
-
-On WSL2, `HOST-FILESYSTEM` passes for the distribution's Linux filesystem and
-blocks Windows-mounted checkouts such as `/mnt/c`, `/mnt/d`, or `/mnt/e` by
-default. The detector resolves the project path and uses mount facts rather
-than a fixed path prefix. Unknown or contradictory mount information also
-blocks. The safe result includes no project path and recommends a checkout
-below `/home/<user>/projects/Tiny-Swarm-World`.
-
-For an intentional Windows-mounted checkout, place the global override before
-the workflow command:
-
-[source,bash]
-----
-tiny-swarm-world --allow-wsl-windows-filesystem --preflight
-tiny-swarm-world --allow-wsl-windows-filesystem setup run --live
-----
-
-Static preflight shows the requested decision but writes no state. An accepted
-live preflight or installer records the applied override in the protected
-schema-v1 document below
-`${XDG_STATE_HOME:-$HOME/.local/state}/tiny-swarm-world/installation/`.
-Failure to verify the evidence target as Linux-native or WSL Linux, write it atomically, or
-enforce owner-only permissions blocks before later setup actions. The override
-does not bypass host, resource, provider, network, deployment, or service
-readiness gates.
-
-Non-mutating workflow checks can be selected explicitly:
-
-[source,bash]
-----
-tiny-swarm-world platform verify
-----
-
-`platform verify` is non-mutating. It checks post-install preflight state,
-managed LXC nodes, Docker Engine readiness, Swarm membership, profile-level
-proxy devices, and Portainer endpoint reachability, reporting target,
-expected state, observed state, and next action in verification evidence.
-
-The safe setup probe is `setup run` without `--live`. It refuses before setup
-services are constructed:
-
-[source,bash]
-----
-tiny-swarm-world setup run
-----
-
-The canonical live operator command requires live-infrastructure consent before
-services are constructed and uses `lxc_native` by default:
-
-[source,bash]
-----
-tiny-swarm-world setup run --live
-----
-
-The setup sequence includes `platform expose`, which configures the
-LXC-native manager gateway for published Swarm service ports after platform
-init/reconcile and before deployment bootstrap.
-Before any Incus or platform phase, `setup run` executes the explicit `host
-prepare` and read-only `host verify` phases. On WSL2 these phases reconcile and
-verify the Windows bridge; on native Linux they select the no-op native host
-adapter.
-
-Backend selection first honors an explicit `--lxc-backend incus` override,
-then `backend_selection.preferred_backend` in
-`modules/tsw_core/infra/config/node-providers/provider_config.yaml`. Select the managed LXC
-backend explicitly when the configured default should be made visible:
-
-[source,bash]
-----
-tiny-swarm-world --lxc-backend incus setup run --live
-----
-
-The command prompts for a short confirmation:
-
-[source,text]
-----
-Live setup can change local infrastructure. Continue? [y/N]:
-----
-
-Answer `y` only when changing local infrastructure is intentional. Without
-`--live` and the short confirmation, the entry point reports
-`REFUSED_LIVE_CONSENT_MISSING` before application services are constructed.
-
-For destructive platform commands and their exact confirmation phrases, use
-<<reset-or-destroy>>.
-
-Reset and destroy are explicit confirmation contracts. Their destructive
-execution is limited to configured managed LXC-native nodes whose Tiny Swarm
-World ownership evidence is verified before mutation. Already absent managed
-nodes count as successful evidence. Missing, mismatched, or unmanaged
-ownership evidence blocks before deletion.
-
-Artifact and deployment workflow command names are reserved by the CLI contract
-and dispatch to guarded workflow contracts on the default `lxc_native` path.
-They require live consent for mutating phases and report blocked or failed
-phase evidence when live Nexus, registry, Portainer, Swarm, external-input, or
-observed-state prerequisites are unavailable.
-
-Optional live smoke validation is a separate operator action, not part of
-`python3 modules/tsw_core/tools/linux/quality_gate.py quality`. Run `setup run --live` only on a
-disposable or recoverable local environment and only when Incus/LXC or
-provider state, Docker Swarm, networking, Portainer,
-Nexus, Jenkins, Apache Pulsar, SonarQube, Swagger/NGINX, image, and stack changes
-are intentional.
-
-== Verification Scope
-
-The workflow safety behavior is verified through unit tests, architecture
-checks, import-linter contracts, type checks, and static command catalog
-validation. The default quality gate does not run live Incus, LXC
-container lifecycle, Docker Swarm, compose, netplan, socat,
-Portainer, Nexus, Jenkins, Apache Pulsar, SonarQube, or Swagger/NGINX commands.
-
-== Service Preparation
-
-The workflow-level CLI is the supported setup surface. Portainer, Nexus, image
-publication, stack deployment, and final verification belong to setup
-boundaries. On the default `lxc_native` path they run only through guarded
-artifact, deployment, external-input, and observed-state contracts and report
-blocked or failed phase evidence when live prerequisites are unavailable:
-
-[source,bash]
-----
-tiny-swarm-world setup run --live
-----
-
-Former direct service preparation helpers have been
-retired and are not development quality-gate checks.
-
-== Removed Direct Scripts
-
-The workflow-level CLI is the supported operator entry point. Former direct
-service-preparation scripts and host-side orchestration scripts have been
-removed. Reintroduced direct scripts would be live operations outside the CLI
-consent gate.
-The canonical classification is maintained in
-`documentation/handbook/04-operations/system/live-operation-surfaces.adoc`.
-
-[options="header"]
-|===
-| Path | Status
-| `modules/tsw_core/src/__main__.py` | Supported workflow-level entry point with live-consent and confirmation contracts.
-| `modules/tsw_core/infra/config/compose/**/docker-compose.yml` | Supported stack assets, not standalone quality-gate commands.
-| `modules/tsw_core/infra/config/compose/**/Dockerfile` | Supported image source assets used by the Python setup workflow.
-|===
-
-Do not re-enable legacy or retired scripts without a dedicated cleanup slice,
-tests, and rollback notes.
 
 == Nexus Bootstrap
 
@@ -596,7 +349,7 @@ nodes. Do not use `127.0.0.1`, because that would point at the node itself:
 [source,bash]
 ----
 export TSW_LXC_DOCKER_REGISTRY_MIRROR='http://<lxc-reachable-host-ip>:5001'
-PYTHONPATH=. python3 -m tiny_swarm_world setup run --live
+tiny-swarm-world setup run --live
 ----
 
 The LXC Docker installation step writes this value into each node's
@@ -699,8 +452,3 @@ skip evidence rather than blocking static quality gates.
 The direct dashboard route is `http://localhost:10000`. Localhost reachability
 still requires provider-specific exposure and verified deployment evidence.
 
-== Commit And Push Shortcut
-
-For Codex-assisted repository maintenance, the user command `cc` executes the
-workflow documented in `commit_push.md`: repository inspection, quality gate,
-diff review, commit creation, and push.

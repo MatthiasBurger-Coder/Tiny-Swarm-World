@@ -1,28 +1,12 @@
 # Physical modules
 
-The repository stores implementations and assets under two modules:
+[Host and code diagrams](classic-runtime.md) · [Package metadata](../../../pyproject.toml)
 
-```text
-modules/
-  tsw_core/
-    src/                       # domain, application and infrastructure
-    src/module.json            # packaged core descriptor
-    infra/config/              # service catalog and runtime assets
-    tools/linux/               # shared quality and developer tools
-    tests/                     # shared runtime and architecture tests
-  tsw_native_linux/
-    boostrap/                  # Linux preparation, install and CLI
-    tools/                     # compatibility tool forwarders
-    install.sh                 # native platform-to-core handoff
-    tsw
-    module.json
-    tests/
-```
-
-Root packaging maps `tiny_swarm_world` to `modules/tsw_core/src` and `tsw_core`
-to `modules/tsw_core`. The Python namespace, CLI `tiny-swarm-world`, distribution
-name and version 0.2.0 remain unchanged. Root import shims are excluded from
-the wheel; they load the same physical implementation.
+| Module | Owns | Entry point |
+|---|---|---|
+| [Core](../../../modules/tsw_core) | Domain, application ports, runtime adapters, service assets and shared tests | Python package `tiny_swarm_world` from `modules/tsw_core/src` |
+| [Native Linux](../../../modules/tsw_native_linux) | Host preparation, guided setup and compatibility launchers | `setup_linux.sh`, `install.sh`, `./tsw` |
+| [Windows and WSL2](../../../modules/tsw_windows_wsl) | Windows readiness, guest provisioning, workspace transfer, session and access checks | `setup_wsl.ps1` with one explicit mode |
 
 The deployment root owns packaging and lock-file contracts, local state and
 credential/environment anchors. `tsw_core.discover_root()` returns that root;
@@ -34,11 +18,7 @@ Public `./install.sh` and `./tsw` are thin forwarders to the Linux module,
 which invokes core. Flags, quoting, stdin, environment and status propagate
 through the forwarding entry points.
 
-Windows preparation and bridge assets have been removed. Core retains legacy host models and adapters, but standard host preparation
-registers only the native Linux adapter. This checkout supplies no Windows
-bridge implementation or root host-binding configuration. A required
-missing external binding remains a blocker; Linux installation needs no such
-binding. Historical Windows delivery records do not describe current assets.
+The Windows module stages the reviewed bridge binding. Core checks that binding for the selected guest. Native Linux does not depend on Windows forwarding.
 
 When verification is authorized, module ownership and native forwarding are
 covered by `modules.tsw_core.tests.architecture.test_core_module`,
