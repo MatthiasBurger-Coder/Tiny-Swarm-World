@@ -90,8 +90,7 @@ additional fields in the approved plan.
   true to permit cleanup. This removes the
   owned session task and permanently unregisters the disposable TSW-Ubuntu.
   The registration UUID and provisioning receipt must still match. No blanket
-  WSL shutdown or deletion of other distributions is allowed. Restore the
-  isolated host snapshot after the run to reset remaining host state.
+  WSL shutdown or deletion of other distributions is allowed.
 - For each upgrade track set remove_disposable_guest to false. Before starting
   the controller, use an independently authorized disposable guest provisioned
   by the candidate with a verified receipt. Install the original reviewed
@@ -105,7 +104,7 @@ additional fields in the approved plan.
   [linked recovery procedure](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md)
   with the separate approved session helper, protected inventory and explicit
   service approval. Keep the task running. Do not copy a deployment or
-  reuse the platform guest. Restore each lab externally after collecting evidence.
+  reuse the platform guest.
 - Prepare a private draft outside Git with the intended plan fields and only
   the independently authorized registration digest in `fixture.guest`.
   Obtain separate approval for read-only inspection of these exact draft bytes.
@@ -191,6 +190,9 @@ distributions and settings. The controller also compares WSL inventory and
 Do not enable transcript capture for interactive prompts. Manual repairs fail
 automatic recovery. Review any failure through RCA and Three Amigos before retest.
 
+Follow the project-wide [disposable test system policy](../../documentation/handbook/05-development/process/verification-state-policy.md#disposable-test-systems)
+for restarts, service maintenance and fresh deployments.
+
 ## Execution
 
 After reviewing the exact plan including shutdown and cleanup, supply its
@@ -204,7 +206,7 @@ The limited interactive logon task resumes only pending logon or reboot steps.
 It does not sign in for the operator. Supply any required interactive approvals
 in the protected console. A changed host, wrong boot or ambiguous checkpoint
 stops execution. On an abandoned run, use the same command with -Remove to
-unregister the task and restore the lab through its snapshot manager.
+unregister the task.
 Never delete a checkpoint to force a retry. Preserve the first result.
 
 Each plan produces .report.json and .report.md. Exit 3 means awaiting sign-in,
