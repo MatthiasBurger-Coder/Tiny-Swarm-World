@@ -2,12 +2,13 @@
 
 [Product Handbook](../../../README.adoc) / [Part 4: Operations](../README.adoc)
 
-Use this page to choose the next task. Commands run from the repository root
-in a Linux or WSL2 shell with the project's Python environment active.
+Start with the [command map](../../03-user-guide/commands.md), [service directory](../service-paths.md)
+or [recovery decisions](../recovery.md). Run Linux commands from the prepared installation checkout.
+Windows host commands require PowerShell and the Windows checkout.
 
 | Task | Instructions | Effect |
 |---|---|---|
-| First installation | [Installation guide](../../03-user-guide/user_guide/installation.adoc) | Separate host preparation and native setup. |
+| First installation | [Installation guide](../../03-user-guide/user_guide/installation.adoc) | Guided preparation and installation with separate approvals. |
 | Windows test PC | [WSL2 checklist](wsl2-service-access.md) | Stage the binding, check the guest and verify HTTPS before and after restart. |
 | Open services and sign in | [Service access and login](../../03-user-guide/user_guide/usage.adoc#open-the-services) | Uses the configured routes and effective credentials. |
 | Inspect an installation | [Daily operation](../../03-user-guide/user_guide/usage.adoc#daily-operation) | Read-only platform verification. |
@@ -17,19 +18,12 @@ in a Linux or WSL2 shell with the project's Python environment active.
 
 ## Before the first live run
 
-Run `./modules/tsw_native_linux/boostrap/prepare_linux.sh --dry-run` to inspect the preparation plan on supported
-Ubuntu 24.04/26.04 x86_64 Linux or WSL2 hosts. `./modules/tsw_native_linux/boostrap/prepare_linux.sh` separately
-requests consent for package/Python preparation, Incus startup/access and absent
-configured resources, then kernel/network preparation. Compatible resources are
-reused; collisions block. New group membership requires logout/login and a rerun.
-See [network preparation](../../03-user-guide/user_guide/network-preparation.md) for firewall and
-browser-access boundaries.
-
-The installer requires a prepared host and does not invoke host preparation.
-Tiny Swarm World installs Docker inside managed LXC nodes. Windows lifecycle,
-capacity and bridge preparation tools are no longer shipped; see the
-[tool removal notice](../../03-user-guide/user_guide/windows-preparation.md).
-Existing external host integration must satisfy applicable runtime guards.
+On native Ubuntu run `./setup_linux.sh --dry-run` and follow the guided plan.
+On Windows use [the staged wrapper](../../03-user-guide/user_guide/windows-preparation.md).
+Both paths prepare Linux before calling the shared installer. Docker runs
+inside managed Incus containers. Repeat the relevant checks after a login
+or reboot. Review [network ownership](../../03-user-guide/user_guide/network-preparation.md)
+before approving new listeners.
 
 An empty Incus project can still share a host network with another project.
 Check that the configured node names and published ports are available across
@@ -65,10 +59,7 @@ For exposure policy or an incident, use the
 
 Static preflight and local tests do not prove live service access. A usable
 installation also needs successful platform verification and actual service
-logins. The [RC1 decision](../../07-evidence-release/release/rc1-decision.md) and
-[October lifecycle validation](../../07-evidence-release/evidence/issue-363-final-validation-20261003.md)
-record results for their named candidates. They do not qualify subsequent
-bootstrap changes or every supported host.
+logins. See [what has been verified](../../07-evidence-release/results.md) for the applicable host and candidate.
 Do not treat reset or reconcile as a product upgrade. For one reviewed image transition, use the
 `platform update` preview/apply contract in the
 [Usage guide](../../03-user-guide/user_guide/usage.adoc#daily-operation), or use its

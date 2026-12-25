@@ -84,11 +84,9 @@ raw provider command output.
 
 == External WSL2 browser exposure
 
-Windows bridge, firewall and portproxy setup tools are no longer shipped.
-Linux installation does not implicitly create Windows forwarding. Existing
-WSL adapters consume externally supplied bindings and retain readiness guards;
-missing bridge prerequisites remain blockers. Disable Windows exposure only
-when that exposure is not required.
+The Windows module stages the reviewed WSL2 bridge configuration.
+Linux setup consumes the binding. Inspect listener ownership, the current
+guest address and TLS trust separately. See link:../service-paths.md#browser-route[the browser route].
 
 == Published Port Classification
 

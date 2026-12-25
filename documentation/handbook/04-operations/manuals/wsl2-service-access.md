@@ -1,5 +1,6 @@
 # WSL2 service access on a Windows test PC
 
+Start with [the Windows mode guide](../../03-user-guide/user_guide/windows-preparation.md).
 Use this checklist for **each installation** and after a change of guest,
 network, TLS issuer or Windows account. The target is a dedicated Ubuntu
 WSL2 distribution in NAT mode on Windows 11. Keep the existing Windows
@@ -65,7 +66,7 @@ procedure for #580. Windows qualification remains open. Choose this wrapper
 or the equivalent manual steps below. Run each Linux stage only once.
 
 In PowerShell 7.3+, select the operator and the exact checkout staged in
-step 1. Only the Windows preview works before the distribution exists.
+step 1. Host preflight and resource planning can run before the distribution exists. The target dry run validates arguments only.
 
 ```powershell
 $target = @{
@@ -513,11 +514,19 @@ following checks can isolate a separate access problem.
 
 ## 3. Locate the failed hop
 
-```text
-Windows portainer.tsw.local → 127.0.0.1:443 → Windows portproxy
-  → current guest eth0:443 → gateway-only redirect → guest eth0:54443
-  → relay → guest 127.0.0.1:443 → Incus manager → Traefik → Portainer
+
+```mermaid
+flowchart TD
+  A["portainer.tsw.local on Windows"] --> B["127.0.0.1:443 · portproxy"]
+  B --> C["Current guest eth0:443"]
+  C --> D["Gateway-only redirect to eth0:54443"]
+  D --> E["Relay to guest 127.0.0.1:443"]
+  E --> F["Incus manager"]
+  F --> G["Traefik"]
+  G --> H["Portainer"]
 ```
+
+Check each hop in order. A stale portproxy target after a guest restart breaks Windows access even when the Linux endpoint is healthy.
 
 **Bash.** Inspect the intended project and the [selected CA](../../03-user-guide/user_guide/manual-host-steps.md#locate-and-inspect-the-public-ca).
 The examples use the managed issuer. For an external issuer use its
