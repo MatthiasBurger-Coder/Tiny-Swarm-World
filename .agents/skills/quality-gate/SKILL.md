@@ -5,6 +5,10 @@ description: Identifies and executes the repository quality gate without weakeni
 
 # Skill: Quality Gate
 
+Use the [workflow owners](../../../documentation/handbook/05-development/process/skills/audit/owner-map.md#engineering-workflow)
+and [Windows verification](../../../documentation/handbook/05-development/process/verification-state-policy.md#native-windows-execution)
+when classifying host and guest evidence.
+
 ## Description
 Identifies and executes the repository quality gate without weakening existing verification rules.
 

@@ -13,6 +13,15 @@ The Tiny Swarm World lead authority is the project governance defined in root
 `documentation/handbook/05-development/process/issue-completion-discipline.md` as the authority for
 issue-driven completion status.
 
+## Engineering workflow
+
+The lead architect routes the issue to the workflow orchestrator. Use the
+[rule owners](owner-map.md#engineering-workflow) for each transition.
+The Windows reviewer verifies the parent host. The guest reviewer verifies
+the selected registration and Linux checkout. The orchestrator joins their
+reports with the independent native Linux result. The issue completion
+auditor reviews the evidence before the delivery operator can act.
+
 ## Primary Routing
 
 - Python automation: `senior-python-automation-developer` and Python-specific

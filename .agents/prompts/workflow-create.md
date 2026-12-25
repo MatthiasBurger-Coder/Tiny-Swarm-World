@@ -1,5 +1,9 @@
 # Workflow Create Prompt
 
+Use the [workflow owners](../../documentation/handbook/05-development/process/skills/audit/owner-map.md#engineering-workflow)
+and [Windows verification](../../documentation/handbook/05-development/process/verification-state-policy.md#native-windows-execution)
+when classifying host and guest evidence.
+
 Use when the user writes `workflow create`.
 
 Read-only verification, requirement intake, routing-rule inspection and role selection may occur before branch creation. Mutating workflow creation must not.
