@@ -1,11 +1,16 @@
 == Introduction & Goals
 
-Tiny Swarm World is a Linux/WSL-only Python automation project for operating a
+ifndef::handbook-root[]
+:handbook-root: ../../../
+endif::[]
+
+Tiny Swarm World is a Python automation project with native Linux and Windows WSL2 entry points for operating a
 production-like local Docker Swarm environment on managed provider nodes. The
 provider path is `lxc_native` through Incus. Multipass is not a
 supported node provider. The project provides workflow-level
 commands for platform preparation and verification, plus infrastructure assets
-for Portainer, Nexus, Jenkins, Apache Pulsar, SonarQube, and Swagger/NGINX.
+for Portainer, Nexus, Jenkins, Apache Pulsar, SonarQube, Swagger/NGINX,
+Traefik, Infisical and Service Access.
 
 The current architecture goals are:
 
@@ -28,13 +33,13 @@ The current architecture goals are:
 
 === Requirement Baselines
 
-The following introduction baselines define the current product intent,
-required capability boundaries, and explicit out-of-scope areas. They are
-included here so the arc42 book keeps goals and requirement context together
-with the system introduction.
+These design records explain intent and scope. Check current availability in
+link:{handbook-root}handbook/01-product/classic.md[the Classic task guide] before
+using a proposed capability.
 
-include::01_introduction/system-unification.md[leveloffset=+2]
+* link:{handbook-root}handbook/02-architecture/arc42/01_introduction/system-unification.md[System unification]
+* link:{handbook-root}handbook/02-architecture/arc42/01_introduction/autonomous-runnable-setup.md[Autonomous setup requirements]
+* link:{handbook-root}handbook/02-architecture/arc42/01_introduction/service-access-dashboard-vaultwarden.md[Original dashboard and vault requirements]
 
-include::01_introduction/autonomous-runnable-setup.md[leveloffset=+2]
-
-include::01_introduction/service-access-dashboard-vaultwarden.md[leveloffset=+2]
+The current service-access workflow uses Infisical. The historical design
+above does not add a Vaultwarden setup step.

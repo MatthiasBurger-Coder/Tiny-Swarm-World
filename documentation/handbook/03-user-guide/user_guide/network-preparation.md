@@ -104,10 +104,9 @@ Failures stop dependent actions and record confirmed/uncertain effects. Inspect
 the printed protected evidence, then obtain a fresh plan and new consent before
 resuming. No automatic rollback removes another application's resources.
 
-Windows preparation and bridge installers have been removed; see the
-[tool removal notice](windows-preparation.md). Linux preparation still consumes
-applicable externally provided bridge bindings and checks ownership/readiness.
-This checkout does not create Windows lifecycle or browser-routing prerequisites.
+Follow [Windows preparation](windows-preparation.md) for WSL2 host setup.
+The Windows operator stages a reviewed binding. Linux checks ownership and
+readiness before deployment. Verify HTTPS separately on Windows.
 
 Preparation separates Linux kernel/forwarding/name prerequisites, Windows routing
 configuration/agent readiness, deployed endpoint/API reachability and actual login.

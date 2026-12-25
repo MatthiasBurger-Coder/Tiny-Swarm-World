@@ -37,12 +37,19 @@ readiness contract, and isolated deployment path before enabling that mode.
 
 ## Bootstrap sequence
 
-```text
-operator environment/files -> resolver (bootstrap) -> self-hosted Infisical
-                                                     |
-                                                     v
-                            ready Infisical -> resolver (post-bootstrap) -> sync/evidence
+
+```mermaid
+flowchart TD
+  A["Operator environment or approved file"] --> B["Bootstrap resolver"]
+  C["Internal test defaults"] -->|Fallback| B
+  B --> D["Start self-hosted Infisical"]
+  D --> E{"Ready and authorized?"}
+  E -->|Yes| F["Resolve applicable vault values"]
+  E -->|No| G["Report unavailable secure source"]
+  F --> H["Synchronize where requested"]
+  H --> I["Record source labels only"]
 ```
+
 
 The self-hosted instance receives its encryption, authentication, database,
 admin identity, and other startup inputs before its own readiness check. It does

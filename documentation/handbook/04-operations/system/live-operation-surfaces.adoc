@@ -16,6 +16,20 @@ executing live infrastructure commands.
 | Supported Asset | Configuration or image material consumed by supported or transitional workflows, not a standalone operator entry point. | Static validation only unless an explicit live deployment is requested.
 |===
 
+== Guided host entry points
+
+[options="header"]
+|===
+| Entry point | Scope | First inspection
+| `./setup_linux.sh` | Guided preparation and non-destructive installation on native Ubuntu | `./setup_linux.sh --dry-run`
+| `setup_wsl.ps1` | Experimental staged Windows and WSL2 operations | `.\setup_wsl.ps1 -Preflight`
+| `./tsw` | Linux shell launcher that forwards the selected CLI arguments | `./tsw --list-workflows`
+|===
+
+See the link:../../03-user-guide/commands.md[command map] for the registered product,
+component, platform and deployment workflows. Windows
+link:../../03-user-guide/user_guide/windows-preparation.md[mode selection] is separate.
+
 == Guarded Python Entrypoint
 
 [options="header"]

@@ -293,9 +293,9 @@ certificate is insufficient proof of identity. Preserve
 the installation's CA and keys unless a separate recovery or rotation plan
 explicitly changes them.
 
-## Removed Windows helpers
+## Windows access checks
 
-The former Windows trust and bridge lifecycle helpers remain removed.
+Use the [Windows mode guide](windows-preparation.md) for provisioning and target selection.
 For the scoped WSL2 experiment use the
 [Windows access script](../../../../modules/tsw_windows_wsl/windows_access.ps1)
 after preparing the external bridge. Retain operator ownership of any
