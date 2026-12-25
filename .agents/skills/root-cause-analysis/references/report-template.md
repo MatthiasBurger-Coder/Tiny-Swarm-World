@@ -6,6 +6,8 @@ Verwende die folgenden Überschriften in der angegebenen Reihenfolge. Der Titel 
 
 Gib wichtigste Ursache oder offenen Beweisstand, betroffenen Scope, erwartetes und beobachtetes Verhalten, Auswirkungen, Untersuchungszeitraum, Umgebung und relevante Revision an. Nenne Anzahl begonnener Verifizierungsrunden, Reproduktionsstatus und ob die Gegenprüfung unabhängig erfolgte. Begrenze bestätigte Teilbefunde auf ihre nachgewiesene Abdeckung.
 
+Include the [stop-gate decision](../SKILL.md#stop-gate--loop-breaker) here, including any ordered operator checklist.
+
 ## Zeitlinie
 
 Pro Ereignis eine Tabellenzeile mit `Zeit (UTC)` | `Ereignis` | `Komponente` | `Evidenz`. Kennzeichne unsichere Zeiten, Zeitintervalle und Reihenfolgen. Nenne den letzten belegten Normalzustand und das erste feststellbare Symptom, soweit verfügbar.
