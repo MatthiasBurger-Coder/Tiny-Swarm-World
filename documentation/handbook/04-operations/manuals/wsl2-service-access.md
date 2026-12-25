@@ -906,6 +906,12 @@ fixture. Verify the latest bootstrap task separately at 0/1, state
 `complete`, exit code 0. A running retry or a failed latest task blocks
 the upgrade. See the [cluster regression](../../../../modules/tsw_windows_wsl/tests/test_acceptance.py).
 
+For the original schema 2 installation with no external overrides, use
+`markers: manifest-v2` in the upgrade specification. The probe checks the
+expected product revision separately and compares the selected services
+and remaining manifest fields across apply and repeat. Keep separate file
+checks for installations that use private override and selection files.
+
 Check that unknown and unapproved targets exit with code 3 before host
 inspection. Once an executable transition is approved, compare a normal
 upgrade and an interrupted upgrade on separate equivalent installations.

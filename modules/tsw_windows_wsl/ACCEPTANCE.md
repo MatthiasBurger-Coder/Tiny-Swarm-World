@@ -130,8 +130,12 @@ additional fields in the approved plan.
   The audit rejects reuse across source deployments.
 - upgrades contains upgrade and recover_upgrade. Each object names a different
   prepared installation checkout, its active checkout, product journal path,
-  overrides file and selection file as absolute guest paths under
-  /home/tswoperator. Use the reviewed source and frozen candidate. An unsupported
+  and normally an overrides file and selection file as absolute guest paths under
+  /home/tswoperator. For a schema 2 installation without external overrides
+  or separate selection files, set `markers` to `manifest-v2` and omit both
+  file keys. The probe requires empty configuration references and compares
+  selection and all other non-product manifest fields after apply and repeat.
+  Use the reviewed source and frozen candidate. An unsupported
   or preview-only transition is blocked in #579. Never substitute a historical
   revision. Set active to `<installation>/.tiny-swarm-world/product/active/code`.
   First apply and recovery must report `completed` for the candidate.

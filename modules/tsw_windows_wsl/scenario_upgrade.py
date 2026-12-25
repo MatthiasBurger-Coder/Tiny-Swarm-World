@@ -68,7 +68,7 @@ def guest_read(lab, *args):
     return lab.guest(*args)
 
 
-_SOURCE_IDENTITY = """
+_PRIVATE_INSTALLATION = """
 import hashlib, json, os, stat, subprocess, sys, uuid
 from pathlib import Path
 root = Path(sys.argv[1])
@@ -83,6 +83,23 @@ def private(name):
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid()
                 and stat.S_IMODE(info.st_mode) == 0o600 and 0 < info.st_size <= 4194304)
         return stream.read()
+"""
+
+_MANIFEST_MARKERS = _PRIVATE_INSTALLATION + """
+manifest = json.loads(private("manifest.json"))
+require(manifest["schema_version"] == 2 and manifest["host"] == "wsl2"
+        and manifest.pop("product")["revision"] == sys.argv[2]
+        and manifest["configuration_references"] == [])
+selection = {key: manifest.pop(key) for key in
+             ("service_preset", "requested_services", "resolved_services", "selection_reasons")}
+require(all(selection.values()) and isinstance(selection["resolved_services"], list))
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+print(json.dumps({"selection": digest(selection), "overrides": digest(manifest)}))
+"""
+
+
+_SOURCE_IDENTITY = _PRIVATE_INSTALLATION + """
 def fingerprint(value):
     require(str(uuid.UUID(value)) == value)
     return hashlib.sha256(value.encode()).hexdigest()
@@ -243,7 +260,12 @@ def exercise(lab, name):
     root = spec["installation"]
     require(root != cfg["repository"] and root != cfg["upgrades"][
         "upgrade" if name == "recover_upgrade" else "recover_upgrade"]["installation"])
-    for key in ("installation", "overrides", "selection", "journal", "active"):
+    manifest = spec.get("markers") == "manifest-v2"
+    require(manifest or "markers" not in spec)
+    if manifest:
+        require("overrides" not in spec and "selection" not in spec)
+    paths = ("installation", "journal", "active")
+    for key in paths if manifest else (*paths, "overrides", "selection"):
         require(re.fullmatch(r"/home/tswoperator/[\w./-]+", spec[key]) and ".." not in spec[key].split("/"))
     preview = [*lab.update, "-Scenario", name]
     lab.upgrade_session(name, "check")
@@ -251,10 +273,17 @@ def exercise(lab, name):
     invoke(preview)
     require(spec["active"] == root + "/.tiny-swarm-world/product/active/code")
 
-    def marker(key):
-        return guest_read(lab, "sha256sum", "--", spec[key]).split()[0]
+    def markers(revision):
+        if manifest:
+            values = json.loads(guest_read(lab, "/usr/bin/python3", "-I", "-S", "-B", "-c",
+                                           _MANIFEST_MARKERS, root, revision))
+            require(set(values) == {"overrides", "selection"}
+                    and all(re.fullmatch("[0-9a-f]{64}", value) for value in values.values()))
+            return values
+        return {key: guest_read(lab, "sha256sum", "--", spec[key]).split()[0]
+                for key in ("overrides", "selection")}
 
-    old = {key: marker(key) for key in ("overrides", "selection")}
+    old = markers(cfg["source"])
     apply = [*preview, "-ApplyUpdate"]
     recovery = name == "recover_upgrade"
     lab.put(f"act-{name}.apply.ready", lab.approval)
@@ -265,13 +294,16 @@ def exercise(lab, name):
     else:
         applied = invoke(apply)
     require(matches_result(applied, cfg["candidate"], "completed"))
+    if manifest:
+        require(markers(cfg["candidate"]) == old)
     active = guest_read(lab, "git", "-C", spec["active"], "rev-parse", "HEAD")
     require(active == cfg["candidate"])
     lab.put(f"act-{name}.repeat.ready", lab.approval)
     repeated = invoke([*apply, "-Repeat"])
     require(guest_read(lab, "git", "-C", spec["active"], "rev-parse", "HEAD") == cfg["candidate"])
+    new = markers(cfg["candidate"])
     return dict(ok=True, source=True, target=True,
-                overrides=old["overrides"] == marker("overrides"),
-                selection=old["selection"] == marker("selection"),
+                overrides=old["overrides"] == new["overrides"],
+                selection=old["selection"] == new["selection"],
                 repeat_noop=matches_result(repeated, cfg["candidate"], "no_op"),
                 interrupted=recovery, recovered=recovery)

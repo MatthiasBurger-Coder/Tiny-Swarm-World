@@ -407,6 +407,71 @@ class SuiteTests(unittest.TestCase):
             with self.subTest(output=output):
                 self.assertFalse(upgrade.matches_result(output, target, "no_op"))
 
+    def test_manifest_markers_separate_selection_and_preserve_non_product_state(self):
+        import subprocess
+        import sys
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            path = root / ".tiny-swarm-world/installation/manifest.json"
+            path.parent.mkdir(parents=True)
+            data = dict(schema_version=2, host="wsl2", product={"revision": "old"},
+                        service_preset="service-access", requested_services=["a"],
+                        resolved_services=["a", "b"], selection_reasons={"b": "dependency"},
+                        configuration_references=[], installation_id="original")
+
+            def read(revision):
+                path.write_text(json.dumps(data))
+                path.chmod(0o600)
+                return json.loads(subprocess.check_output(
+                    [sys.executable, "-I", "-S", "-B", "-c", upgrade._MANIFEST_MARKERS, str(root), revision]))
+
+            before = read("old")
+            data["product"]["revision"] = "new"
+            self.assertEqual(read("new"), before)
+            with self.assertRaises(subprocess.CalledProcessError):
+                read("old")
+            data["resolved_services"].pop()
+            self.assertNotEqual(read("new")["selection"], before["selection"])
+            data["installation_id"] = "changed"
+            self.assertNotEqual(read("new")["overrides"], before["overrides"])
+            data["configuration_references"] = ["external"]
+            with self.assertRaises(subprocess.CalledProcessError):
+                read("new")
+
+    @patch.object(upgrade, "invoke")
+    def test_manifest_mode_checks_after_apply_and_repeat(self, invoke):
+        source, target = self.config["source"], self.config["candidate"]
+        for drift in (1, 2, None):
+            lab = self.upgrade_fixture([], [source, target, target])
+            plans = self.config["upgrades"]
+            plans["upgrade"], plans["recover_upgrade"] = plans["recover_upgrade"], plans["upgrade"]
+            spec = plans["upgrade"]
+            spec["markers"] = "manifest-v2"
+            with self.assertRaises(suite.Blocked):
+                upgrade.exercise(lab, "upgrade")
+            del spec["selection"], spec["overrides"]
+            git = lab.guest.side_effect
+            revisions = []
+
+            def observe(*args):
+                if args[0] == "git":
+                    return git(*args)
+                revisions.append(args[-1])
+                value = "b" if len(revisions) - 1 == drift else "a"
+                return json.dumps(dict(selection=value * 64, overrides="c" * 64))
+
+            lab.guest.side_effect = observe
+            invoke.side_effect = ["preview", json.dumps(dict(status="completed", product=dict(revision=target))),
+                                  json.dumps(dict(status="no_op", product=dict(revision=target)))]
+            if drift == 1:
+                with self.assertRaises(suite.Blocked):
+                    upgrade.exercise(lab, "upgrade")
+                self.assertEqual(revisions, [source, target])
+            else:
+                self.assertEqual(upgrade.exercise(lab, "upgrade")["selection"], drift is None)
+                self.assertEqual(revisions, [source, target, target])
+
     def upgrade_fixture(self, checkpoints, heads):
         self.enterContext(patch.object(upgrade, "require_console"))
         root = "/home/tswoperator/source"
