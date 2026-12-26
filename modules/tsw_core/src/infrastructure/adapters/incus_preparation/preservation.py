@@ -8,6 +8,29 @@ from tiny_swarm_world.domain.incus_preparation import IncusAction
 from tiny_swarm_world.infrastructure.adapters.incus_preparation import runtime
 
 
+async def server_inventory() -> dict[str, Any]:
+    """Keep the plan and post-create checks independent of Incus driver enumeration order."""
+    server = await runtime.query("/1.0")
+    if not isinstance(server, dict) or not isinstance(server.get("environment"), dict):
+        raise IncusPreparationFailure("Incus server inventory is incomplete.")
+    env = dict(server["environment"])
+    if "driver" in env or "driver_version" in env:
+        names, versions = env.get("driver"), env.get("driver_version")
+        if not isinstance(names, str) or not isinstance(versions, str):
+            raise IncusPreparationFailure("Incus driver inventory is incomplete.")
+        drivers, releases = names.split(" | "), versions.split(" | ")
+        if (len(drivers) != len(releases) or len(set(drivers)) != len(drivers)
+                or any(not item.strip() or item != item.strip() for item in drivers + releases)):
+            raise IncusPreparationFailure("Incus driver versions cannot be paired.")
+        pairs = sorted(zip(drivers, releases, strict=True))
+        env["driver"] = " | ".join(name for name, _ in pairs)
+        env["driver_version"] = " | ".join(version for _, version in pairs)
+    supported = env.get("storage_supported_drivers")
+    if isinstance(supported, list):
+        env["storage_supported_drivers"] = sorted(supported, key=lambda item: json.dumps(item, sort_keys=True))
+    return dict(server, environment=env)
+
+
 def normalized(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     # New profiles legitimately add references to existing pools and bridges.
     return sorted(({key: value for key, value in item.items() if key != "used_by"}
@@ -81,8 +104,9 @@ async def preserved_inventory(before: dict[str, Any], action: IncusAction) -> di
         remaining = [item for item in items if not (kind == action.kind and item.get("name") == action.name)]
         if normalized(remaining) != normalized(before["inventory"][kind]):
             raise IncusPreparationFailure("Unrelated Incus resources changed during apply; review a fresh plan before continuing.")
-    server = await runtime.query("/1.0")
-    if server != before["server"] and not _first_dir_activation(before, action, inventory["storage-pools"], server):
+    server = await server_inventory()
+    if (json.dumps(server, sort_keys=True) != json.dumps(before["server"], sort_keys=True)
+            and not _first_dir_activation(before, action, inventory["storage-pools"], server)):
         raise IncusPreparationFailure("Incus server configuration changed during apply; review a fresh plan.")
     routes = await runtime.json_command(("ip", "-j", "-4", "route", "show", "table", "all"))
     links = await runtime.json_command(("ip", "-j", "address", "show"))

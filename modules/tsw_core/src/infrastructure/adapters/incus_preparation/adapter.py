@@ -13,7 +13,7 @@ from tiny_swarm_world.infrastructure.adapters.incus_preparation.resources import
     find_resource, profile_compatible, resource_actions,
 )
 from tiny_swarm_world.infrastructure.adapters.incus_preparation import runtime
-from tiny_swarm_world.infrastructure.adapters.incus_preparation.preservation import preserved_inventory, stable_links
+from tiny_swarm_world.infrastructure.adapters.incus_preparation.preservation import preserved_inventory, server_inventory, stable_links
 from tiny_swarm_world.infrastructure.adapters.native_preparation_evidence import NativePreparationEvidenceWriter
 
 
@@ -63,8 +63,8 @@ class LocalIncusPreparation:
             actions = (IncusAction("access:add-group", "access", user, privilege="sudo", restart="login"),)
             return self._snapshot(base, actions)
         await runtime.checked_command((*runtime.LOCAL_INCUS, "version"))
-        server = await runtime.query("/1.0")
-        if not isinstance(server, dict) or not isinstance(server.get("environment"), dict) or server["environment"].get("server_clustered") is not False:
+        server = await server_inventory()
+        if server["environment"].get("server_clustered") is not False:
             raise IncusPreparationFailure("Clustered or unknown Incus server is outside local bootstrap; preserve it and review the provider target.")
         inventory = {kind: runtime.named_resources(await runtime.query(f"/1.0/{kind}?recursion=1&project=default"), kind)
                      for kind in ("storage-pools", "networks", "profiles", "instances")}

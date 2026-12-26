@@ -188,6 +188,37 @@ class IncusAcceptanceTests(unittest.IsolatedAsyncioTestCase):
             handle.start()
             self.addCleanup(handle.stop)
 
+    async def test_driver_order_can_change_at_every_read_including_profile_verification(self):
+        async def alternating(path):
+            server = await self.host.query(path)
+            if path == "/1.0":
+                env = server["environment"]
+                env.update(driver="lxc | qemu", driver_version="7.0.0 | 11.2.0")
+                if self.host.calls.count(("query", path)) % 2:
+                    env.update(driver="qemu | lxc", driver_version="11.2.0 | 7.0.0")
+                    env["storage_supported_drivers"].reverse()
+            return server
+
+        with patch(f"{RUNTIME}.query", side_effect=alternating):
+            result = await self.service.apply(await self.service.plan(), approved=True)
+        self.assertEqual(result.status, "READY")
+        self.assertEqual(sum("POST" in call for call in self.host.calls), 4)
+
+    async def test_version_reassignment_changes_plan_and_stops_verification(self):
+        env = self.host.server["environment"]
+        env.update(driver="lxc | qemu", driver_version="7 | 11")
+        plan = await self.service.plan()
+        await self.adapter.execute(plan.actions[0])
+        self.host.server["environment"].update(driver="qemu | lxc", driver_version="7 | 11")
+        with self.assertRaisesRegex(IncusPreparationFailure, "server configuration changed"):
+            await self.adapter.action_verified(plan.actions[0])
+
+    async def test_ambiguous_driver_versions_block_before_post(self):
+        for names, versions in (("lxc | lxc", "7 | 11"), ("lxc | qemu", "7"), ("lxc", ""), ("lxc", None)):
+            self.host.server["environment"].update(driver=names, driver_version=versions)
+            self.assertTrue((await self.service.plan()).blockers)
+        self.assertFalse(any("POST" in call for call in self.host.calls))
+
     async def test_boot_w03_ac1_default_initialization_and_ac3_user_verification(self):
         original = copy.deepcopy(self.host.inventory["instances"])
         plan = await self.service.plan()

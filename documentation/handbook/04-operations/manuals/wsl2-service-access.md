@@ -328,7 +328,9 @@ bridge. Never downgrade a daemon or edit the matrix to force admission.
 When the first local `dir` pool reaches `Created`, Incus can advertise its
 active storage driver and version and reorder the supported driver list.
 Preparation checks the version against the advertised local driver and
-requires unchanged driver records and unrelated server settings. If the
+requires unchanged driver records and unrelated server settings. Planning and
+verification compare each instance driver with its corresponding version.
+Reordering complete pairs or supported storage records is harmless. If the
 result is `PARTIAL`, inspect a fresh preview before approving further work.
 
 **Bash, after preparation.** Require the same guest, revision and complete port registry.
