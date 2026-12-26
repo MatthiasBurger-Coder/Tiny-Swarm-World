@@ -325,6 +325,12 @@ Check both versions and the guest release. This qualification covers the
 profile listener only. It grants no permission to replace another guest's
 bridge. Never downgrade a daemon or edit the matrix to force admission.
 
+When the first local `dir` pool reaches `Created`, Incus can advertise its
+active storage driver and version and reorder the supported driver list.
+Preparation checks the version against the advertised local driver and
+requires unchanged driver records and unrelated server settings. If the
+result is `PARTIAL`, inspect a fresh preview before approving further work.
+
 **Bash, after preparation.** Require the same guest, revision and complete port registry.
 
 ```bash
