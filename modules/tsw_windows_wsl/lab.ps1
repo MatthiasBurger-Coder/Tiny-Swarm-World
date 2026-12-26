@@ -17,6 +17,7 @@ $target = @{ Distro = 'TSW-Ubuntu'; LinuxUser = $config.user; Repository = $conf
 
 function Invoke-LabFixture([string]$Step) {
     $reply = & $hooks -Step $Step -RunId $RunId -Plan $Plan
+    if (!$? -and $LASTEXITCODE) { exit $LASTEXITCODE }
     if ($reply -isnot [hashtable]) { throw 'Expected a single fixture result' }
     return $reply
 }

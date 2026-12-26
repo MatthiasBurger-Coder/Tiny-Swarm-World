@@ -77,6 +77,37 @@ class StageTests(unittest.TestCase):
     def commands(self):
         return [item.args[0] for item in self.execute.call_args_list]
 
+    def test_guest_wait_only_retries_missing_assets_and_never_uses_installer(self):
+        with patch.object(stages, "pending_guest_asset", side_effect=["Linux Node", None]) as asset:
+            with self.assertRaises(SystemExit) as pending:
+                stages.main("GuestPrerequisites", self.pin)
+            self.assertEqual(pending.exception.code, 20)
+            stages.main("GuestPrerequisites", self.pin)
+            self.qualify.side_effect = ValueError("changed checkout")
+            with self.assertRaises(ValueError):
+                stages.main("GuestPrerequisites", self.pin)
+            self.assertEqual(asset.call_count, 2)
+        self.execute.assert_not_called()
+        self.packages.assert_not_called()
+        self.answer.assert_not_called()
+
+    def test_guest_assets_reject_linked_configuration_and_inaccessible_image(self):
+        with (patch.object(stages.workspace, "operator_home", return_value=Path("/home/test")),
+              patch.object(stages.workspace, "directory"), patch.object(Path, "is_file", return_value=True),
+              patch.object(stages.os, "access", return_value=True), patch.object(stages.shutil, "which", return_value="tool"),
+              patch.object(Path, "exists", return_value=True), patch.object(Path, "lstat") as metadata):
+            metadata.return_value = Mock(st_mode=0o120777)
+            with self.assertRaises(stages.workspace.WorkspaceError):
+                stages.pending_guest_asset()
+            self.execute.assert_not_called()
+            metadata.return_value = Mock(st_mode=0o100600, st_uid=os.geteuid(), st_nlink=1, st_size=16)
+            self.execute.return_value.returncode = 20
+            with self.assertRaises(SystemExit) as failure:
+                stages.pending_guest_asset()
+            self.assertEqual(failure.exception.code, 1)
+            self.execute.return_value.returncode = 0
+            self.assertIsNone(stages.pending_guest_asset())
+
     def test_provisioning_validates_without_terminal_or_live_dispatch(self):
         with (patch.object(stages.sys.stdin, "isatty", return_value=False),
               patch("modules.tsw_windows_wsl.setup_credentials.installer_exports") as resolve):

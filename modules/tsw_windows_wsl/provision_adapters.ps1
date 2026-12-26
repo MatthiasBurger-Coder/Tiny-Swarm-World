@@ -104,6 +104,21 @@ function Save-TswGuestRecord($Record, [bool]$Replace) {
     Write-TswCheckpoint $path (ConvertTo-TswGuestRecord $Record) $Replace
 }
 
+function Invoke-TswOperatorPrompt([string[]]$Arguments) {
+    # Inherit the console even when the lab suppresses PowerShell output.
+    if ([Console]::IsInputRedirected -or [Console]::IsErrorRedirected) {
+        throw 'Operator setup requires an interactive console for password and sudo prompts'
+    }
+    $start = [Diagnostics.ProcessStartInfo]::new("$env:SystemRoot/System32/wsl.exe")
+    $start.UseShellExecute = $false
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $process.WaitForExit()
+        return $process.ExitCode
+    } finally { $process.Dispose() }
+}
+
 function Get-TswUbuntuOperator {
     $wsl = "$env:SystemRoot/System32/wsl.exe"
     $target = @('--distribution', 'TSW-Ubuntu', '--cd', '/')
@@ -129,11 +144,11 @@ if test "$(getent shadow tswoperator | cut -d: -f2)" = '!'; then
     passwd tswoperator
 fi
 '@
-    & $wsl @target --user root --exec /bin/sh -c ($prepare -replace "\r",'') | Out-Host
-    if ($LASTEXITCODE) { throw 'Guest preparation failed' }
+    $setup = $target + @('--user','root','--exec','/bin/sh','-c',($prepare -replace "\r",''))
+    if ((Invoke-TswOperatorPrompt $setup) -ne 0) { throw 'Guest preparation failed' }
     $operator = @('--user','tswoperator','--exec')
-    & $wsl @target @operator /usr/bin/sudo -k -u root -- /usr/bin/test -r /etc/shadow | Out-Host
-    if ($LASTEXITCODE) { throw 'Sudo unavailable' }
+    $verify = $target + $operator + @('/usr/bin/sudo','-k','-u','root','--','/usr/bin/test','-r','/etc/shadow')
+    if ((Invoke-TswOperatorPrompt $verify) -ne 0) { throw 'Sudo unavailable' }
     $measure = @'
 set -eu
 export PATH=/usr/bin:/bin LC_ALL=C

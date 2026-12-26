@@ -1,6 +1,8 @@
 """Interactive guest stages. Usable before the project environment exists."""
 import os
 from pathlib import Path
+import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -103,7 +105,41 @@ def require_completion(revision: str) -> None:
         raise SystemExit("Linux commitment unverified. Preserve state and inspect -Resume.")
 
 
+def pending_guest_asset() -> str | None:
+    """Check operator-supplied assets without loading installer dependencies or secrets."""
+    if not any(os.access(node, os.X_OK) and node.is_file() for node in
+               (workspace.operator_home() / ".local/bin/node", Path("/usr/bin/node"))):
+        return "Linux Node"
+    if not shutil.which("node.exe") or not shutil.which("wslpath"):
+        return "Windows Node interop"
+    config = Path.cwd() / ".tiny-swarm-world/local/live-installation.env"
+    if not config.exists():
+        return "private installer configuration"
+    workspace.directory(config.parent, private=True)
+    info = config.lstat()
+    workspace.require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                      and not info.st_mode & 0o077 and info.st_nlink == 1, "Unsafe installer configuration")
+    if not info.st_size:
+        return "private installer configuration"
+    if not Path("/usr/bin/incus").is_file():
+        return "Incus"
+    image = subprocess.run(("/usr/bin/incus", "image", "info", "local:ubuntu-24.04"),
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=10, check=False)
+    if image.returncode:
+        print(f"Cannot access local Incus image ubuntu-24.04 (exit {image.returncode})", file=sys.stderr)
+        raise SystemExit(1)
+    return None
+
+
 def main(mode: str, revision: str) -> None:
+    if mode == "GuestPrerequisites":
+        qualify(revision)
+        pending = pending_guest_asset()
+        if pending:
+            print(f"Waiting for {pending}", flush=True)
+            raise SystemExit(20)
+        return
     if mode == "ValidateConfiguration":
         qualify(revision)
         workspace.verify_packages()

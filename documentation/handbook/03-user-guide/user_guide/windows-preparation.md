@@ -44,7 +44,7 @@ Review the proposed allocation with other WSL users. If a global change is appro
 
 ## 2. Prepare the guest
 
-For a new guest use the [approved Ubuntu import procedure](../../../../modules/tsw_windows_wsl/README.md#dedicated-guest-569). It targets Ubuntu 24.04 amd64, `TSW-Ubuntu` and `tswoperator`. Supply a trusted local rootfs tar and the independently verified publisher digest. Enter the password only at the guest prompt. Return to an ordinary console after feature activation.
+For a new guest use the [approved Ubuntu import procedure](../../../../modules/tsw_windows_wsl/README.md#dedicated-guest-569). It targets Ubuntu 24.04 amd64, `TSW-Ubuntu` and `tswoperator`. Supply a trusted local rootfs tar and the independently verified publisher digest. Use an interactive console with standard input and error attached. Enter the new password twice at the guest prompts, then confirm it once for sudo. Typed characters stay hidden. Stop if the prompts are missing. Return to an ordinary console after feature activation.
 
 ```powershell
 $image = Read-Host 'Local Ubuntu WSL rootfs tar path'

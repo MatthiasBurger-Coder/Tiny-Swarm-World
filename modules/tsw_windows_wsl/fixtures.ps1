@@ -23,6 +23,39 @@ function Invoke-ProfileStep {
     return $reply
 }
 
+function Invoke-LabGuestProbe([string]$Mode) {
+    . ./modules/tsw_windows_wsl/setup_adapters.ps1
+    . ./modules/tsw_windows_wsl/provision.ps1
+    . ./modules/tsw_windows_wsl/provision_adapters.ps1
+    $probe = $target.Clone()
+    $probe.Mode = $Mode
+    $original = (Get-TswGuestInventory).Record
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $inventory = Get-TswGuestInventory
+        Assert-TswOwnedGuest $inventory $original
+        Assert-TswOwnedGuest $inventory $inventory.Record
+        if ($inventory.Record.Status -cne 'verified' -or $inventory.Record.Revision -cne $config.candidate -or
+            $inventory.Record.UbuntuSha256 -cne $config.image_sha256) { throw 'Unexpected platform guest' }
+        if ($Mode -ceq 'GuestPrerequisites') {
+            $remaining = 1200000 - $clock.ElapsedMilliseconds
+            if ($remaining -le 0) { break }
+            $probe.TimeoutMs = [int]$remaining
+        }
+        $code = Invoke-TswLinuxStage $probe $config.candidate
+        Assert-TswOwnedGuest (Get-TswGuestInventory) $original
+        if ($code -isnot [int]) { throw 'Missing guest probe result' }
+        if ($code -eq 0) { return }
+        if ($Mode -cne 'GuestPrerequisites' -or $code -ne 20) {
+            [Console]::Error.WriteLine("WSL-13 $Mode failed (exit $code)")
+            exit $code
+        }
+        if ($clock.ElapsedMilliseconds -ge 1190000) { break }
+        Start-Sleep -Seconds 10
+    } while ($clock.Elapsed.TotalMinutes -lt 20)
+    throw 'Guest prerequisites timed out'
+}
+
 function Install-LabAccessRuntime {
     if ($config.track -cne 'platform' -or $config.user -cne 'tswoperator' -or
         $config.install_access_runtime -isnot [bool] -or !$config.install_access_runtime) {
@@ -108,18 +141,19 @@ switch ($Step) {
         wsl.exe @access --apply *> $null
         if ($LASTEXITCODE) { throw 'Binding failed' }
         if ($handoff) {
-            # Keep the controller reservation while the WSL agent follows the guide.
-            if ((Read-Host 'Complete approved guest prerequisites, then type ready') -cne 'ready') {
-                throw 'Guest preparation cancelled'
-            }
-            . ./modules/tsw_windows_wsl/setup_adapters.ps1
-            $probe = $target.Clone()
-            $probe.Mode = 'ValidateConfiguration'
-            if ((Invoke-TswLinuxStage $probe $config.candidate) -ne 0) {
-                throw 'Guest installer configuration failed validation'
-            }
+            Invoke-LabGuestProbe GuestPrerequisites
         }
         return @{ok=$true}
+    }
+    'confirm-environment' {
+        # The controller has now completed PreviewLinux and PrepareLinux.
+        if ($config.ContainsKey('guest_prerequisites')) {
+            if ($config.track -cne 'platform' -or $config.guest_prerequisites -cne 'operator') {
+                throw 'Unapproved prerequisite handoff'
+            }
+            Invoke-LabGuestProbe ValidateConfiguration
+        }
+        return Invoke-ProfileStep
     }
     'observe-provision' {
         $sha = wsl.exe -d TSW-Ubuntu -u $config.user --cd $config.repository --exec git rev-parse HEAD

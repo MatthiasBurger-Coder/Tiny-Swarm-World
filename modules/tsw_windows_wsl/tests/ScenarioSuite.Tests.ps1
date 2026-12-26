@@ -6,6 +6,61 @@ BeforeAll {
 }
 
 Describe 'WSL-12 technical gate without a live runner' {
+    It 'uses the inherited console for both operator prompts and stops on sudo failure' {
+        . "$module/provision_adapters.ps1"
+        Mock Invoke-TswOperatorPrompt {
+            if ($Arguments -contains '/usr/bin/sudo') { return 1 }
+            return 0
+        }
+        { Get-TswUbuntuOperator } | Should -Throw '*Sudo unavailable*'
+        Should -Invoke Invoke-TswOperatorPrompt -Exactly -Times 1 -ParameterFilter {
+            $Arguments[1] -ceq 'TSW-Ubuntu' -and $Arguments[5] -ceq 'root' -and
+            $Arguments[-1] -match 'passwd tswoperator'
+        }
+        Should -Invoke Invoke-TswOperatorPrompt -Exactly -Times 1 -ParameterFilter {
+            $Arguments[1] -ceq 'TSW-Ubuntu' -and $Arguments[5] -ceq 'tswoperator' -and
+            $Arguments[7] -ceq '/usr/bin/sudo'
+        }
+    }
+
+    It 'validates configuration after preparation and before site confirmation (exit <code>)' -ForEach @(
+        @{code=0; expected='PreviewLinux,PrepareLinux,ValidateConfiguration,confirm-environment'}
+        @{code=17; expected='PreviewLinux,PrepareLinux,ValidateConfiguration'}
+    ) {
+        $lab = Join-Path $TestDrive "prepare-$code"
+        $scripts = New-Item -ItemType Directory -Force "$lab/modules/tsw_windows_wsl"
+        Copy-Item "$module/lab.ps1","$module/fixtures.ps1","$module/provision.ps1" $lab
+        Move-Item "$lab/provision.ps1" $scripts.FullName
+        Set-Content "$lab/setup_wsl.ps1" @'
+param([switch]$PreviewLinux,[switch]$PrepareLinux,$Distro,$LinuxUser,$Repository)
+if ($PreviewLinux) { Add-Content steps PreviewLinux }
+if ($PrepareLinux) { Add-Content steps PrepareLinux }
+exit 0
+'@
+        Set-Content "$scripts/provision_adapters.ps1" @'
+function Get-TswGuestInventory {
+    @{ExpectedPath='guest'; Target=@{Name='TSW-Ubuntu';Version=2;Id='one';Path='guest'}
+      Record=@{Distro='TSW-Ubuntu';LinuxUser='tswoperator';Id='one';Revision='pin';Status='verified';UbuntuSha256='image'}}
+}
+'@
+        Set-Content "$scripts/setup_adapters.ps1" @'
+function Invoke-TswLinuxStage($probe,$revision) {
+    Add-Content steps $probe.Mode
+    return [int]$config.probe_exit
+}
+'@
+        Set-Content "$lab/site.ps1" 'param($Step,$RunId,$Plan) Add-Content steps $Step; return @{ok=$true}'
+        @{user='tswoperator';repository='/home/tswoperator/test';track='platform';guest_prerequisites='operator'
+          candidate='pin';image_sha256='image';probe_exit=$code;hooks_sha256=(Get-FileHash "$lab/fixtures.ps1").Hash
+          site_sha256=(Get-FileHash "$lab/site.ps1").Hash} | ConvertTo-Json | Set-Content "$lab/plan.json"
+        Push-Location $lab
+        try {
+            & "$PSHOME/pwsh.exe" -NoProfile -File ./lab.ps1 Act prepare ('a'*32) ./plan.json 2>$null
+            $LASTEXITCODE | Should -Be $code
+            (Get-Content steps) -join ',' | Should -Be $expected
+        } finally { Pop-Location }
+    }
+
     It 'rejects invalid prerequisite handoffs before staging' {
         $plan = Join-Path $TestDrive 'invalid.json'
         foreach ($case in @(@('platform',$true),@('platform','Operator'),@('upgrade','operator'))) {

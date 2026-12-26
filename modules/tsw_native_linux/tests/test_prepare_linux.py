@@ -394,8 +394,38 @@ class NativePreparationCliTests(unittest.TestCase):
                 bootstrap.assert_not_called()
                 answer.assert_not_called()
                 self.assertEqual(_prepare_python_dependencies(read_only=False), 0)
-            bootstrap.assert_called_once_with(runtime.return_value, paths, os.environ)
+            bootstrap.assert_called_once_with(runtime.return_value, paths, os.environ, require_venv=False)
             answer.assert_called_once()
+
+    def test_managed_guest_requires_checkout_python_even_with_system_imports(self) -> None:
+        from tiny_swarm_world.infrastructure import composition_installation as composition
+
+        binding = Path.cwd() / ".tiny-swarm-world/wsl-host-binding/host-bindings.json"
+        with tempfile.TemporaryDirectory() as directory:
+            paths = installer.InstallerPaths(Path(directory) / "local.env", Path(directory) / "install-venv")
+            python = paths.native_linux_venv / "bin/python"
+            runtime = installer.HostRuntime("wsl2", "test")
+            with (
+                patch.dict(os.environ, TSW_HOST_BINDINGS_PATH=str(binding), TSW_GUIDED_PREPARATION_PREVIEW="1"),
+                patch.object(composition, "_paths_from_env", return_value=paths),
+                patch.object(composition, "detect_host_runtime", return_value=runtime),
+                patch.object(composition, "_python_imports_available", return_value=True) as imports,
+                patch.object(composition, "ensure_python_environment", return_value=str(python)) as bootstrap,
+                patch("tiny_swarm_world.prepare_linux._validate_mutation_paths"),
+                patch("tiny_swarm_world.prepare_linux.record_python_preparation"),
+                patch("builtins.input", side_effect=["no", "yes"]),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(_prepare_python_dependencies(read_only=True), 20)
+                self.assertEqual(_prepare_python_dependencies(read_only=False), 2)
+                imports.assert_not_called()
+                bootstrap.assert_not_called()
+                self.assertEqual(_prepare_python_dependencies(read_only=False), 0)
+                bootstrap.assert_called_once_with(runtime, paths, os.environ, require_venv=True)
+                python.parent.mkdir(parents=True)
+                python.touch()
+                self.assertEqual(_prepare_python_dependencies(read_only=True), 0)
+                imports.assert_called_with(str(python), os.environ)
 
     def test_guided_preview_reports_pending_python_without_bootstrapping(self) -> None:
         with (

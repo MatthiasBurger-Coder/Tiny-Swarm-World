@@ -124,8 +124,16 @@ additional fields in the approved plan.
   the controller keeps its reservation while the WSL agent checks the new
   registration and follows the service-access guide for the guest packages,
   Incus, container image, bridge and private configuration. Record the steps
-  separately. Enter `ready` only after a successful Linux preview. Cancel on
-  any failure. The controller still executes preview and preparation. Its
+  separately. The controller polls the registered guest every ten seconds
+  for up to twenty minutes. Supply Linux Node, Windows Node interop, Incus,
+  the approved local `ubuntu-24.04` image and the nonempty owner-only
+  `.tiny-swarm-world/local/live-installation.env` under a private directory.
+  Supply the file last. No console acknowledgement is needed for this handoff.
+  Only missing assets (exit 20) allow another probe. Identity changes stop the run.
+  The controller runs Linux preview and preparation with their normal prompts.
+  Preparation requires the checkout venv even if system imports succeed.
+  Only then does the controller validate package origins and installer inputs
+  before calling the site's environment confirmation. Its
   passive observer compares the complete returned preparation checkpoint
   with the verified registration, user, checkout and candidate.
 - fault_service is an explicitly selected disposable Swarm service with one

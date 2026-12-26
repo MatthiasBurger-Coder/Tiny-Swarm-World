@@ -309,7 +309,11 @@ Use the Windows wrapper's approved `-PrepareLinux` stage for the named
 guest. It launches the owner-session bridge before Linux preparation.
 The bridge binds 24 Windows loopback listeners and opens one HTTP/2
 session to the guest. The process stops on a conflicting port.
-The read-only preview can report pending prerequisites.
+The read-only preview can report pending prerequisites. Managed WSL preparation
+requires the checkout's `.tiny-swarm-world/install-venv/bin/python` even if
+system Python already has the dependencies. Approve the Linux environment
+step to create the locked environment. The acceptance controller checks the
+private configuration with that interpreter after preparation.
 Use the checkout's editable environment and hashed lockfiles as described
 in the installation guide. Check the actual client **and** server with
 `incus version`. The tested guest used Ubuntu 26.04, Incus 6.0.5/6.0.5
