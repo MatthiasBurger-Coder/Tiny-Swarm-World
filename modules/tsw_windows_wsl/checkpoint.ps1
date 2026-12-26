@@ -62,6 +62,14 @@ function Invoke-TswHandoff($Plan, $Adapters, $Revision) {
             $Plan = $Plan.Clone()
             $Plan.Mode = 'Resume'
         }
+        & $Adapters.StartBridge $Plan $Revision
+        if ((& $Adapters.Registration $Plan) -cne $id) { throw 'Registration changed' }
+        if ($stage -eq 'install') {
+            $verified = & $Adapters.Verify $Plan $Revision
+            if ($verified -isnot [bool] -or !$verified -or (& $Adapters.Registration $Plan) -cne $id) {
+                throw 'Stdio bridge or checkout unverified'
+            }
+        }
         if (!$exists -or $stage -eq 'prepare') { Write-TswCheckpoint $path $started $exists }
         $code = & $Adapters.Linux $Plan $Revision
         if ($code -isnot [int] -or (& $Adapters.Registration $Plan) -cne $id) { throw 'Invalid handoff' }

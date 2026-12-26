@@ -19,7 +19,7 @@ class NetworkPreparationService:
         return await asyncio.wait_for(self._port.inspect(), timeout=180)
 
     async def apply(self, plan: NetworkSnapshot, *, approved: bool) -> NetworkPreparationResult:
-        if plan.blockers or not approved:
+        if plan.blockers or not approved or (plan.is_wsl and not plan.bridge_ready):
             return NetworkPreparationResult("BLOCKED", message="Explicit exact-plan consent is required.")
         current = await self.plan()
         if current != plan:

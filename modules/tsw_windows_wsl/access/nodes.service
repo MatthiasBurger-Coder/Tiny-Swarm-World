@@ -9,3 +9,6 @@ Type=oneshot
 TimeoutStartSec=360
 ExecStart=/usr/bin/python3 -I -B /usr/local/lib/tsw566-n26-nodes.py
 RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

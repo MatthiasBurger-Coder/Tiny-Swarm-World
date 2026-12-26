@@ -10,11 +10,9 @@ import time
 from uuid import UUID
 
 from .acceptance_probes import cluster, docker
-from .acceptance_windows import GUEST, PS, ROOT, command, digest, inventory, read
+from .acceptance_windows import GUEST, PS, ROOT, command, digest, inventory, product_root, read
 from .scenario_suite import Blocked
 
-SESSION = str(ROOT / "modules/tsw_windows_wsl/windows_session.ps1")
-SETUP = str(ROOT / "setup_wsl.ps1")
 TASK = "TinySwarmWorld-Session-TSW-Ubuntu"
 
 
@@ -74,14 +72,17 @@ class ScenarioLab:
         self.cfg = config
         self.approval = approval
         self.folder = folder
+        self.plan = plan
         self.state = Path(os.environ["LOCALAPPDATA"]) / "TinySwarmWorld" / "WSL"
         self.checkpoint = self.state / "TSW-Ubuntu.install.json"
         self.target = ["-Distro", GUEST, "-LinuxUser", config["user"],
                        "-Repository", config["repository"]]
-        self.setup = [*PS[:2], "-File", SETUP, *self.target]
+        product = product_root(config) if "portainer_auth" in config else ROOT
+        self.setup_script = str(product / "setup_wsl.ps1")
+        self.setup = [*PS[:2], "-File", self.setup_script, *self.target]
         self.update = [*PS[:2], "-File", str(Path(__file__).with_name("acceptance_update.ps1")),
                        "-Plan", str(plan), "-Approval", approval, "-RunId", folder.name]
-        self.session = [*PS, "-File", SESSION, "-Distro", GUEST]
+        self.session = [*PS, "-File", str(product / "modules/tsw_windows_wsl/windows_session.ps1"), "-Distro", GUEST]
 
     def put(self, key, value):
         with (self.folder / key).open("x", encoding="utf-8") as file:
@@ -137,9 +138,14 @@ class ScenarioLab:
         return dict(task="Session task status: Running" in session, relay=self.bridge_running())
 
     def bridge_running(self):
-        relay = read([*PS, "-Command",
-                      "(Get-Service -Name TinySwarmWorldWslBridge -ErrorAction Stop).Status.ToString()"])
-        return relay == "Running"
+        revision = self.cfg["candidate" if self.cfg["track"] == "platform" else "management"]
+        require(re.fullmatch("[0-9a-f]{40}", revision))
+        expected = str(UUID(self.get("registration")))
+        require(registration() == expected)
+        relay = read([*PS, "-Command", ". ./modules/tsw_windows_wsl/session_registration.ps1; "
+                      ". ./modules/tsw_windows_wsl/checkpoint.ps1; . ./modules/tsw_windows_wsl/stdio.ps1; "
+                      f"Test-TswStdioBridge -Distro {GUEST} -Revision '{revision}' -Registration '{expected}'"])
+        return relay == "True"
 
     def upgrade_session(self, name, mode):
         require(name in ("upgrade", "recover_upgrade") and mode in ("bind", "baseline", "check", "observe"))
@@ -181,7 +187,7 @@ class ScenarioLab:
 
     def conflict(self):
         # site.ps1 holds the port. Require a live finding and leave the listener untouched.
-        value = json.loads(read([*PS, "-File", SETUP, "-Preflight"]))
+        value = json.loads(read([*PS, "-File", self.setup_script, "-Preflight"]))
         conflict = any(c["Check"] == "Ingress" and c["Status"] == "warning"
                        for c in value["Checks"])
         require(conflict and 443 in value["Facts"]["OccupiedTcpPorts"])
@@ -255,6 +261,10 @@ class ScenarioLab:
         if name == "interrupt":
             return self.install_interruption()
         if name == "resume":
+            if self.cfg.get("resume_pre_intent") is True:
+                from .scenario_resume import resume_installation
+                resume_installation(self)
+                self.owned()
             require(self.phase("returned"))
             checked([*self.session, "-Apply", "-StartNodes", "-ApproveRootObservations"])
             return {"ok": True}

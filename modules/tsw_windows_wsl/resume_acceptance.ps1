@@ -30,14 +30,32 @@ if ((Get-FileHash -LiteralPath $Plan).Hash -ne $Approval) { throw 'Plan changed'
 $report = [IO.Path]::ChangeExtension($Plan, '.report.json')
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 Set-Location -LiteralPath $root
+$config = Get-Content -LiteralPath $Plan -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
+$isolated = $config.ContainsKey('portainer_auth')
+if ($isolated) {
+    # Repeat both pins at sign-in before loading any candidate scripts.
+    . "$PSScriptRoot/setup_adapters.ps1"
+    if ($config.portainer_auth -cne 'internal-test' -or $config.track -cne 'platform' -or
+        $config.candidate_directory -isnot [string] -or $config.candidate_directory -cnotmatch '^[A-Za-z0-9_-]+\z' -or
+        (Get-TswWindowsRevision $root) -cne $config.management) { exit 2 }
+    $product = Join-Path (Split-Path $root) $config.candidate_directory
+    if ((Get-Item -LiteralPath $product -Force).Attributes -band [IO.FileAttributes]::ReparsePoint -or
+        (Get-TswWindowsRevision $product) -cne $config.candidate) { exit 2 }
+    $module = Join-Path $product 'modules/tsw_windows_wsl'
+    . "$module/setup_adapters.ps1"
+    . "$module/acceptance_preflight.ps1"
+    if ((Get-TswAcceptanceManagement $config) -ne $root) { exit 2 }
+}
 if ($ContinueOnly) {
     if (!(Test-Path -LiteralPath $report)) { return }
     $state = Get-Content -Raw -LiteralPath $report | ConvertFrom-Json
     if (!$state.pending -or $state.pending.scenario -notin 'logon','reboot') { return }
 } else {
     if (Test-Path -LiteralPath $report) { throw 'Existing run. Use -ContinueOnly.' }
-    . "$PSScriptRoot/setup_adapters.ps1"
-    . "$PSScriptRoot/acceptance_preflight.ps1"
+    if (!$isolated) {
+        . "$PSScriptRoot/setup_adapters.ps1"
+        . "$PSScriptRoot/acceptance_preflight.ps1"
+    }
     $bytes = [IO.File]::ReadAllBytes($Plan)
     if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) -ne $Approval) { exit 2 }
     $config = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -AsHashtable
@@ -47,7 +65,7 @@ if ($ContinueOnly) {
         if ($LASTEXITCODE) { exit 2 }
     }
     try {
-        $management = Get-TswAcceptanceManagement $config
+        if (!$isolated) { $management = Get-TswAcceptanceManagement $config }
         if ($InspectSource -or $config['track'] -cin 'upgrade','recover_upgrade') {
             $mode = if ($InspectSource) { 'draft' } else { 'final' }
             Confirm-TswSourceFixture $Plan $Approval $config $management $mode
@@ -61,6 +79,11 @@ if ($ContinueOnly) {
         exit 2
     }
     if ((Get-FileHash -LiteralPath $Plan).Hash -ne $Approval) { throw 'Plan changed' }
+    & python.exe -B -c 'from modules.tsw_windows_wsl.acceptance_evidence import signing_key; signing_key()' 2>$null
+    if ($LASTEXITCODE) {
+        [Console]::Error.WriteLine('WSL13_BLOCKED: check the runner signing key, public pin and cryptography installation')
+        exit 2
+    }
     $owner = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $action = New-ScheduledTaskAction -Execute $program -Argument $arguments -WorkingDirectory $root
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $owner

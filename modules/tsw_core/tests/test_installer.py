@@ -974,7 +974,6 @@ class TestInstaller(unittest.TestCase):
             (
                 "./tsw doctor network",
                 "./tsw network repair --linux-forwarding --apply",
-                "powershell.exe -ExecutionPolicy Bypass -File .\\bootstrap\\windows\\doctor-portproxy.ps1",
             ),
         )
         self.assertEqual(

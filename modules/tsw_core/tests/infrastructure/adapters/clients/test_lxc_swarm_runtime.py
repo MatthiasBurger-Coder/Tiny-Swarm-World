@@ -1,3 +1,4 @@
+import hashlib
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -101,8 +102,49 @@ class TestRuntimeAssetExecution(unittest.TestCase):
         with patch("tiny_swarm_world.infrastructure.adapters.clients.lxc_swarm_runtime.time.sleep") as sleep:
             with self.assertRaises(RuntimeError):
                 self.runtime.prepare_stack_assets("swagger")
-        self.runner.run_text.assert_called_once()
+        write, probe = self.runner.run_text.call_args_list
+        self.assertEqual(write.kwargs["input"], "{}")
+        self.assertIsNone(probe.kwargs["input"])
+        self.assertIn("sha256sum", probe.args[0][-1])
+        self.assertNotIn("default.conf", probe.args[0][-1])
         sleep.assert_not_called()
+
+    def test_verified_asset_after_255_continues_to_deploy_without_replay(self):
+        unknown = subprocess.CompletedProcess([], 255, stdout="", stderr="connection reset by peer")
+        digest = hashlib.sha256(b"{}").hexdigest()
+        observed = subprocess.CompletedProcess([], 0, stdout=f"{digest}  -\n", stderr="")
+        self.runner.run_text.side_effect = (self.ok, unknown, observed, self.ok, self.ok)
+        with patch.object(self.runtime, "_ensure_stack_prerequisites"):
+            self.runtime.deploy_stack(StackDefinition(name="swagger", compose_content="services: {}"))
+        compose, write, probe, nginx, deploy = self.runner.run_text.call_args_list
+        self.assertEqual(compose.kwargs["input"], "services: {}")
+        self.assertEqual(write.kwargs["input"], "{}")
+        self.assertEqual(write.args[0][:-1], probe.args[0][:-1])
+        self.assertIn("/remote/swagger/swagger/openapi.json", probe.args[0][-1])
+        self.assertIsNone(probe.kwargs["input"])
+        self.assertEqual(probe.kwargs["timeout"], 10)
+        self.assertEqual(nginx.kwargs["input"], "server {}")
+        self.assertIn("docker stack deploy", deploy.args[0][-1])
+
+    def test_unverified_asset_preserves_original_255_and_stops_before_deploy(self):
+        unknown = subprocess.CompletedProcess([], 255, stdout="", stderr="unknown")
+        correct = hashlib.sha256(b"server {}").hexdigest() + "  -\n"
+        for result in (
+            subprocess.CompletedProcess([], 0, stdout="a"*64 + "  -\n", stderr=""),
+            subprocess.CompletedProcess([], 0, stdout=correct + "extra", stderr=""),
+            subprocess.CompletedProcess([], 1, stdout=correct, stderr=""),
+            subprocess.CompletedProcess([], 0, stdout=correct, stderr="unexpected"),
+            subprocess.TimeoutExpired("incus", 10),
+        ):
+            with self.subTest(result=result), patch.object(self.runtime, "_ensure_stack_prerequisites"):
+                self.runner.reset_mock()
+                self.runner.run_text.side_effect = (self.ok, self.ok, unknown, result)
+                with self.assertRaisesRegex(RuntimeError, "exit code 255"):
+                    self.runtime.deploy_stack(StackDefinition(name="swagger", compose_content="services: {}"))
+                calls = self.runner.run_text.call_args_list
+                self.assertEqual(len(calls), 4)
+                self.assertIn("/remote/swagger/nginx/default.conf", calls[-1].args[0][-1])
+                self.assertFalse(any("docker stack deploy" in call.args[0][-1] for call in calls))
 
     def test_injected_runner_default_does_not_retry_mutation(self):
         self.runner.run_text.return_value = self.transient

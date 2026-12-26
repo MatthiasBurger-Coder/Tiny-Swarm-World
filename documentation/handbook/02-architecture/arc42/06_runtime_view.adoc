@@ -346,6 +346,10 @@ platform, and command-executor runtime path. Command-runner UI adapters, the
 shared terminal status vocabulary, structured workflow progress, and
 cross-cutting method trace events are wired through ports and infrastructure
 adapters.
+When a setup phase fails, its progress record includes the first structured
+failure's operation, component, cause and recommended action in the recovery
+hint. The hint excludes command output and free-form error details. Without a
+structured failure, it directs the operator to inspect the phase evidence.
 
 ADR `documentation/handbook/02-architecture/arc42/09_decisions/adr-cross-cutting-method-trace-logging.adoc`
 records that logging is a cross-cutting Shared observability module. Covered

@@ -176,7 +176,7 @@ class NetworkDoctorService:
                 NetworkDiagnosticSection(
                     "Windows \u2194 WSL",
                     ("Not applicable for native-linux runtime.",),
-                    (_info("WINDOWS_WSL_NOT_APPLICABLE", "Native Linux does not use Windows portproxy."),),
+                    (_info("WINDOWS_WSL_NOT_APPLICABLE", "Native Linux does not use the Windows stdio bridge."),),
                 )
             )
 
@@ -200,7 +200,7 @@ class NetworkDoctorService:
 
         forwarding = await self.probe.forwarding()
         sections.append(_forwarding_section(forwarding, lxc_section))
-        sections.append(_windows_portproxy_section(runtime))
+        sections.append(_windows_stdio_section(runtime))
 
         service_ports = await self.probe.service_ports()
         sections.append(_service_ports_section(self.port_registry, service_ports))
@@ -574,28 +574,19 @@ def _forwarding_section(
     )
 
 
-def _windows_portproxy_section(runtime: RuntimeObservation) -> NetworkDiagnosticSection:
+def _windows_stdio_section(runtime: RuntimeObservation) -> NetworkDiagnosticSection:
     if not runtime.is_wsl2:
         return NetworkDiagnosticSection(
-            "Windows Portproxy",
+            "Windows stdio bridge",
             ("Not applicable for native-linux runtime.",),
-            (_info("WINDOWS_PORTPROXY_NOT_APPLICABLE", "Native Linux does not use Windows portproxy."),),
+            (_info("WINDOWS_STDIO_NOT_APPLICABLE", "Native Linux does not use the Windows stdio bridge."),),
         )
     return NetworkDiagnosticSection(
-        "Windows Portproxy",
+        "Windows stdio bridge",
         (
-            "Windows-side checks require elevated PowerShell.",
-            "Run:",
-            "  powershell.exe -ExecutionPolicy Bypass -File .\\bootstrap\\windows\\doctor-portproxy.ps1",
-            "Repair:",
-            "  powershell.exe -ExecutionPolicy Bypass -File .\\bootstrap\\windows\\repair-wsl-portproxy.ps1",
+            "Inspect the stdio bridge in the Windows session that owns this distribution.",
         ),
-        (
-            _warn(
-                "WINDOWS_PORTPROXY_REQUIRES_WINDOWS_CHECK",
-                "WSL cannot fully verify Windows portproxy and firewall state.",
-            ),
-        ),
+        (_info("WINDOWS_STDIO_CHECK", "Verify all listeners on Windows loopback."),),
     )
 
 
@@ -685,7 +676,7 @@ def _repair_hints(
             )
         )
     if runtime.is_wsl2 and not wsl_diagnostics:
-        hints.append("Windows portproxy checks must be run from elevated PowerShell.")
+        hints.append("Verify the stdio bridge in the distribution owner’s Windows session.")
     return tuple(hints)
 
 

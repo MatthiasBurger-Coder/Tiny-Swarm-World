@@ -1,3 +1,5 @@
+. "$PSScriptRoot/stdio.ps1"
+
 function Get-TswWindowsRevision([string]$Root = "$PSScriptRoot/../..") {
     if (!$IsWindows) { throw 'Windows required' }
     $root = (Get-Item -LiteralPath $Root).FullName
@@ -214,6 +216,10 @@ fi
 export TSW_WSL_CHECK_ID="$6"
 exec "$python" -B -m modules.tsw_windows_wsl --check
 '@
+    if ($Target.ContainsKey('Registration')) {
+        $registration = ([guid]$Target.Registration).ToString('D')
+        $probe = "export TSW_WSL_REGISTRATION=$registration`n" + $probe
+    }
     $wslArgs = @('--distribution', $Target.Distro, '--user', $Target.LinuxUser,
         '--cd', $Target.Repository, '--exec', '/bin/sh', '-c', ($probe -replace "`r", ''),
         'tsw-check', $Target.Distro, $Target.LinuxUser, $Target.Repository, $Revision, $Action, $CheckId)
@@ -250,10 +256,41 @@ function Test-TswGuestCheckout($Target, $Revision) {
     return Test-TswVerificationEvent (Invoke-TswGuestProcess -Arguments $wslArgs) $id
 }
 
+function Set-TswGuestEnvironment($Start, $Config) {
+    if ($Config.version -ne 1 -or $Config.environment -isnot [Collections.IDictionary]) {
+        throw 'Invalid WSL environment configuration'
+    }
+    $keys = @(
+        'TSW_PORTAINER_STACK_REQUEST_TIMEOUT_SECONDS', 'TSW_DEPLOYMENT_VERIFY_TIMEOUT_SECONDS',
+        'TSW_SETUP_WORKFLOW_TIMEOUT_SECONDS', 'TSW_SETUP_HEARTBEAT_INTERVAL_SECONDS',
+        'TSW_SETUP_MAX_CONCURRENCY', 'TSW_WINDOWS_BRIDGE_TIMEOUT_SECONDS',
+        'TSW_INFISICAL_READINESS_ATTEMPTS', 'TSW_INFISICAL_READINESS_INTERVAL_SECONDS',
+        'TSW_LXC_DOCKER_REGISTRY_MIRROR', 'TSW_PULSAR_ADMIN_URL', 'TSW_PULSAR_PUBLIC_ADMIN_URL',
+        'TSW_TRAEFIK_TLS_CERT_SECRET_NAME', 'TSW_TRAEFIK_TLS_KEY_SECRET_NAME', 'TSW_TRAEFIK_GUI_USERS_SECRET_NAME'
+    )
+    $forward = foreach ($key in $Config.environment.Keys) {
+        if ($key -cnotin $keys) { throw 'Unsupported WSL environment key' }
+        $value = $Start.Environment[$key] ?? $Config.environment[$key]
+        if ($null -eq $value) { continue }
+        if ($value -isnot [string] -or !$value.Trim() -or $value -match '[\x00-\x1f]' -or
+            $value.Length -gt 2048 -or $value -match '://[^/]*@') {
+            throw 'Invalid WSL environment value'
+        }
+        $Start.Environment[$key] = $value
+        "$key/u"
+    }
+    # Only this child gets the allowlist. Do not copy ambient WSLENV entries.
+    $Start.Environment['WSLENV'] = $forward -join ':'
+}
+
 function Invoke-TswLinuxStage($Target, $Revision) {
     # Inherit the console for Linux prompts. Never pipe credentials or capture installer output.
     $start = [Diagnostics.ProcessStartInfo]::new("$env:SystemRoot/System32/wsl.exe")
     $start.UseShellExecute = $false
+    if ($Target.Mode -cin 'PrepareLinux','PreviewLinux','Install','Repair','Resume','ValidateConfiguration') {
+        $config = Get-Content -LiteralPath "$PSScriptRoot/wsl.config.json" -Raw | ConvertFrom-Json -AsHashtable
+        Set-TswGuestEnvironment $start $config
+    }
     foreach ($arg in (Get-TswGuestArguments $Target $Revision $Target.Mode '-')) {
         $start.ArgumentList.Add($arg)
     }
@@ -268,7 +305,8 @@ function Invoke-TswLinuxStage($Target, $Revision) {
 
 function New-TswSetupAdapters {
     return @{
-        Bridge = { Get-TswBridgeRoute }
+        Bridge = { param($target, $pin, $id) Get-TswBridgeRoute $target $pin $id }
+        StartBridge = { param($target, $pin) Start-TswStdioBridge -Plan $target -Revision $pin }
         GuestReport = { param($target, $pin, $id)
             $arguments = Get-TswGuestArguments $target $pin Diagnose $id
             if (!(Test-TswRunningGuest $target)) { throw 'Stopped' }
@@ -304,7 +342,13 @@ function New-TswSetupAdapters {
             return $true
         }
         Running = { param($target) Test-TswRunningGuest $target }
-        Verify = { param($target, $pin) Test-TswGuestCheckout $target $pin }
+        Verify = { param($target, $pin)
+            $id = Get-TswRegistrationId $target.Distro
+            $target = $target.Clone()
+            $target.Registration = $id
+            return (Test-TswStdioBridge -Distro $target.Distro -Revision $pin -Registration $id) -and
+                (Test-TswGuestCheckout $target $pin) -and (Get-TswRegistrationId $target.Distro) -ceq $id
+        }
         Linux = { param($target, $pin) Invoke-TswLinuxStage $target $pin }
     }
 }

@@ -4,17 +4,16 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import time
 
 if __package__:
-    from . import https, nodes, require
+    from . import nodes, require
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from access import https, nodes, require
+    from access import nodes, require
 
 SOURCE = Path(__file__).resolve().parent
 PREFIX = "tsw566-n26-"
-RELAY = PREFIX + "https.service"
+LEGACY_RELAY = PREFIX + "https.service"
 START = PREFIX + "nodes.service"
 
 
@@ -23,11 +22,10 @@ def files(pins):
 
 
 def unit_files():
-    content = {}
-    for name in ("https", "nodes"):
-        for suffix, folder in ((".py", "/usr/local/lib"), (".service", "/etc/systemd/system")):
-            content[Path(folder) / (PREFIX + name + suffix)] = (SOURCE / (name + suffix)).read_bytes()
-    return content
+    return {
+        Path("/usr/local/lib") / (PREFIX + "nodes.py"): (SOURCE / "nodes.py").read_bytes(),
+        Path("/etc/systemd/system") / START: (SOURCE / "nodes.service").read_bytes(),
+    }
 
 
 def compare(content):
@@ -48,23 +46,24 @@ def systemctl(*args, check=True):
                           timeout=65, text=True).stdout.strip()
 
 
+def check_transport():
+    require(systemctl("show", "-p", "LoadState", "--value", LEGACY_RELAY, check=False) == "not-found",
+            "Remove the previous HTTPS relay before using stdio")
+    require(not subprocess.check_output(["/usr/bin/ss", "-ltnH", "sport = :54443"], timeout=5).strip(),
+            "Unexpected legacy HTTPS listener")
+
+
 def check_units():
-    for unit in (START, RELAY):
-        require(systemctl("show", "-p", "FragmentPath", "--value", unit)
-                == f"/etc/systemd/system/{unit}" and not systemctl("show", "-p", "DropInPaths", "--value", unit),
-                "Unexpected systemd unit or override")
-
-
-def relay_owned():
-    return (https.HANDLE.is_file() and https.table_handle() == https.HANDLE.read_text()
-            and systemctl("is-active", START, check=False) == "active"
-            and systemctl("is-active", RELAY, check=False) == "active")
+    require(systemctl("show", "-p", "FragmentPath", "--value", START) == f"/etc/systemd/system/{START}"
+            and not systemctl("show", "-p", "DropInPaths", "--value", START),
+            "Unexpected systemd unit or override")
 
 
 def install(pins, apply):
     require(os.geteuid() == 0, "Administrator privileges required")
-    require(https.read("/usr/bin/systemd-detect-virt").strip() == "wsl"
+    require(subprocess.check_output(["/usr/bin/systemd-detect-virt"], text=True, timeout=5).strip() == "wsl"
             and "wsl2" in Path("/proc/sys/kernel/osrelease").read_text().lower(), "WSL2 only")
+    check_transport()
     rows = nodes.inventory()
     require(nodes.identities(rows) == pins and all(row["status"] == "Running" for row in rows),
             "Node identities or state changed")
@@ -73,23 +72,15 @@ def install(pins, apply):
     existing = compare(content)
     if existing:
         check_units()
-        if systemctl("is-active", RELAY, check=False) == "active":
-            require(relay_owned(), "Relay ownership mismatch")
-            if systemctl("is-enabled", RELAY, check=False) != "enabled":
-                require(apply, "Relay is disabled")
-                systemctl("enable", RELAY)
-            print("Owned relay already active")
+        if (systemctl("is-active", START, check=False) == "active"
+                and systemctl("is-enabled", START, check=False) == "enabled"):
+            print("Owned node unit already active")
             return
     else:
-        for unit in (START, RELAY):
-            require(systemctl("show", "-p", "LoadState", "--value", unit, check=False) == "not-found",
-                    "Existing service conflicts with this installation")
-    require(not https.table_handle() and not https.HANDLE.exists(), "Foreign or stale relay state")
-    require(not https.read("/usr/bin/ss", "-ltnH", f"sport = :{https.PORT}"), "Relay port occupied")
-    subprocess.run(["/usr/sbin/nft", "--check", "-f", "-"], input=https.rules(*https.addresses()),
-                   text=True, timeout=10, check=True)
+        require(systemctl("show", "-p", "LoadState", "--value", START, check=False) == "not-found",
+                "Existing service conflicts with this installation")
     if not apply:
-        print("Plan: " + ("start verified units" if existing else "install ownership pins and two systemd units"))
+        print("Plan: " + ("enable verified node unit" if existing else "install ownership pins and node unit"))
         return
     if not existing:
         for path, data in content.items():
@@ -97,15 +88,12 @@ def install(pins, apply):
                 stream.write(data)
                 os.fchmod(stream.fileno(), 0o644 if path.suffix == ".service" else 0o600)
         systemctl("daemon-reload")
-        compare(content)
+        require(compare(content), "Node unit installation incomplete")
         check_units()
-    systemctl("enable", "--now", RELAY)
-    for _ in range(20):
-        if relay_owned():
-            print("Relay enabled. Verify Windows HTTPS independently.")
-            return
-        time.sleep(0.5)
-    raise RuntimeError("Relay did not become ready. Inspect the units before retrying.")
+    systemctl("enable", "--now", START)
+    require(systemctl("is-active", START) == "active" and systemctl("is-enabled", START) == "enabled",
+            "Node startup unavailable")
+    print("Node startup enabled. Verify Windows HTTPS independently.")
 
 
 if __name__ == "__main__":
@@ -114,4 +102,4 @@ if __name__ == "__main__":
         install(json.load(sys.stdin), sys.argv[1] == "apply")
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(str(error) if type(error) in (ValueError, RuntimeError) else
-                 "System check failed. Inspect the two units and any partial state before retrying.")
+                 "System check failed. Inspect the node unit and any partial state before retrying.")

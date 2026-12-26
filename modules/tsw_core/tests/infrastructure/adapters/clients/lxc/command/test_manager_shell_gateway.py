@@ -114,6 +114,19 @@ class TestLxcManagerShellGateway(unittest.TestCase):
         run.assert_called_once()
         sleep.assert_not_called()
 
+    def test_exit_255_diagnostics_never_log_the_raw_error_or_enable_replay(self):
+        for text, expected in (("broken pipe", "broken_pipe"), ("connection reset by peer", "connection_reset"),
+                               ("i/o timeout", "io_timeout"), ("context deadline exceeded", "deadline"),
+                               ("websocket: close", "websocket_close"), ("permission denied", "permission_denied"),
+                               ("misc", "unclassified"), ("Failed to retrieve PID of executing child process", "child_pid")):
+            with self.subTest(category=expected):
+                run = Mock(return_value=subprocess.CompletedProcess([], 255, stdout="", stderr=text + " private-data"))
+                with self.assertRaisesRegex(RuntimeError, "exit code 255"):
+                    self.gateway.run_manager_shell("private-script", run=run)
+                run.assert_called_once()
+                self.assertEqual(self.logger.warning.call_args.args[-1], expected)
+                self.assertNotIn("private-", str(self.logger.mock_calls))
+
     def test_run_node_shell_raises_for_failed_checked_command(self):
         run = Mock(
             return_value=subprocess.CompletedProcess(

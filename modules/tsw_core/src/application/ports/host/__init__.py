@@ -19,14 +19,6 @@ _EXPORTS = {
         "tiny_swarm_world.application.ports.host.port_host_preparation",
         "PortHostPreparation",
     ),
-    "PortWindowsCommandRunner": (
-        "tiny_swarm_world.application.ports.host.port_windows_command_runner",
-        "PortWindowsCommandRunner",
-    ),
-    "WindowsCommandResult": (
-        "tiny_swarm_world.application.ports.host.port_windows_command_runner",
-        "WindowsCommandResult",
-    ),
 }
 
 __all__ = list(_EXPORTS)

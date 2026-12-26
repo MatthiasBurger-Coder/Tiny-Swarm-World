@@ -346,25 +346,28 @@ class UpdateTests(unittest.TestCase):
 
 
 class RelayTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(update.install_units, "check_transport"))
+
     @staticmethod
     def systemctl(action, *args):
         if action == "show":
             return ("a" if args[-1] == update.install_units.START else "b") * 32
         return "active" if action == "is-active" else "enabled"
 
-    def test_missing_or_ambiguous_unit_identity_blocks_before_privileged_reads(self):
+    def test_missing_or_invalid_unit_identity_blocks_before_privileged_reads(self):
         with (
             patch.object(update.install_units, "check_units"),
             patch.object(update.install_units, "systemctl") as show,
             patch.object(update.subprocess, "check_output") as read,
         ):
-            for identity in ("", "0" * 32, "invalid", "a" * 32):
-                show.side_effect = ["active", identity, "active", identity]
+            for identity in ("", "0" * 32, "invalid"):
+                show.side_effect = ["active", identity]
                 with self.assertRaises(ValueError):
                     update.verify_relay("Guest")
             read.assert_not_called()
 
-    def test_refuses_unowned_or_changed_files_before_table_inspection(self):
+    def test_refuses_unowned_or_changed_files_before_stdio_inspection(self):
         path = Mock()
         path.resolve.return_value = path
         path.parent.stat.return_value = Mock(st_uid=0, st_mode=0o40755)
@@ -384,20 +387,16 @@ class RelayTests(unittest.TestCase):
             read.assert_called_once()
             self.assertEqual(read.call_args.args[0][-2], "/usr/bin/sha256sum")
 
-    def test_foreign_or_duplicate_table_blocks_even_with_active_units(self):
-        row = '{"table":{"family":"ip","name":"tsw566_n26_https","handle":42}}'
+    def test_management_transport_requires_a_live_identity(self):
         with (
             patch.object(update.install_units, "check_units"),
             patch.object(update.install_units, "unit_files", return_value={}),
-            patch.object(Path, "lstat", return_value=Mock(st_uid=0, st_mode=0o40700)),
             patch.object(update.install_units, "systemctl", side_effect=self.systemctl),
+            patch.object(update, "stdio_identity", side_effect=[None, ("registration", 123)]) as identity,
             patch.object(update.subprocess, "check_output") as read,
         ):
-            for tables in ("", row + "," + row, row.replace("42", "43")):
-                read.side_effect = ["42", '{"nftables":[' + tables + ']}']
-                with self.assertRaises(ValueError):
-                    update.verify_relay("Guest")
-            read.side_effect = ["42", '{"nftables":[' + row + ']}']
-            self.assertEqual(update.verify_relay("Guest"), ("a" * 32, "b" * 32, "42"))
-            self.assertEqual(read.call_args.args[0][-5:],
-                             ["/usr/sbin/nft", "-j", "-a", "list", "tables"])
+            with self.assertRaisesRegex(ValueError, "Stdio"):
+                update.verify_relay("Guest")
+            self.assertEqual(update.verify_relay("Guest"), ("a" * 32, "registration", 123))
+            identity.assert_called_with(Path.cwd(), update.PORTS)
+            read.assert_not_called()

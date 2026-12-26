@@ -1,6 +1,15 @@
 import logging
 import unittest
 
+from tiny_swarm_world.application.ports.operation_result import OperationFailure, OperationOutcome, OperationResult
+from tiny_swarm_world.application.services.deployment import (
+    DeploymentWorkflowKind,
+    DeploymentWorkflowResult,
+    DeploymentWorkflowStatus,
+)
+from tiny_swarm_world.application.services.setup import SetupWorkflow, SetupWorkflowPhase, SetupWorkflowStatus
+from tiny_swarm_world.domain.preflight import LIVE_CONSENT_ENVIRONMENT_VALUE, LIVE_CONSENT_PHRASE, LiveConsent
+
 from tiny_swarm_world.application.ports.method_trace import (
     MethodTraceEvent,
     PortMethodTrace,
@@ -15,6 +24,37 @@ from tiny_swarm_world.infrastructure.logging.progress_trace_logging import (
     LoggingMethodTrace,
     LoggingWorkflowProgress,
 )
+
+
+class TestSetupProgressLogging(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_apply_logs_typed_cause_without_phase_payload(self):
+        for cause in ("process_exit_failed", "process_timeout"):
+            with self.subTest(cause=cause):
+                logger, handler = _recording_logger("test.setup.progress." + cause)
+                failure = OperationFailure.for_cause("swarm.execute", "lxc_gateway", cause)
+                output = DeploymentWorkflowResult(
+                    kind=DeploymentWorkflowKind.APPLY,
+                    status=DeploymentWorkflowStatus.FAILED_TO_APPLY,
+                    message="private command output",
+                    reason="private failure detail",
+                    executed=True,
+                    operation_result=OperationResult(OperationOutcome.FAILED, failures=(failure,)),
+                )
+                workflow = SetupWorkflow(
+                    (SetupWorkflowPhase("deployment apply", lambda: output),),
+                    live_consent=LiveConsent(
+                        live_flag=True, environment_value=LIVE_CONSENT_ENVIRONMENT_VALUE,
+                        typed_phrase=LIVE_CONSENT_PHRASE,
+                    ),
+                    progress=LoggingWorkflowProgress(logger),
+                )
+                result = await workflow.run()
+                self.assertEqual(result.status, SetupWorkflowStatus.FAILED_TO_APPLY)
+                messages = [record.getMessage() for record in handler.records]
+                matches = [line for line in messages if "operation=swarm.execute" in line]
+                self.assertEqual(len(matches), 1)
+                self.assertIn(f"component=lxc_gateway cause={cause} {failure.recommended_action}", matches[0])
+                self.assertNotIn("private", " ".join(messages))
 
 
 class TestProgressTraceLogging(unittest.TestCase):

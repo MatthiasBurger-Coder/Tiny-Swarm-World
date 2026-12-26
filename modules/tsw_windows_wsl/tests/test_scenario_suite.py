@@ -12,7 +12,7 @@ from uuid import uuid4
 from modules.tsw_windows_wsl import scenario_suite as suite
 from modules.tsw_windows_wsl import scenario_upgrade as upgrade
 from modules.tsw_windows_wsl import scenario_windows as windows
-from modules.tsw_windows_wsl.acceptance import advance
+from modules.tsw_windows_wsl.acceptance import _publish, advance
 from modules.tsw_windows_wsl.acceptance_audit import SCENARIOS
 from modules.tsw_windows_wsl.acceptance_windows import WindowsLab
 
@@ -231,6 +231,27 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(lab.upgrade_session.call_count, 2)
         lab.upgrade_session.assert_called_with("recover_upgrade", "check")
 
+    @patch.object(windows, "read")
+    @patch.object(windows, "registration")
+    def test_bridge_observation_requires_the_pinned_listener_and_registration(self, registration, read):
+        lab = Mock(cfg=self.config)
+        lab.get.return_value = registration.return_value = str(uuid4())
+        for track, key in (("platform", "candidate"), ("upgrade", "management"), ("recover_upgrade", "management")):
+            lab.cfg["track"] = track
+            read.return_value = "True"
+            self.assertTrue(windows.ScenarioLab.bridge_running(lab))
+            script = read.call_args.args[0][-1]
+            self.assertIn("Test-TswStdioBridge -Distro TSW-Ubuntu", script)
+            self.assertIn(self.config[key], script)
+            self.assertIn(registration.return_value, script)
+        read.return_value = "Running"
+        self.assertFalse(windows.ScenarioLab.bridge_running(lab))
+        registration.return_value = str(uuid4())
+        read.reset_mock()
+        with self.assertRaises(suite.Blocked):
+            windows.ScenarioLab.bridge_running(lab)
+        read.assert_not_called()
+
     @patch.object(windows, "command")
     def test_observation_uses_linked_management_task_and_live_bridge(self, command):
         lab = Mock(update=["wrapper"], cfg=dict(track="upgrade", upgrades={"upgrade": {"installation": "/source"}},
@@ -308,14 +329,19 @@ class SuiteTests(unittest.TestCase):
         lab.guest.assert_called_with("git", "-C", self.config["management_repository"], "rev-parse", "HEAD")
 
     def test_blocked_live_action_preserves_failure_without_replay(self):
-        self.report["pending"] = None
+        from modules.tsw_windows_wsl.tests.acceptance_fixture import fixture_signer
+        signer = fixture_signer(self)
+        self.report.update(pending=None, owner="WSL-13", scope="product-acceptance", approval="1"*64,
+                           configuration="b"*64, services=["test"], versions={"test": 1}, recovery={"enabled": True})
+        current = dict(host="test", session="1", boot="1")
         lab = Mock()
         lab.act.side_effect = suite.Blocked("private")
         report = self.root / "report.json"
-        self.assertEqual(advance(report, self.report, lab, {}), 2)
+        _publish(report, self.report, signer)
+        self.assertEqual(advance(report, self.report, lab, current, signer), 2)
         self.assertEqual(self.report["rows"][0]["status"], "BLOCKED")
         self.assertNotIn("private", report.read_text())
-        self.assertNotEqual(advance(report, self.report, lab, {}), 0)
+        self.assertNotEqual(advance(report, self.report, lab, current, signer), 0)
         lab.act.assert_called_once()
 
     @patch.object(windows, "checked")

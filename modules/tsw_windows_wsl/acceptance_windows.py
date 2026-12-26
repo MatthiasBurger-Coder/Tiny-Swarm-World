@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import time
@@ -18,9 +19,9 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def command(argv, timeout=90, interactive=False, capture_result=False):
+def command(argv, timeout=90, interactive=False, capture_result=False, *, cwd=ROOT):
     # Never include raw process output or arguments in evidence or exceptions.
-    return subprocess.run(argv, cwd=ROOT, stdin=None if interactive else subprocess.DEVNULL,
+    return subprocess.run(argv, cwd=cwd, stdin=None if interactive else subprocess.DEVNULL,
                           stdout=subprocess.PIPE if capture_result or not interactive else None,
                           stderr=None if interactive else subprocess.PIPE, timeout=timeout, check=False)
 
@@ -62,9 +63,39 @@ def inventory(running=False):
     return set(read(["wsl.exe", "--list", "--quiet", *flags]).splitlines())
 
 
-def validate_checkout(candidate):
-    if read(["git", "rev-parse", "HEAD"]) != candidate or read(["git", "status", "--porcelain"]):
+def validate_checkout(candidate, root=ROOT):
+    git = ["git", "-C", str(root)]
+    if (Path(read([*git, "rev-parse", "--show-toplevel"])).resolve() != root
+            or read([*git, "rev-parse", "HEAD"]) != candidate or read([*git, "status", "--porcelain"])):
         raise ValueError("candidate mismatch")
+
+
+def product_root(config):
+    if "portainer_auth" not in config:
+        validate_checkout(config["candidate"])
+        return ROOT
+    validate_checkout(config["management"], ROOT)
+    name = config["candidate_directory"]
+    if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
+        raise ValueError("invalid candidate directory")
+    product = ROOT.parent / name
+    if product == ROOT or product.resolve(strict=True) != product:
+        raise ValueError("unexpected candidate checkout")
+    validate_checkout(config["candidate"], product)
+    return product
+
+
+def site_login(config, site):
+    if "portainer_auth" not in config:
+        return os.environ[site["user_env"]], os.environ[site["password_env"]]
+    if (config["portainer_auth"] != "internal-test" or config["track"] != "platform"
+            or site["name"] != "portainer" or len(config["sites"]) != 1):
+        raise ValueError("unexpected test login")
+    from modules.tsw_core.src.domain.configuration.internal_test_credentials import internal_test_credentials
+    password = internal_test_credentials().get("TSW_PORTAINER_ADMIN_PASSWORD")
+    if not password:
+        raise ValueError("credential unavailable")
+    return "admin", password
 
 
 def browser_and_routes(config):
@@ -85,8 +116,9 @@ def browser_and_routes(config):
                 response = page.goto(origin + site["path"], wait_until="domcontentloaded")
                 if not response or not response.ok or page.locator(site["signed_in"]).is_visible():
                     raise ValueError("login precondition")
-                page.locator(site["user"]).fill(os.environ[site["user_env"]])
-                page.locator(site["password"]).fill(os.environ[site["password_env"]])
+                username, password = site_login(config, site)
+                page.locator(site["user"]).fill(username)
+                page.locator(site["password"]).fill(password)
                 page.locator(site["submit"]).click()
                 page.locator(site["signed_in"]).wait_for(state="visible")
                 context.close()
@@ -102,7 +134,8 @@ def restrict(route, origin):
 
 
 class WindowsLab:
-    def __init__(self, plan, config, approval):
+    def __init__(self, plan, config, approval, product=ROOT):
+        self.product = product
         self.approval = approval
         self.plan = plan
         self.config = config
@@ -119,7 +152,7 @@ class WindowsLab:
         interactive = phase == "Act"
         shell = PS[:2] if interactive else PS
         result = command([*shell, "-File", str(self.script), phase, scenario, run,
-                          str(self.plan)], timeout=3600, interactive=interactive)
+                          str(self.plan)], timeout=3600, interactive=interactive, cwd=self.product)
         if result.returncode == 2:
             from .scenario_suite import Blocked
             raise Blocked("scenario prerequisite missing")
@@ -128,14 +161,17 @@ class WindowsLab:
         return 0, json.loads(result.stdout or b"{}")
 
     def setup(self, switch):
-        args = [*PS[:2], "-File", str(ROOT / "setup_wsl.ps1"), "-Distro", GUEST,
+        args = [*PS[:2], "-File", str(self.product / "setup_wsl.ps1"), "-Distro", GUEST,
                 "-LinuxUser", self.config["user"], "-Repository", self.config["repository"]]
-        return command([*args, *switch], timeout=3600, interactive=True).returncode
+        return command([*args, *switch], timeout=3600, interactive=True, cwd=self.product).returncode
 
     def act(self, scenario, run):
         self.verify()
         switches = {"preview": ["-DryRun"], "repeat": ["-Install"]}
         if scenario == "resume":
+            # The isolated runner claims act-session before any setup command.
+            if self.config.get("resume_pre_intent") is True:
+                return self.adapter("Act", "session", run)[0]
             code = self.setup(["-Resume"])
             return code or self.adapter("Act", "session", run)[0]
         if scenario in switches:

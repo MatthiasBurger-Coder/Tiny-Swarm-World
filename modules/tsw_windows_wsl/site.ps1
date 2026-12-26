@@ -12,12 +12,22 @@ function Invoke-Scenario([string]$Name) {
     # Keep interactive prompts on the console. Only read the structured result.
     $arguments = @('-B', '-m', 'modules.tsw_windows_wsl.scenario_suite', '--step', $Name,
         '--run', $RunId, '--plan', $Plan, '--result', $outcome)
-    if ($Name.StartsWith('act-', [StringComparison]::Ordinal)) {
-        & python.exe @arguments | Out-Host
-    } else {
-        & python.exe @arguments | Out-Null
+    $isolated = $config.ContainsKey('portainer_auth')
+    if ($isolated) {
+        . ./modules/tsw_windows_wsl/setup_adapters.ps1
+        . ./modules/tsw_windows_wsl/acceptance_preflight.ps1
+        Push-Location -LiteralPath (Get-TswAcceptanceManagement $config)
     }
-    $code = $LASTEXITCODE
+    try {
+        if ($Name.StartsWith('act-', [StringComparison]::Ordinal)) {
+            & python.exe @arguments | Out-Host
+        } else {
+            & python.exe @arguments | Out-Null
+        }
+        $code = $LASTEXITCODE
+    } finally {
+        if ($isolated) { Pop-Location }
+    }
     if ($code -eq 2) { throw 'WSL12_BLOCKED' }
     if ($code -ne 0) { throw 'Scenario unavailable' }
     $item = Get-Item -LiteralPath $outcome
@@ -35,12 +45,14 @@ function Invoke-Conflict {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,443)
     $listener.ExclusiveAddressUse = $true
     try {
+        # On Windows the Server getter can reapply socket options after binding.
+        $socket = $listener.Server
         $listener.Start()
         $details = & pwsh.exe -NoProfile -File ./setup_wsl.ps1 -Preflight | ConvertFrom-Json
         $warning = @($details.Checks | Where-Object { $_.Check -eq 'Ingress' -and $_.Status -eq 'warning' })
         if ($warning.Count -ne 1) { throw 'Conflict not detected' }
         $reply = Invoke-Scenario 'act-conflict'
-        if ($reply.refused -isnot [bool] -or !$reply.refused -or !$listener.Server.IsBound) {
+        if ($reply.refused -isnot [bool] -or !$reply.refused -or !$socket.IsBound) {
             throw 'Safe refusal unverified'
         }
     } finally { $listener.Stop() }

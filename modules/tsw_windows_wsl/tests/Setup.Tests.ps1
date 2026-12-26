@@ -13,6 +13,37 @@ BeforeAll {
 }
 
 Describe 'WSL adapter boundaries' {
+    It 'forwards only configured non-secret inputs into the WSL child' {
+        $config = Get-Content -Raw "$PSScriptRoot/../wsl.config.json" | ConvertFrom-Json -AsHashtable
+        $start = [Diagnostics.ProcessStartInfo]::new()
+        $start.Environment.Clear()
+        $start.Environment['WSLENV'] = 'PRIVATE'
+        $start.Environment['TSW_SETUP_MAX_CONCURRENCY'] = '2'
+        $config.environment.TSW_SETUP_MAX_CONCURRENCY = '4'
+        $config.environment.TSW_DEPLOYMENT_VERIFY_TIMEOUT_SECONDS = '350'
+        Set-TswGuestEnvironment $start $config
+        $start.Environment['TSW_SETUP_MAX_CONCURRENCY'] | Should -Be '2'
+        $start.Environment['TSW_DEPLOYMENT_VERIFY_TIMEOUT_SECONDS'] | Should -Be '350'
+        $keys = $start.Environment['WSLENV'].Split(':')
+        $keys.Count | Should -Be 2
+        $keys | Should -Contain 'TSW_SETUP_MAX_CONCURRENCY/u'
+        $keys | Should -Contain 'TSW_DEPLOYMENT_VERIFY_TIMEOUT_SECONDS/u'
+    }
+
+    It 'rejects secrets, consent switches, routing and malformed values' {
+        foreach ($key in 'PATH','TSW_INFRA_ROOT','TSW_LXC_ALLOW_PRIVILEGED_SWARM_INGRESS','TSW_INFISICAL_AUTH_SECRET') {
+            $config = @{version=1;environment=@{$key='private-marker'}}
+            { Set-TswGuestEnvironment ([Diagnostics.ProcessStartInfo]::new()) $config } |
+                Should -Throw '*Unsupported WSL environment key*'
+        }
+        foreach ($bad in "1`n2", 'https://user:private-marker@example.invalid') {
+            $config = @{version=1;environment=@{TSW_PULSAR_ADMIN_URL=$bad}}
+            $start = [Diagnostics.ProcessStartInfo]::new()
+            $start.Environment.Clear()
+            { Set-TswGuestEnvironment $start $config } | Should -Throw '*Invalid WSL environment value*'
+        }
+    }
+
     It 'returns usage and refusal codes without echoing unsafe arguments' {
         $pwsh = (Get-Process -Id $PID).Path
         $output = & $pwsh -NoProfile -File $wrapper -DryRun -Distro Test-Guest -LinuxUser operator -Repository '/mnt/c/private-marker' 2>&1
@@ -23,15 +54,15 @@ Describe 'WSL adapter boundaries' {
         "$output" | Should -Not -Match 'private-marker'
     }
 
-    It 'keeps protected inventory separate from setup and node dispatch' {
+    It 'challenges the live bridge in the selected logon before node dispatch' {
         $target = @{ Distro = 'Selected'; LinuxUser = 'operator'; Repository = '/home/operator/helper' }
         $argv = Get-TswGuestArguments $target ('a' * 40) SessionInventory '1-245'
         $argv[15] | Should -BeExactly 'SessionInventory'
         $argv[16] | Should -BeExactly '1-245'
         $argv[9] | Should -Match 'modules.tsw_windows_wsl.session_inventory'
-        $probe = Get-Content "$PSScriptRoot/../inventory_probe.ps1" -Raw
-        $probe | Should -Match '-Action inventory '
-        $probe | Should -Not -Match 'session_nodes|session_start|--user|Invoke-Expression'
+        $session = Get-Content "$PSScriptRoot/../session_start.ps1" -Raw
+        $session | Should -Match '(?s)Start-TswStdioBridge.*SessionInventory.*Test-TswStdioBridge.*SessionNodes'
+        $session | Should -Not -Match 'result\.json'
     }
 
     It 'rejects duplicate, unknown and loosely typed provisioning fields' {
@@ -113,7 +144,8 @@ Describe 'WSL setup contracts' {
                 CpuThreads=8; MemoryBytes=16GB; FreeDiskBytes=150GB
             } }
             Baseline = { Get-TswClassicBaseline }
-            Bridge = { @{Status='mapped'; Address='192.0.2.1'} }
+            Bridge = { @{Status='mapped'} }
+            StartBridge = { $calls.Add('StartBridge') }
             Access = { 'ready' }
             GuestReport = { param($target,$pin,$id)
                 $calls.Add('GuestReport')
@@ -387,7 +419,7 @@ Describe 'WSL setup contracts' {
                     $result = Invoke-TswSetupPlan $plan $fake
                     $result.Code | Should -Be ([int]$drift)
                     if ($drift) { $result.Message | Should -Match 'Linux may have committed' }
-                    ($calls -join ',') | Should -Be 'Revision,Snapshot,Running,Verify,Snapshot,Linux,Snapshot'
+                    ($calls -join ',') | Should -Be 'Revision,Snapshot,Running,StartBridge,Verify,Snapshot,Linux,Snapshot'
                 }
             }
         }
@@ -416,7 +448,7 @@ Describe 'WSL setup contracts' {
             ($argv -contains '--resume') | Should -Be $recover
             (Invoke-TswSetupPlan $plan $fake).Code | Should -Be 0
         }
-        ($calls -join ',') | Should -Be (('Revision,Snapshot,Running,Verify,Snapshot,Linux,Snapshot,' * 3).TrimEnd(','))
+        ($calls -join ',') | Should -Be (('Revision,Snapshot,Running,StartBridge,Verify,Snapshot,Linux,Snapshot,' * 3).TrimEnd(','))
         $fake.UpdateSnapshot = { throw 'foreign task' }
         (Invoke-TswSetupPlan $plan $fake).Code | Should -Be 1
         $calls[-1] | Should -Be 'Revision'
@@ -520,10 +552,9 @@ Describe 'WSL setup contracts' {
             $env:TSW_TEST_SECRET = 'environment-secret'
             foreach ($json in $true,$false) {
                 $options.SanitizedReport = $json
-                foreach ($fault in 'missing','conflict','stale mapping','permission','certificate','warmup','healthy') {
+                foreach ($fault in 'missing','conflict','permission','certificate','warmup','healthy') {
                     $adapters = $fake.Clone()
                     if ($fault -in 'missing','conflict') { $adapters.Bridge = { @{Status=$fault} } }
-                    if ($fault -eq 'stale mapping') { $adapters.Bridge = { @{Status='mapped';Address='192.0.2.2'} } }
                     if ($fault -eq 'permission') { $adapters.StateRoot = { throw [UnauthorizedAccessException]::new('permission-secret') } }
                     if ($fault -in 'certificate','warmup') { $adapters.Access = { $fault } }
                     $result = Invoke-TswSetupPlan (New-TswSetupPlan $options) $adapters
@@ -538,12 +569,15 @@ Describe 'WSL setup contracts' {
         $calls | Should -Not -Contain 'repair'
     }
 
-    It 'classifies an occupied HTTPS port without a matching proxy' {
+    It 'requires verified ownership of the Windows loopback listeners' {
         $listener = [Net.IPEndPoint]::new([Net.IPAddress]::Loopback,443)
-        (Resolve-TswBridgeRoute @() @() @($listener)).Status | Should -Be 'conflict'
-        (Resolve-TswBridgeRoute @() @() @()).Status | Should -Be 'missing'
-        (Resolve-TswBridgeRoute @(@{State='Running'}) @('127.0.0.1 443 192.0.2.1 443') @($listener)).Address |
-            Should -Be '192.0.2.1'
+        (Resolve-TswBridgeRoute @($listener)).Status | Should -Be 'conflict'
+        (Resolve-TswBridgeRoute @()).Status | Should -Be 'missing'
+        Mock Test-TswStdioBridge { $true }
+        $registration = [guid]::NewGuid().ToString('D')
+        (Resolve-TswBridgeRoute @($listener) $options ('a' * 40) $registration).Status | Should -Be 'mapped'
+        (Resolve-TswBridgeRoute @($listener,$listener) $options ('a' * 40) $registration).Status | Should -Be 'conflict'
+        Should -Invoke Test-TswStdioBridge -Times 1 -Exactly
     }
 
     It 'rejects ambiguous admission before guest dispatch' {
@@ -556,7 +590,7 @@ Describe 'WSL setup contracts' {
         $calls | Should -Not -Contain 'GuestReport'
     }
 
-    It 'separates adapter failure, guest network loss and blocked recovery' {
+    It 'separates adapter failure and blocked recovery' {
         $options.Diagnose = $true
         $original = $fake.GuestReport
         $fake.Access = { $calls.Add('access'); 'ready' }
@@ -564,13 +598,12 @@ Describe 'WSL setup contracts' {
             $snapshot = (& $original $target $pin $id) | ConvertFrom-Json
             switch ($fault) {
                 'adapter' { $snapshot.event = 'token=secret' }
-                'network' { $snapshot.address = '' }
                 'recovery blocked' { $snapshot.recovery = 'blocked'; $snapshot.nodes = 'unchecked' }
                 'preparation' { $snapshot.check_id = @($id) }
             }
             $snapshot | ConvertTo-Json -Compress
         }
-        foreach ($fault in 'adapter','network','recovery blocked','preparation') {
+        foreach ($fault in 'adapter','recovery blocked','preparation') {
             $result = Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake
             $result.Code | Should -Be 1
             $result.Message | Should -Match $fault
@@ -589,6 +622,18 @@ Describe 'WSL setup contracts' {
         $result.Message | Should -Match 'stale install checkpoint'
         $result.Message | Should -Not -Match 'secret'
         [IO.File]::ReadAllText($path) | Should -BeExactly 'stale-secret'
+    }
+
+    It 'checks both Windows listener ownership and guest proof on read-only verification' {
+        Mock Get-TswRegistrationId { '00000000-0000-0000-0000-000000000001' }
+        Mock Test-TswStdioBridge { $false }
+        Mock Test-TswGuestCheckout { $true }
+        $adapters = New-TswSetupAdapters
+        (& $adapters.Verify $options ('a' * 40)) | Should -BeFalse
+        Should -Invoke Test-TswGuestCheckout -Times 0 -Exactly
+        Mock Test-TswStdioBridge { $true }
+        (& $adapters.Verify $options ('a' * 40)) | Should -BeTrue
+        Should -Invoke Test-TswGuestCheckout -Times 1 -Exactly
     }
 
     It 'checks the pinned guest checkout and bridge in one invocation' {
@@ -617,14 +662,18 @@ Describe 'WSL setup contracts' {
         $arguments[9] | Should -Match 'TSW_HOST_BINDINGS_PATH=.*wsl-host-binding/host-bindings.json'
     }
 
-    It 'allows preparation before bridge creation and preserves Linux exit codes' {
+    It 'leaves preview read-only and starts stdio before Linux changes' {
         $fake.Linux = { param($target, $pin) $calls.Add($target.Mode); 17 }
         foreach ($mode in 'PreviewLinux', 'PrepareLinux', 'Install') {
             $calls.Clear()
             $request = $options.Clone()
             $request[$mode] = $true
             (Invoke-TswSetupPlan (New-TswSetupPlan $request) $fake).Code | Should -Be 17
-            $prefix = if ($mode -eq 'Install') { 'Revision/Session/Running/Verify' } else { 'Revision/Running' }
+            $prefix = switch ($mode) {
+                'Install' { 'Revision/Session/Running/StartBridge/Verify' }
+                'PrepareLinux' { 'Revision/Running/StartBridge' }
+                'PreviewLinux' { 'Revision/Running' }
+            }
             ($calls -join '/') | Should -BeExactly "$prefix/$mode"
         }
     }
@@ -707,6 +756,19 @@ Describe 'WSL setup contracts' {
             (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 1
         } finally { $lock.Dispose() }
         $calls | Should -Not -Contain 'unexpected'
+    }
+
+    It 'rejects a failed bridge start before creating a checkpoint or invoking Linux' {
+        $fake.StartBridge = { throw 'Cannot bind port' }
+        $fake.Linux = { $calls.Add('Linux'); 0 }
+        foreach ($mode in 'Install','PrepareLinux') {
+            $request = $options.Clone()
+            $request[$mode] = $true
+            (Invoke-TswSetupPlan (New-TswSetupPlan $request) $fake).Code | Should -Be 1
+        }
+        $calls | Should -Not -Contain 'Verify'
+        $calls | Should -Not -Contain 'Linux'
+        @(Get-ChildItem -LiteralPath $stateRoot -Filter '*.json').Count | Should -Be 0
     }
 
     It 'never starts the installer on a failed verification' {

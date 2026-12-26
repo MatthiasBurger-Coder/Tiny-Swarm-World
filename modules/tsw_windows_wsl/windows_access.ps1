@@ -15,6 +15,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/setup_adapters.ps1"
+. "$PSScriptRoot/checkpoint.ps1"
+. "$PSScriptRoot/session_registration.ps1"
 . "$PSScriptRoot/provision.ps1"
 . "$PSScriptRoot/provision_adapters.ps1"
 
@@ -35,26 +37,18 @@ function Get-TswBundle {
     return $bundle
 }
 
-function Confirm-TswRoute([string]$Guest) {
-    if ((Get-Service TinySwarmWorldWslBridge).Status -ne 'Running') { throw 'Bridge is not running' }
-    $rules = netsh.exe interface portproxy show v4tov4
-    $matches443 = @($rules | Where-Object { $_ -match '^\s*\S+\s+443\s+' })
-    if ($LASTEXITCODE -ne 0 -or $matches443.Count -ne 1 -or
-        $matches443[0] -notmatch ('^\s*127\.0\.0\.1\s+443\s+' + [regex]::Escape($Guest) + '\s+443\s*$')) {
-        throw 'Expected a single Windows loopback 443 mapping to the selected guest'
+function Confirm-TswRoute {
+    if ((Get-TswRegistrationId $Distro) -cne $registration -or
+        !(Test-TswStdioBridge -Distro $Distro -Revision $revision -Registration $registration)) {
+        throw 'Expected the registered owner and Windows loopback stdio listeners'
     }
-    $listeners = @(Get-NetTCPConnection -State Listen -LocalPort 443)
-    if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1') { throw 'Unexpected Windows listener' }
     foreach ($service in $expected.Keys) {
         $ips = @([Net.Dns]::GetHostAddresses("$service.tsw.local") | ForEach-Object { $_.IPAddressToString })
         if ($ips.Count -ne 1 -or $ips[0] -ne '127.0.0.1') { throw "Unexpected DNS for $service" }
     }
-    $client = [Net.Sockets.TcpClient]::new()
-    try {
-        $pending = $client.BeginConnect($Guest,54443,$null,$null)
-        [void]$pending.AsyncWaitHandle.WaitOne(2500)
-        if ($client.Connected) { throw 'Direct access to internal TCP 54443 is open' }
-    } finally { $client.Dispose() }
+    if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains 54443) {
+        throw 'Internal TCP 54443 must remain closed on Windows'
+    }
 }
 
 function Test-TswRoot($Cert) {
@@ -163,14 +157,16 @@ if ($inventory.Record.Status -cne 'verified' -or $inventory.Record.Distro -cne $
     throw 'Require the verified dedicated guest and operator from provisioning'
 }
 $revision = Get-TswWindowsRevision
+$registration = Get-TswRegistrationId $Distro
+if ($registration -cne ([guid]$inventory.Record.Id).ToString('D')) { throw 'Guest registration changed' }
 if (!(Test-TswRunningGuest $target) -or !(Test-TswGuestCheckout $target $revision)) {
     throw 'Require a running guest, matching revision and verified bridge ownership before trust changes'
 }
 $curlVersion = curl.exe -q --version
 if ($LASTEXITCODE -or !($curlVersion -match 'Schannel')) { throw 'Windows Schannel curl required' }
 $bundle = Get-TswBundle
-Confirm-TswRoute $bundle.guest
+Confirm-TswRoute
 Set-TswTrust ([Convert]::FromBase64String($bundle.ca)) ([Convert]::FromBase64String($bundle.crl))
 Confirm-TswServices
-Confirm-TswRoute $bundle.guest
+Confirm-TswRoute
 Write-Output "Windows HTTPS verified at $revision. CRL next update $($bundle.expires)"

@@ -15,6 +15,7 @@ from logging import Logger
 from tiny_swarm_world.domain.node_provider import ManagedLxcBackend
 from tiny_swarm_world.infrastructure.adapters.clients.lxc.command.backend_cli import backend_cli
 from tiny_swarm_world.infrastructure.adapters.clients.lxc.command.diagnostics import (
+    exit_255_diagnostic,
     is_transient_manager_shell_failure,
 )
 from tiny_swarm_world.infrastructure.process.runner import redact_process_payload
@@ -108,6 +109,11 @@ class LxcManagerShellGateway:
                 timeout=timeout,
             )
             self._log_result(shell_scope, node_name, result)
+            if result.returncode == 255:
+                self.logger.warning(
+                    "lxc_swarm_runtime %s exit=255 attempt=%s diagnostic=%s",
+                    shell_scope, attempt, exit_255_diagnostic(result),
+                )
             if not retry_safe or not self._retry_if_needed(result, attempt, node_name, sleeper):
                 break
         if result is None:

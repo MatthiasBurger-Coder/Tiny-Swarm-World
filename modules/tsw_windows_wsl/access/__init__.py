@@ -1,4 +1,4 @@
-"""Operator-only WSL NAT and certificate provisioning helpers."""
+"""Operator-only WSL stdio and certificate provisioning helpers."""
 import os
 
 

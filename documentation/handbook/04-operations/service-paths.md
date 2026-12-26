@@ -9,8 +9,8 @@
 flowchart TD
   A["Browser opens a service hostname"] --> B{"Client location"}
   B -->|Native host| C["Local HTTPS listener"]
-  B -->|Windows| D["Windows loopback and portproxy"]
-  D --> E["WSL2 redirect and relay"]
+  B -->|Windows| D["Windows Node.js loopback listener"]
+  D --> E["HTTP/2 CONNECT over WSL standard streams"]
   E --> F["Guest loopback listener"]
   C --> G["Incus manager ingress"]
   F --> G
@@ -19,7 +19,7 @@ flowchart TD
   S --> U["Application checks user access"]
 ```
 
-Use this path for the service-access profile and the documented WSL NAT bridge. Opening a direct service URL does not require the dashboard to proxy that request. If guest HTTPS works but the Windows browser fails, compare the current guest address, the Windows forwarding target and the client trust store. [Trace the individual ports](manuals/wsl2-service-access.md#3-locate-the-failed-hop).
+Use this path for the service-access profile. Direct service URLs work independently of the dashboard. If guest HTTPS works but the Windows browser fails, check the Windows listener owner, live bridge ping, hostname resolution and client trust store. [Trace the individual ports](manuals/wsl2-service-access.md#3-locate-the-failed-hop).
 
 ## Which service do I open?
 

@@ -26,25 +26,19 @@ try {
     if ($revision -cne $target.Revision -or (Get-TswRegistrationId $Distro) -cne $target.Registration) {
         throw 'Session identity changed'
     }
-    # The first check wakes the selected guest. Allow the bridge heartbeat to settle.
+    Start-TswStdioBridge -Plan $target -Revision $revision
     $ready = $false
     $inventoryLogon = $null
     $attempts = if ($ApproveServiceRecovery) { 24 } else { 6 }
     foreach ($attempt in 1..$attempts) {
         try {
-            $proof = 'C:\ProgramData\TinySwarmWorld\SessionInventory\result.json'
-            if (Test-Path -LiteralPath $proof) {
-                Assert-TswInventoryProtection
-                $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
-                $login = Get-CimInstance Win32_Process -Filter "Name='winlogon.exe' AND SessionId=$session"
-                $epoch = $login.CreationDate.ToUniversalTime().Ticks
-                $argsList = Get-TswGuestArguments $target $revision SessionInventory "$session-$epoch"
-                $ready = (Invoke-TswGuestProcess -Arguments $argsList) -ceq 'inventory-verified'
-                if ($ready) { $inventoryLogon = "$session-$epoch" }
-            } else {
-                $ready = Test-TswGuestCheckout $target $revision
-                if ($ApproveServiceRecovery) { $ready = $false }
-            }
+            $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+            $login = Get-CimInstance Win32_Process -Filter "Name='winlogon.exe' AND SessionId=$session"
+            $epoch = $login.CreationDate.ToUniversalTime().Ticks
+            $argsList = Get-TswGuestArguments $target $revision SessionInventory "$session-$epoch"
+            $ready = (Invoke-TswGuestProcess -Arguments $argsList) -ceq 'inventory-verified' -and
+                (Test-TswStdioBridge -Distro $Distro -Revision $revision -Registration $target.Registration)
+            if ($ready) { $inventoryLogon = "$session-$epoch" }
         } catch { $ready = $false }
         if ($ready) { break }
         Start-Sleep -Seconds 5

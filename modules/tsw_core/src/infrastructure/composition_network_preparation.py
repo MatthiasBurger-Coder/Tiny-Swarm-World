@@ -12,9 +12,8 @@ def build_network_preparation_service(prerequisites, paths, validate_paths, *, s
     facts = prerequisites.plan().facts
     windows = None
     if facts.is_wsl:
-        from tiny_swarm_world.infrastructure.adapters.host.windows_command_runner import WindowsCommandRunner
         from tiny_swarm_world.infrastructure.adapters.network_preparation.windows import WindowsNetworkPreparation
-        windows = WindowsNetworkPreparation(WindowsCommandRunner(), paths.repository_root, paths.config_root)
+        windows = WindowsNetworkPreparation(paths.repository_root)
 
     def target():
         plan = prerequisites.plan()

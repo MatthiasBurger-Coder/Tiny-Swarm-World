@@ -63,7 +63,12 @@ export TSW_HOST_BINDINGS_PATH="$PWD/$state/wsl-host-binding/host-bindings.json"
 "$venv/bin/python" -B -c 'import sys; from modules.tsw_windows_wsl import stages, workspace; stages.qualify(sys.argv[1]); workspace.verify_packages()' "$2"
 '@
     & "$env:SystemRoot/System32/wsl.exe" -d TSW-Ubuntu -u $config.user --cd $target.Repository --exec /bin/sh -c ($prepare -replace "`r",'') 'tsw-management' $target.Repository $config.management *> $null
-    if ($LASTEXITCODE -or !(Test-TswGuestCheckout $target $config.management)) { exit 3 }
+    if ($LASTEXITCODE) { exit 3 }
+    . "$management/modules/tsw_windows_wsl/checkpoint.ps1"
+    . "$management/modules/tsw_windows_wsl/session_registration.ps1"
+    . "$management/modules/tsw_windows_wsl/setup_adapters.ps1"
+    Start-TswStdioBridge -Plan $target -Revision $config.management
+    if (!(Test-TswGuestCheckout $target $config.management)) { exit 3 }
     exit 0
 }
 $options = @{

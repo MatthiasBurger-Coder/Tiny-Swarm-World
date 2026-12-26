@@ -1,0 +1,61 @@
+= ADR: Windows owner-session HTTP/2 bridge for WSL2
+
+*Date:* 2026-12-26
+
+*Status:* Accepted for #579. Live acceptance is tracked separately.
+
+*Supersedes:* link:adr-windows-wsl-bridge-service-agent.adoc[Windows service agent]
+and only the former service, IP forwarding and inventory requirements in
+link:adr-dedicated-wsl2-host-platform-boundary.adoc[the WSL2 host boundary],
+link:adr-scoped-bootstrap-network-preparation.adoc[network preparation] and
+link:adr-wsl-experimental-host.adoc[experimental host verification].
+The WSL2 entry point and explicit setup consent remain in force.
+
+== Context
+
+The Windows browser must reach the same local endpoints as a client inside
+the selected WSL2 guest. The privileged service reconciled a changing guest
+address even when the owner had stopped WSL. Its restart cycle and persistent
+IP Helper rules made failures hard to distinguish from Linux service failures.
+Reaching a loopback-only guest listener also required a second forwarding hop.
+
+== Decision
+
+Use one owner-session Node.js process on each side of WSL interop. Windows
+setup and linked session startup select the distribution, registration,
+operator and clean checkout. The guest starts Windows Node via interop.
+Windows binds the complete platform port set on IPv4 loopback before starting
+one HTTP/2 connection over standard streams. Each CONNECT stream selects only
+its configured guest loopback port. TLS, WebSockets and application bytes pass
+through unchanged. The diagnostic channel is stderr.
+
+The Windows adapter checks listener ownership, user session, command identity
+and registration. A private checkout-local Unix socket answers a fresh guest
+challenge after an HTTP/2 ping. A missing listener, stale identity or failed
+ping blocks readiness. Browser, certificate, API and service checks remain
+separate. Development routes cannot qualify the platform.
+
+The Windows entry point starts the transport for approved setup operations.
+Linux network preparation only observes the bridge. It never runs a Windows
+mutation command. The guest uses its existing installer configuration
+resolver for setup and recovery. Windows passes only approved non-secret
+configuration values through the individual child process environment.
+
+The transport has no WinSW, IP Helper portproxy, scheduled inventory or
+guest gateway relay fallback. No service credentials, firewall changes or
+guest address discovery are required for forwarding. Operator-managed name
+resolution and certificate trust remain explicit. Installer credentials never
+travel over the bridge. Native Linux keeps its own installation path.
+
+== Consequences
+
+The owner must provide Node.js on both sides and working WSL interop.
+The bridge lasts for the owner session. An occupied port aborts the whole
+listener set. Transport retries are bounded. Restart through the verified
+entry point after exhaustion. A functioning transport does not establish
+backend health.
+
+Retire verified installation-owned service assets with the previous
+version before switching. Preserve unrelated distributions, rules and
+host entries. Never adopt a legacy heartbeat as evidence for this transport.
+The previous decision remains historical evidence for released versions.

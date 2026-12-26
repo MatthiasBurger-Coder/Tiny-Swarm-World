@@ -1,4 +1,3 @@
-from datetime import UTC, datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -10,76 +9,47 @@ from modules.tsw_windows_wsl import experimental as exp
 from modules.tsw_windows_wsl import session_inventory
 from modules.tsw_windows_wsl.access import binding
 from tiny_swarm_world.infrastructure import composition_platform
-from tiny_swarm_world.infrastructure.adapters.preflight import windows_wsl_bridge_state as heartbeat
 
 
 class SessionInventoryTests(unittest.TestCase):
-    def test_only_fresh_same_session_proof_reaches_bridge_validation(self):
-        inventory = dict(schema_version=1, fingerprint="observed")
-        proof = dict(Logon="1-245", Started=100, Inventory=inventory)
-        with patch.object(session_inventory.time, "time", return_value=200), \
-                patch.object(exp, "inspect_bridge", return_value=True) as inspect:
-            for change in (dict(Logon="1-244"), dict(Started=79), dict(Started=201),
-                           dict(Started=True), dict(Inventory=dict(inventory, fingerprint=""))):
-                self.assertFalse(session_inventory.verify(proof | change, "1-245"))
+    def test_logon_token_and_live_transport_are_both_required(self):
+        with patch.object(exp, "inspect_bridge", side_effect=[True, False]) as inspect:
+            for logon in ("", "1", "1-0", "0-2", "1-245\n"):
+                self.assertFalse(session_inventory.verify(logon))
             inspect.assert_not_called()
-            self.assertTrue(session_inventory.verify(proof, "1-245"))
-            inspect.assert_called_once_with(inventory)
-            inspect.return_value = False
-            self.assertFalse(session_inventory.verify(proof, "1-245"))
+            self.assertTrue(session_inventory.verify("1-245"))
+            self.assertFalse(session_inventory.verify("1-245"))
+            self.assertEqual(inspect.call_count, 2)
+
+    def test_stdio_requires_manifest_from_this_checkout_and_every_port(self):
+        with TemporaryDirectory() as tmp, patch.object(exp, "default_project_paths") as paths, \
+                patch.object(exp, "stdio_ready", side_effect=[True, False]) as live:
+            root = paths.return_value.repository_root = Path(tmp)
+            binding.prepare(root, "A", True)
+            manifest = root / ".tiny-swarm-world/wsl-host-binding/host-bindings.json"
+            with patch.dict(os.environ, {"WSL_DISTRO_NAME": "A", "TSW_HOST_BINDINGS_PATH": str(root)}, clear=True):
+                self.assertFalse(exp.inspect_bridge())
+                live.assert_not_called()
+                os.environ["TSW_HOST_BINDINGS_PATH"] = str(manifest)
+                self.assertTrue(exp.inspect_bridge())
+                live.assert_called_once_with(root, exp.PORTS)
+                self.assertFalse(exp.inspect_bridge())
+                self.assertEqual(live.call_count, 2)
+                manifest.write_text('{"transport":"service"}')
+                with self.assertRaisesRegex(ValueError, "target changed"):
+                    exp.inspect_bridge()
+                self.assertEqual(live.call_count, 2)
 
 
-class HeartbeatTests(unittest.TestCase):
-    def setUp(self):
-        self.inventory = dict(ownership="owned", action=None, blockers=[], distro="guest",
-                              observed_address="192.0.2.1", bridge_ready=True, routing_ready=True, agent_ready=True)
-        now = datetime.now(UTC)
-        self.state = dict(
-            generatedAt=(now - timedelta(seconds=2)).isoformat(), agentStatus="ready", driftReasons=[],
-            wslIp=self.inventory["observed_address"], listenAddress="127.0.0.1",
-            contractVersion=2, agentMode="windows-service", serviceName="TinySwarmWorldWslBridge",
-            bundleId="A" * 64, bundleHashes={name: "B" * 64 for name in heartbeat.WINDOWS_WSL_BRIDGE_BUNDLE_FILES},
-            mappings=[dict(listenPort=p, connectPort=p) for p in exp.PORTS],
-        )
-        self.updated = dict(self.state, generatedAt=now.isoformat())
-        self.pending = dict(self.state, generatedAt=(now - timedelta(seconds=1)).isoformat(),
-                            agentStatus="degraded", driftReasons=["reconcile_in_progress"])
-
-    def check_reads(self, expected, *states, waits=0):
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "state.json"
-            path.touch()
-            with patch.object(exp, "WINDOWS_WSL_BRIDGE_STATE", path), \
-                    patch.object(Path, "read_text", side_effect=[json.dumps(s) for s in states]) as read, \
-                    patch.object(heartbeat, "_current_wsl_ipv4", return_value="192.0.2.1"), \
-                    patch.object(heartbeat.time, "sleep") as sleep, patch.object(exp, "bundle_matches", return_value=True):
-                self.assertIs(exp.verify_heartbeat(Path(tmp), self.inventory, "guest"), expected)
-                self.assertEqual(read.call_count, len(states))
-                self.assertEqual(sleep.call_count, waits)
-
-    def test_only_transient_reconcile_can_settle(self):
-        self.check_reads(True, self.pending, self.pending, self.updated, self.updated, waits=2)
-        self.check_reads(False, *([self.pending] * 5), waits=4)
-        self.check_reads(False, dict(self.pending, driftReasons=["foreign_mapping"]))
-        self.check_reads(False, dict(self.pending, wslIp="192.0.2.2"))
-
-    def test_changed_generation_requires_a_stable_recheck(self):
-        self.check_reads(True, self.state, self.updated, self.updated, self.updated)
-        self.check_reads(True, self.state, self.pending, self.pending, self.updated, self.updated, waits=1)
-        self.check_reads(False, self.state, self.updated, self.updated, self.state)
-        self.check_reads(False, self.state, dict(self.updated, driftReasons=["foreign_mapping"]))
-        self.check_reads(False, self.state, dict(self.updated, mappings=[]))
-        self.check_reads(False, self.state, self.updated, dict(self.updated, contractVersion=1))
-
-    def test_inventory_blockers_remain_fatal(self):
-        self.inventory["blockers"] = ["collision"]
-        self.check_reads(False, self.state)
+INFISICAL = {
+    "TSW_INFISICAL_" + key: "fixture"
+    for key in ("LOGIN_EMAIL", "BOOTSTRAP_ADMIN_PASSWORD", "ENCRYPTION_KEY",
+                "AUTH_SECRET", "POSTGRES_PASSWORD", "REDIS_PASSWORD")
+}
 
 
 class ExperimentalTests(unittest.TestCase):
     def test_binding_repeat_and_changed_guest(self):
-        from tiny_swarm_world.infrastructure.host_bindings import windows_bridge_binding
-
         with TemporaryDirectory() as folder:
             root = Path(folder)
             with self.assertRaisesRegex(ValueError, "Explicit guest"):
@@ -89,19 +59,15 @@ class ExperimentalTests(unittest.TestCase):
             binding.prepare(root, "A", True)
             target = root / ".tiny-swarm-world/wsl-host-binding"
             manifest = target / "host-bindings.json"
-            with patch.dict(os.environ, {"TSW_HOST_BINDINGS_PATH": str(manifest)}, clear=True):
-                resolved = windows_bridge_binding(root)
-            self.assertEqual(resolved.config, target / binding.CONFIG)
-            self.assertEqual(set(resolved.identity_assets), {target / name for name in (*binding.MEMBERS, binding.CONFIG)})
-            self.assertEqual(json.loads(resolved.config.read_text())["listenAddress"], "127.0.0.1")
+            self.assertEqual(json.loads(manifest.read_text()), dict(version=1, transport="stdio", distro="A"))
             self.assertIn("verified", binding.prepare(root, "A", True))
             with self.assertRaises(ValueError):
                 binding.prepare(root, "B", True)
-            resolved.script.chmod(0o666)
+            manifest.chmod(0o666)
             with self.assertRaisesRegex(ValueError, "ownership"):
                 binding.prepare(root, "A", True)
-            resolved.script.chmod(0o600)
-            extra = resolved.script.with_name("extra.ps1")
+            manifest.chmod(0o600)
+            extra = manifest.with_name("extra.ps1")
             extra.write_text("foreign")
             with self.assertRaisesRegex(ValueError, "Unexpected"):
                 binding.prepare(root, "A", True)
@@ -124,23 +90,121 @@ class ExperimentalTests(unittest.TestCase):
         from tiny_swarm_world.domain.configuration.configuration_contract import TRAEFIK_SECRET_NAME_DEFAULTS
 
         cert = "TSW_TRAEFIK_TLS_CERT_SECRET_NAME"
-        initial = {cert: "operator_cert", "TSW_TRAEFIK_TLS_KEY_SECRET_NAME": ""}
-        expected = {**TRAEFIK_SECRET_NAME_DEFAULTS, cert: initial[cert]}
+        initial = {**INFISICAL, cert: "operator_cert", "TSW_TRAEFIK_TLS_KEY_SECRET_NAME": ""}
+        expected = {**INFISICAL, **TRAEFIK_SECRET_NAME_DEFAULTS, cert: initial[cert]}
 
         def verify_exports(command):
-            self.assertEqual(dict(os.environ), expected)
+            from tiny_swarm_world.domain.configuration.configuration_contract import validate_traefik_htpasswd
+
+            actual = dict(os.environ)
+            validate_traefik_htpasswd(actual.pop("TSW_TRAEFIK_GUI_USERS_HTPASSWD"))
+            self.assertTrue(all(actual[k] == v for k, v in expected.items()))
             raise SystemExit(1)
 
-        with patch.dict(os.environ, initial, clear=True), patch.object(exp, "cli", side_effect=verify_exports):
+        with (TemporaryDirectory() as folder, patch.dict(os.environ, initial, clear=True),
+              patch.object(exp, "cli", side_effect=verify_exports)):
+            initial["TSW_INSTALL_ENV_FILE"] = os.environ["TSW_INSTALL_ENV_FILE"] = str(Path(folder) / "none")
             for recovery in ([], ["--recover"]):
                 with self.assertRaises(SystemExit):
                     exp.main(["--live", "--approve-live", *recovery])
                 self.assertEqual(dict(os.environ), initial)
 
+    def test_dashboard_bootstrap_precedence_and_rejection(self):
+        from tiny_swarm_world.domain.configuration.internal_test_credentials import internal_test_credential
+
+        key = "TSW_TRAEFIK_GUI_USERS_HTPASSWD"
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "operator.env"
+            for value, expected in ((None, "file:{SHA}fixture"), (" ", internal_test_credential(key)),
+                                    ("process:{SHA}fixture", "process:{SHA}fixture"), ("invalid", None)):
+                path.write_text(f"{key}='file:{{SHA}}fixture'\n")
+                path.chmod(0o600)
+                initial = {**INFISICAL, "TSW_INSTALL_ENV_FILE": str(path)}
+                if value is not None:
+                    initial[key] = value
+                for recovery in ([], ["--recover"]):
+                    with (self.subTest(recovery=recovery, supplied=value is not None),
+                          patch.dict(os.environ, initial, clear=True), patch.object(exp, "cli") as cli):
+                        if expected is None:
+                            with self.assertRaises(SystemExit):
+                                exp.main(["--live", "--approve-live", *recovery])
+                            cli.assert_not_called()
+                        else:
+                            cli.side_effect = lambda _: self.assertTrue(os.environ[key] == expected)
+                            exp.main(["--live", "--approve-live", *recovery])
+                            cli.assert_called_once()
+                        self.assertTrue(dict(os.environ) == initial)
+
+    def test_protected_credentials_reach_live_and_recovery_only_during_dispatch(self):
+        from tiny_swarm_world.infrastructure import composition_runtime as runtime
+
+        def verify(command):
+            self.assertEqual(os.environ["TSW_INFISICAL_LOGIN_EMAIL"], "fixture")
+            self.assertEqual(os.environ["TSW_INFISICAL_AUTH_SECRET"], "process")
+            self.assertEqual(os.environ["TSW_INFISICAL_POSTGRES_PASSWORD"], "override")
+            self.assertNotIn("TSW_INFRA_ROOT", os.environ)
+            steps = runtime._infisical_bootstrap_steps(runtime.ServiceStackProfile.SERVICE_ACCESS, cli=Mock())
+            self.assertEqual(len(steps), 1)
+            raise SystemExit(1)
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "operator.env"
+            override = Path(folder) / "override.env"
+            path.write_text("TSW_INFRA_ROOT=ignored\n" + "".join(f"{k}={v}\n" for k, v in INFISICAL.items()))
+            override.write_text("TSW_INFISICAL_POSTGRES_PASSWORD=override\nTSW_INFISICAL_AUTH_SECRET=ignored\n")
+            for source in (path, override):
+                source.chmod(0o600)
+            initial = {"TSW_INSTALL_ENV_FILE": str(path), "TSW_BOOTSTRAP_SECRET_ENV_FILE": str(override),
+                       "TSW_INFISICAL_AUTH_SECRET": "process"}
+            with (patch.dict(os.environ, initial, clear=True), patch.object(exp, "cli", side_effect=verify) as cli,
+                  patch.object(runtime, "InfisicalBootstrapHttpClient")):
+                for recovery in ([], ["--recover"]):
+                    with self.assertRaises(SystemExit) as stopped:
+                        exp.main(["--live", "--approve-live", *recovery])
+                    self.assertEqual(stopped.exception.code, 1)
+                    self.assertEqual(dict(os.environ), initial)
+                self.assertEqual(cli.call_count, 2)
+
+    def test_provisioned_inputs_match_linux_and_exclude_host_controls(self):
+        from modules.tsw_windows_wsl.setup_credentials import installer_exports
+        from tiny_swarm_world.infrastructure.composition_installation import prepare_bootstrap_environment
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "operator.env"
+            path.write_text("TSW_DEPLOYMENT_VERIFY_TIMEOUT_SECONDS=120\nTSW_INFRA_ROOT=ignored\nPATH=ignored\n")
+            path.chmod(0o600)
+            initial = {"TSW_INSTALL_ENV_FILE": str(path)}
+            with patch.dict(os.environ, initial, clear=True):
+                expected = prepare_bootstrap_environment(initial, Path.cwd())
+                exports = installer_exports()
+                self.assertEqual(dict(os.environ), initial)
+                self.assertNotIn("PATH", exports)
+                self.assertNotIn("TSW_INFRA_ROOT", exports)
+                for key in (*INFISICAL, "TSW_CREDENTIAL_SOURCE_MAP", "TSW_DEPLOYMENT_VERIFY_TIMEOUT_SECONDS",
+                            "TSW_TRAEFIK_GUI_USERS_HTPASSWD"):
+                    self.assertTrue(exports[key] == expected[key], key)
+
+    def test_unsafe_or_invalid_inputs_stop_before_setup(self):
+        with TemporaryDirectory() as folder, patch.object(exp, "cli") as cli:
+            path = Path(folder) / "operator.env"
+            with patch.dict(os.environ, {"TSW_INSTALL_ENV_FILE": str(path)}, clear=True):
+                for mode in (0o644, 0o600):
+                    values = INFISICAL if mode == 0o644 else {**INFISICAL, "TSW_DEPLOYMENT_VERIFY_TIMEOUT_SECONDS": "bad"}
+                    path.write_text("".join(f"{k}={v}\n" for k, v in values.items()))
+                    path.chmod(mode)
+                    for recovery in ([], ["--recover"]):
+                        with self.assertRaises(SystemExit) as stopped:
+                            exp.main(["--live", "--approve-live", *recovery])
+                        self.assertNotIn("fixture", str(stopped.exception))
+                        self.assertIsNone(exp.setup_host_factory.get())
+                cli.assert_not_called()
+
+    @patch.dict(os.environ, INFISICAL, clear=True)
     def test_explicit_consent_and_scoped_dispatch(self):
         baseline = exp.setup_host_factory.get()
         self.assertIsNone(baseline)
-        with patch.object(exp, "cli") as cli:
+        with TemporaryDirectory() as folder, patch.object(exp, "cli") as cli:
+            os.environ["TSW_INSTALL_ENV_FILE"] = str(Path(folder) / "none")
             for args in ([], ["--live"], ["--approve-live"], ["--live", "--approve-live", "cleanup"]):
                 with self.assertRaises(SystemExit):
                     exp.main(args)
@@ -177,45 +241,12 @@ class ExperimentalTests(unittest.TestCase):
             self.assertFalse(service.verify().succeeded)
             self.assertEqual(inspect.call_count, 2)
 
-    def test_inventory_must_match(self):
-        state = dict(ownership="owned", action=None, blockers=[], distro="guest", observed_address="10.0.0.2",
-                     bridge_ready=True, routing_ready=True, agent_ready=True)
-        self.assertTrue(exp.ready(state, "guest", "10.0.0.2"))
-        for key, value in dict(ownership="foreign", action="refresh", blockers=["collision"], distro="other",
-                               observed_address="10.0.0.3", agent_ready=False, routing_ready=False).items():
-            self.assertFalse(exp.ready({**state, key: value}, "guest", "10.0.0.2"))
-
-    def test_stale_heartbeat_is_rejected(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            path = root / "state.json"
-            path.write_text(json.dumps(dict(generatedAt="2000-01-01T00:00:00Z", wslIp="10.0.0.2")))
-            status = exp.windows_wsl_bridge_status(
-                root, exp.PORTS, state_path=path, current_wsl_ipv4=lambda: "10.0.0.2",
-                reconcile_retry_attempts=0,
-            )
-            self.assertFalse(status.prepared)
-            self.assertEqual(status.reason, "state_stale_by_age")
-
     def test_inventory_failure_cannot_trigger_mutation_or_leak_details(self):
         with patch.object(exp, "inspect_bridge", side_effect=OSError("private detail")), \
-                patch.object(exp.WindowsNetworkPreparation, "apply") as apply:
+                patch.object(binding, "prepare") as apply:
             adapter = exp.ExperimentalHost()
             for result in (adapter.prepare(), adapter.verify(), adapter.cleanup()):
                 self.assertEqual(result.status, exp.HostPreparationStatus.BLOCKED)
                 self.assertFalse(result.changed)
                 self.assertNotIn("private detail", result.message)
             apply.assert_not_called()
-
-    def test_hash_shape_alone_does_not_authorize_bundle(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / exp.CONFIG).write_text(json.dumps(exp.expected_config("guest")))
-            (root / "script").write_bytes(b"reviewed")
-            hashes = {p.name: exp.digest(p).upper() for p in root.iterdir()}
-            with patch.object(exp, "FILES", {"script": exp.digest(root / "script")}):
-                self.assertTrue(exp.bundle_matches(root, "guest", hashes))
-                self.assertFalse(exp.bundle_matches(root, "wrong", hashes))
-                self.assertFalse(exp.bundle_matches(root, "guest", {**hashes, "script": "A" * 64}))
-                (root / "script").write_bytes(b"changed")
-                self.assertFalse(exp.bundle_matches(root, "guest", hashes))

@@ -1,0 +1,156 @@
+"""Reproduce the Windows started / Linux absent handoff without invoking WSL."""
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from modules.tsw_windows_wsl import scenario_resume as resume
+from modules.tsw_windows_wsl import scenario_windows as windows
+from modules.tsw_windows_wsl.acceptance_windows import WindowsLab
+from modules.tsw_windows_wsl.scenario_suite import Blocked
+
+
+class ResumeTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        folder = root / ("b" * 32)
+        folder.mkdir()
+        self.cfg = dict(candidate="a"*40, track="platform", user="tswoperator",
+                        repository="/home/tswoperator/tsw", disposable_guest=True,
+                        portainer_auth="internal-test", guest_prerequisites="operator", resume_pre_intent=True)
+        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=str(root)))
+        self.enterContext(patch.object(windows, "product_root", return_value=root))
+        self.lab = windows.ScenarioLab(self.cfg, folder, root / "plan.json", "pin")
+        self.lab.state.mkdir(parents=True)
+        self.lab.put("registration", "registration")
+        self.lab.owned = Mock()
+        self.context = self.enterContext(patch.object(resume, "approved_context",
+                                                      return_value=(self.cfg, "pin", folder)))
+        self.probe = self.enterContext(patch.object(resume, "read"))
+        self.session = self.enterContext(patch.object(windows, "checked"))
+        self.setup = self.enterContext(patch.object(resume, "command", side_effect=self.invoke))
+        self.write("prepare", "returned")
+        self.write("install", "started")
+        self.failure = None
+
+    def write(self, stage, phase, **changes):
+        row = dict(Version=1, Distro="TSW-Ubuntu", Registration="registration", LinuxUser="tswoperator",
+                   Repository=self.cfg["repository"], Revision=self.cfg["candidate"], Stage=stage, Phase=phase)
+        row.update(changes)
+        (self.lab.state / f"TSW-Ubuntu.{stage}.json").write_bytes(json.dumps(row, separators=(",", ":")).encode())
+
+    def invoke(self, args, **options):
+        self.assertTrue(options["interactive"])
+        self.assertEqual(options["cwd"], Path(self.lab.setup_script).parent)
+        if args[-1] == self.failure:
+            return Mock(returncode=130)
+        if args[-1] in ("-Install", "-Resume"):
+            self.write("install", "returned")
+        return Mock(returncode=0)
+
+    def switches(self):
+        return [call.args[0][-1] for call in self.setup.call_args_list]
+
+    def test_absence_requires_separate_preview_install_and_resume(self):
+        self.probe.side_effect = ["absent", "absent", "absent", "committed", "committed"]
+        self.assertTrue(self.lab.act("resume")["ok"])
+        self.assertEqual(self.switches(), ["-PrepareLinux", "-PreviewLinux", "-Install", "-Resume"])
+        self.assertEqual(self.lab.get("resume-initial"), "absent")
+        self.assertEqual(self.lab.get("resume-Install"), 0)
+        self.assertEqual(self.lab.get("resume-verified"), "committed")
+        self.session.assert_called_once()
+        self.assertEqual(self.probe.call_args.args[0][1:7],
+                         ["-d", "TSW-Ubuntu", "-u", "tswoperator", "--cd", self.cfg["repository"]])
+
+    def test_committed_only_resumes(self):
+        self.probe.return_value = "committed"
+        self.lab.act("resume")
+        self.assertEqual(self.switches(), ["-Resume"])
+        self.session.assert_called_once()
+
+    def test_unknown_pending_or_failed_probe_cannot_install(self):
+        for state in ("unknown", "", "recover", "complete-marker", RuntimeError("unavailable")):
+            with self.subTest(state=state):
+                self.probe.side_effect = [state]
+                with self.assertRaises((Blocked, RuntimeError)):
+                    self.lab.act("resume")
+                (self.lab.folder / "resume-initial").unlink(missing_ok=True)
+        self.setup.assert_not_called()
+        self.session.assert_not_called()
+
+    def test_drift_after_prepare_prevents_preview(self):
+        self.probe.side_effect = ["absent", "committed"]
+        with self.assertRaises(Blocked):
+            self.lab.act("resume")
+        self.assertEqual(self.switches(), ["-PrepareLinux"])
+        self.session.assert_not_called()
+
+    def test_drift_after_preview_prevents_install(self):
+        self.probe.side_effect = ["absent", "absent", "recover"]
+        with self.assertRaises(Blocked):
+            self.lab.act("resume")
+        self.assertEqual(self.switches(), ["-PrepareLinux", "-PreviewLinux"])
+        self.session.assert_not_called()
+
+    def test_cancelled_preparation_stops_before_preview(self):
+        self.failure = "-PrepareLinux"
+        self.probe.return_value = "absent"
+        with self.assertRaises(Blocked):
+            self.lab.act("resume")
+        self.assertEqual(self.switches(), ["-PrepareLinux"])
+        self.session.assert_not_called()
+
+    def test_cancelled_install_is_not_replayed(self):
+        self.probe.return_value = "absent"
+        self.failure = "-Install"
+        with self.assertRaises(Blocked):
+            self.lab.act("resume")
+        self.assertEqual(self.lab.get("resume-Install"), 130)
+        with self.assertRaises(FileExistsError):
+            self.lab.act("resume")
+        self.assertEqual(self.switches(), ["-PrepareLinux", "-PreviewLinux", "-Install"])
+        self.session.assert_not_called()
+
+    def test_failed_preview_or_resume_stops_session(self):
+        for state, switch in (("absent", "-PreviewLinux"), ("committed", "-Resume")):
+            self.failure = switch
+            self.probe.return_value = state
+            with self.assertRaises(Blocked):
+                self.lab.act("resume")
+            (self.lab.folder / "resume-initial").unlink()
+        self.assertEqual(self.switches(), ["-PrepareLinux", "-PreviewLinux", "-Resume"])
+        self.session.assert_not_called()
+
+    def test_uncommitted_install_cannot_proceed(self):
+        self.probe.side_effect = ["absent", "absent", "absent", "recover"]
+        with self.assertRaises(Blocked):
+            self.lab.act("resume")
+        self.assertEqual(self.switches(), ["-PrepareLinux", "-PreviewLinux", "-Install"])
+        self.session.assert_not_called()
+
+    def test_mismatch_and_changed_plan_rejected_before_probe(self):
+        for key in ("Registration", "Repository", "LinuxUser", "Revision", "Version"):
+            self.write("install", "started", **{key: "changed"})
+            with self.assertRaises(Blocked):
+                self.lab.act("resume")
+        self.write("install", "started")
+        self.write("prepare", "started")
+        with self.assertRaises(Blocked):
+            self.lab.act("resume")
+        self.write("prepare", "returned")
+        self.context.return_value = (self.cfg, "changed", self.lab.folder)
+        with self.assertRaises(Blocked):
+            self.lab.act("resume")
+        self.probe.assert_not_called()
+        self.setup.assert_not_called()
+
+    def test_controller_delegates_only_the_claimed_action(self):
+        lab = WindowsLab(self.lab.plan, self.cfg, "pin")
+        lab.verify = Mock()
+        lab.setup = Mock()
+        lab.adapter = Mock(return_value=(2, {}))
+        self.assertEqual(lab.act("resume", self.lab.folder.name), 2)
+        lab.adapter.assert_called_once_with("Act", "session", self.lab.folder.name)
+        lab.setup.assert_not_called()

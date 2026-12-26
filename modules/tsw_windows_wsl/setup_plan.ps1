@@ -248,9 +248,12 @@ function Invoke-TswSetupPlan {
             $snapshot = Read-TswUpdateSnapshot $Plan $Adapters
             $checks = @('Running', 'Verify')
         } elseif ($Plan.Mode -in 'Install', 'Resume', 'Repair') {
-            $checks = @('Session', 'Running', 'Verify')
+            $checks = @('Session', 'Running')
         }
         foreach ($stage in $checks) {
+            if ($stage -eq 'Verify' -and $Plan['ApplyUpdate']) {
+                & $Adapters.StartBridge $Plan $revision
+            }
             $ok = & $Adapters[$stage] $Plan $revision
             if ($ok -isnot [bool] -or !$ok) { throw 'blocked' }
         }

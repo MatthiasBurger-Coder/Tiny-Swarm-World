@@ -46,6 +46,24 @@ def is_transient_manager_shell_failure(result: CommandDiagnostic) -> bool:
     return is_transient_incus_child_process_failure(result)
 
 
+def exit_255_diagnostic(result: CommandDiagnostic) -> str:
+    """Classify stderr for observation only. This never grants a transport retry."""
+    if is_transient_incus_child_process_failure(result):
+        return "child_pid"
+    text = result.stderr.lower()
+    for marker, category in (
+        ("connection reset by peer", "connection_reset"),
+        ("broken pipe", "broken_pipe"),
+        ("context deadline exceeded", "deadline"),
+        ("i/o timeout", "io_timeout"),
+        ("websocket: close", "websocket_close"),
+        ("permission denied", "permission_denied"),
+    ):
+        if marker in text:
+            return category
+    return "unclassified" if text else "empty"
+
+
 def safe_log_text(value: str, limit: int = 500) -> str:
     """Collapse, redact, and bound command output before it reaches logs."""
 

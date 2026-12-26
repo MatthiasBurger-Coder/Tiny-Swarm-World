@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 
 from . import workspace
 from .access import binding
@@ -21,13 +22,48 @@ def qualify(revision: str) -> None:
     binding.verify(manifest.parent, os.environ["WSL_DISTRO_NAME"])
 
 
-def run(*command: str) -> None:
+def run(*command: str, guided_preview: bool = False) -> None:
     print("+", *command, flush=True)
-    status = subprocess.run(command, check=False).returncode
+    if guided_preview:
+        env = {**os.environ, "TSW_GUIDED_PREPARATION_PREVIEW": "1"}
+        status = subprocess.run(command, check=False, env=env).returncode
+        if status == 20:
+            print("Prerequisites pending. Review -PrepareLinux before installation.")
+            return
+    else:
+        status = subprocess.run(command, check=False).returncode
     code = status if status >= 0 else 128 - status
     print(f"Exit {code}", flush=True)
     if code:
         raise SystemExit(code)
+
+
+def _renew_sudo(stop: threading.Event) -> None:
+    while not stop.wait(120):
+        try:
+            result = subprocess.run(
+                ("/usr/bin/sudo", "-n", "-v"), check=False, timeout=10,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                env={"PATH": "/usr/bin:/bin", "LANG": "C"},
+            )
+            if result.returncode == 0:
+                continue
+        except (OSError, subprocess.SubprocessError):
+            pass
+        print("Sudo renewal stopped. Privileged checks may require recovery.", file=sys.stderr)
+        return
+
+
+def _run_live(*extra: str) -> None:
+    # Keep the interactive ticket in this terminal while the guest CLI runs.
+    stop = threading.Event()
+    worker = threading.Thread(target=_renew_sudo, args=(stop,), daemon=True)
+    worker.start()
+    try:
+        run(*ENTRY, "--live", "--approve-live", *extra)
+    finally:
+        stop.set()
+        worker.join()
 
 
 def installation_state(revision: str):
@@ -57,7 +93,7 @@ def reconcile(mode: str, revision: str) -> bool:
     qualify(revision)
     if installation_state(revision) != (state, checkpoint):
         raise SystemExit("Recovery plan changed. Review again.")
-    run(*ENTRY, "--live", "--approve-live", "--recover")
+    _run_live("--recover")
     require_completion(revision)
     return True
 
@@ -68,6 +104,13 @@ def require_completion(revision: str) -> None:
 
 
 def main(mode: str, revision: str) -> None:
+    if mode == "ValidateConfiguration":
+        qualify(revision)
+        workspace.verify_packages()
+        from .setup_credentials import installer_exports
+
+        installer_exports()
+        return
     if mode not in ("PreviewLinux", "PrepareLinux", "Install", "Resume", "Repair") or not sys.stdin.isatty():
         raise SystemExit("Select a Linux stage from an interactive terminal.")
     qualify(revision)
@@ -77,7 +120,7 @@ def main(mode: str, revision: str) -> None:
             return
     run("/usr/bin/sudo", "-v")
     if mode == "PreviewLinux":
-        run(PREPARE, "--dry-run", *PROFILE)
+        run(PREPARE, "--dry-run", *PROFILE, guided_preview=True)
         return
     if mode == "PrepareLinux":
         # Linux owns individual package, Incus and network approvals.
@@ -96,7 +139,7 @@ def main(mode: str, revision: str) -> None:
     # The entry repeats host verification immediately before opening the intent.
     if installation_state(revision)[0] != "absent":
         raise SystemExit("Installation changed during preview. Inspect -Resume.")
-    run(*ENTRY, "--live", "--approve-live")
+    _run_live()
     require_completion(revision)
 
 

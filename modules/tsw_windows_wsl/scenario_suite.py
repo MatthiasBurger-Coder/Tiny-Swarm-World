@@ -27,7 +27,7 @@ class Blocked(RuntimeError):
     """Missing prerequisite. Never substitute fixture evidence."""
 
 
-def assert_context(step, run, report, config, approval):
+def assert_context(step, run, report, config, approval, key=None):
     if not valid_track(config) or not valid_revisions(config) or step not in STEPS or not re.fullmatch("[0-9a-f]{32}", run):
         raise Blocked("unknown step or run")
     if step == "baseline":
@@ -35,7 +35,7 @@ def assert_context(step, run, report, config, approval):
             raise Blocked("repeated baseline")
         return
     from .acceptance_audit import audit
-    if not report or audit(report) != "INCOMPLETE" or report["approval"] != approval:
+    if not report or audit(report, key, checkpoint=True) != "INCOMPLETE" or report["approval"] != approval:
         raise Blocked("inactive plan")
     if report["run"] != run or any(report.get(k) != config.get(k) for k in (*REVISIONS, "profile", "track", "campaign", "fixture")):
         raise Blocked("different run")
@@ -61,7 +61,7 @@ def dispatch(step, lab):
 
 
 def approved_context(step, run, plan):
-    from .acceptance_windows import digest, identity, require_reservation, validate_checkout
+    from .acceptance_windows import digest, identity, product_root, require_reservation
     if sys.platform != "win32" or not plan.is_absolute():
         raise Blocked("not a Windows lab")
     raw = plan.read_bytes()
@@ -70,10 +70,11 @@ def approved_context(step, run, plan):
     config = json.loads(raw)
     if identity()["host"] != config["host"] or config["user"] != "tswoperator":
         raise Blocked("unknown host")
-    validate_checkout(config["candidate"])
+    product_root(config)
     path = plan.with_suffix(".report.json")
-    report = json.loads(path.read_bytes()) if path.exists() else None
-    assert_context(step, run, report, config, approval)
+    from .acceptance_evidence import public_key, read_report
+    report = read_report(path) if path.exists() else None
+    assert_context(step, run, report, config, approval, public_key())
     folder = plan.parent / run
     if folder.resolve() != folder:
         raise Blocked("invalid run directory")

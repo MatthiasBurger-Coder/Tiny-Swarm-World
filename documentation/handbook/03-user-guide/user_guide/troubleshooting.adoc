@@ -384,8 +384,9 @@ instead of being changed automatically.
 
 == WSL2 Setup Stops At WINDOWS-WSL-BRIDGE
 
-Compare the registered distribution, actual guest IPv4 address, Windows
-portproxy target and listener owner. A guest restart may change the address.
+Check the registered distribution, checkout revision, Node.js on both
+sides and the Windows owner session. All 24 loopback listeners must belong
+to the same bridge process. Verify the live guest challenge after a restart.
 Use link:{user-guide-prefix}windows-preparation.md[the original target] with
 `-Diagnose` and follow the
 link:{user-reference-prefix}handbook/04-operations/manuals/wsl2-service-access.md#3-locate-the-failed-hop[per-hop checks].

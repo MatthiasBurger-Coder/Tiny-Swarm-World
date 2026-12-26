@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
+from tiny_swarm_world.application.ports.clients.port_swarm_stack_runtime import SwarmRuntimeError
+from tiny_swarm_world.application.ports.operation_result import OperationFailure
 from tiny_swarm_world.infrastructure.adapters.clients.lxc.swarm.stack_asset_transfer import (
     StackAssetTransfer,
 )
@@ -82,6 +84,62 @@ class TestAssetTransferFilesystem(unittest.TestCase):
 
     def transfer_dashboard(self):
         self.transfer.transfer_stack_assets("service-access", str(self.destination.parent.parent))
+
+    def test_completed_write_with_lost_reply_is_verified_once_on_disk(self):
+        error = SwarmRuntimeError(
+            OperationFailure.for_cause("swarm.execute", "lxc_gateway", "process_exit_failed"), exit_code=255,
+        )
+        writes = []
+        probes = []
+
+        def lose_reply(script, *, input_text=None, **options):
+            if input_text is not None:
+                writes.append(input_text)
+                self.run_shell(script, input_text=input_text)
+                raise error
+            probes.append(script)
+            return subprocess.run(["sh", "-c", script], text=True, capture_output=True,
+                                  check=options["check"], timeout=options["timeout_seconds"])
+
+        self.transfer._run_manager_shell = lose_reply
+        self.transfer_dashboard()
+        self.assertEqual(self.destination.read_bytes(), b"first\n")
+        self.assertEqual(writes, ["first\n"])
+        self.assertEqual(len(probes), 1)
+
+    def test_invalid_probe_encoding_preserves_the_original_failure(self):
+        error = SwarmRuntimeError(
+            OperationFailure.for_cause("swarm.execute", "lxc_gateway", "process_exit_failed"), exit_code=255,
+        )
+        self.transfer._run_manager_shell = Mock(side_effect=(
+            error, UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid response"),
+        ))
+        with self.assertRaises(SwarmRuntimeError) as raised:
+            self.transfer_dashboard()
+        self.assertIs(raised.exception, error)
+        self.assertEqual(self.transfer._run_manager_shell.call_count, 2)
+
+    def test_lost_reply_does_not_accept_symlink_even_with_identical_bytes(self):
+        self.transfer_dashboard()
+        original = self.root / "original"
+        self.destination.rename(original)
+        self.destination.symlink_to(original)
+        error = SwarmRuntimeError(
+            OperationFailure.for_cause("swarm.execute", "lxc_gateway", "process_exit_failed"), exit_code=255,
+        )
+
+        def fail_write(script, *, input_text=None, **options):
+            if input_text is not None:
+                raise error
+            return subprocess.run(["sh", "-c", script], text=True, capture_output=True,
+                                  check=options["check"], timeout=options["timeout_seconds"])
+
+        self.transfer._run_manager_shell = fail_write
+        with self.assertRaises(SwarmRuntimeError) as raised:
+            self.transfer_dashboard()
+        self.assertIs(raised.exception, error)
+        self.assertTrue(self.destination.is_symlink())
+        self.assertEqual(original.read_bytes(), b"first\n")
 
     def test_identical_transfer_preserves_inode_mode_and_mtime(self):
         self.transfer_dashboard()

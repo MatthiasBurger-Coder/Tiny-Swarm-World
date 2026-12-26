@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 from modules.tsw_windows_wsl import stages
 
@@ -33,12 +33,40 @@ class QualificationTests(unittest.TestCase):
             run.assert_not_called()
 
 
+class RenewalTests(unittest.TestCase):
+    def test_refresh_is_bounded_noninteractive_and_stops_on_denial_or_timeout(self):
+        for failure in (Mock(returncode=1), stages.subprocess.TimeoutExpired("sudo", 10), OSError()):
+            stop = Mock()
+            stop.wait.side_effect = [False, False]
+            with (patch.object(stages.subprocess, "run", side_effect=[Mock(returncode=0), failure]) as execute,
+                  patch("builtins.print") as warning):
+                stages._renew_sudo(stop)
+            self.assertEqual(stop.wait.call_args_list, [call(120), call(120)])
+            self.assertEqual(execute.call_args_list, [call(
+                ("/usr/bin/sudo", "-n", "-v"), check=False, timeout=10,
+                stdin=stages.subprocess.DEVNULL, stdout=stages.subprocess.DEVNULL,
+                stderr=stages.subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin", "LANG": "C"},
+            )] * 2)
+            warning.assert_called_once()
+
+    def test_child_failure_and_interrupt_stop_renewal_without_changing_outcome(self):
+        for failure in (SystemExit(37), KeyboardInterrupt()):
+            with (patch.object(stages.threading, "Thread") as thread,
+                  patch.object(stages, "run", side_effect=failure)):
+                with self.assertRaises(type(failure)) as caught:
+                    stages._run_live()
+                self.assertIs(caught.exception, failure)
+                self.assertTrue(thread.call_args.kwargs["args"][0].is_set())
+                thread.return_value.join.assert_called_once_with()
+
+
 class StageTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, WSL_DISTRO_NAME="Guest"))
         self.enterContext(patch.object(stages.sys.stdin, "isatty", return_value=True))
         self.qualify = self.enterContext(patch.object(stages, "qualify"))
         self.packages = self.enterContext(patch.object(stages.workspace, "verify_packages"))
+        self.worker = self.enterContext(patch.object(stages.threading, "Thread"))
         self.execute = self.enterContext(patch.object(stages.subprocess, "run"))
         self.execute.return_value.returncode = 0
         self.answer = self.enterContext(patch("builtins.input", return_value="yes"))
@@ -49,6 +77,20 @@ class StageTests(unittest.TestCase):
     def commands(self):
         return [item.args[0] for item in self.execute.call_args_list]
 
+    def test_provisioning_validates_without_terminal_or_live_dispatch(self):
+        with (patch.object(stages.sys.stdin, "isatty", return_value=False),
+              patch("modules.tsw_windows_wsl.setup_credentials.installer_exports") as resolve):
+            stages.main("ValidateConfiguration", self.pin)
+            self.qualify.assert_called_once_with(self.pin)
+            self.packages.assert_called_once_with()
+            resolve.assert_called_once_with()
+            resolve.side_effect = SystemExit(1)
+            with self.assertRaises(SystemExit):
+                stages.main("ValidateConfiguration", self.pin)
+        self.worker.assert_not_called()
+        self.execute.assert_not_called()
+        self.answer.assert_not_called()
+
     def test_preparation_preserves_linux_prompts_and_does_not_deploy(self):
         for mode, flags in (("PreviewLinux", ("--dry-run",)), ("PrepareLinux", ())):
             self.execute.reset_mock()
@@ -56,8 +98,24 @@ class StageTests(unittest.TestCase):
             self.assertEqual(self.commands(), [
                 ("/usr/bin/sudo", "-v"), (stages.PREPARE, *flags, "--service-profile", "service-access"),
             ])
-            self.assertEqual(self.execute.call_args.kwargs, {"check": False})
+            expected = {"check": False}
+            if mode == "PreviewLinux":
+                expected["env"] = {**os.environ, "TSW_GUIDED_PREPARATION_PREVIEW": "1"}
+            self.assertEqual(self.execute.call_args.kwargs, expected)
         self.answer.assert_not_called()
+        self.worker.assert_not_called()
+
+    def test_only_guided_preview_recognizes_pending_prerequisites(self):
+        for mode, code in (("PreviewLinux", 20), ("PreviewLinux", 2), ("PrepareLinux", 20)):
+            self.execute.side_effect = [Mock(returncode=0), Mock(returncode=code)]
+            if mode == "PreviewLinux" and code == 20:
+                stages.main(mode, self.pin)
+            else:
+                with self.assertRaises(SystemExit) as stopped:
+                    stages.main(mode, self.pin)
+                self.assertEqual(stopped.exception.code, code)
+        self.answer.assert_not_called()
+        self.worker.assert_not_called()
 
     def test_install_and_rerun_repeat_preview_consent_and_revision_check(self):
         self.state.side_effect = [("absent", None), ("absent", None), ("committed", None)] * 2
@@ -73,6 +131,7 @@ class StageTests(unittest.TestCase):
         self.assertEqual(self.qualify.call_args_list, [call(self.pin)] * 4)
         self.assertEqual(self.answer.call_count, 2)
         self.assertEqual(self.packages.call_count, 2)
+        self.assertEqual(self.worker.return_value.join.call_count, 2)
 
     def test_refusal_or_changed_checkout_blocks_live(self):
         self.answer.return_value = "no"
@@ -102,6 +161,7 @@ class StageTests(unittest.TestCase):
             stages.main(mode, self.pin)
         self.execute.assert_not_called()
         self.answer.assert_not_called()
+        self.worker.assert_not_called()
 
     def test_missing_or_changed_intent_cannot_authorize_recovery(self):
         for mode in ("Resume", "Repair"):
@@ -126,9 +186,11 @@ class StageTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             stages.main("Repair", self.pin)
         self.assertEqual(self.commands(), [("/usr/bin/sudo", "-v")])
+        self.worker.assert_not_called()
         self.state.side_effect = [pending, pending, ("committed", object())]
         stages.main("Repair", self.pin)
         self.assertEqual(self.commands()[-1], (*stages.ENTRY, "--live", "--approve-live", "--recover"))
+        self.worker.return_value.join.assert_called_once_with()
 
     def test_successful_process_without_commit_is_incomplete(self):
         with self.assertRaisesRegex(SystemExit, "commitment unverified"):

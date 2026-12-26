@@ -4,9 +4,9 @@ Tiny Swarm World uses Docker Swarm networking on provider nodes. The default
 provider nodes are managed LXC containers through Incus.
 
 The supported host runtime profiles are `native-linux` and `wsl2-nat`.
-Treat WSL2 as its own runtime profile, not as normal native Linux. Local access
-can depend on WSL NAT state, Windows portproxy rules, published Docker ports,
-or provider bridge configuration. Do not hard-code addresses from examples.
+Treat WSL2 as its own runtime profile. Local access depends on the Windows
+owner session, guest loopback listeners, published Docker ports and provider
+bridge configuration. Do not hard-code addresses from examples.
 
 Run the read-only network diagnosis before applying repairs:
 
@@ -65,7 +65,7 @@ Under `wsl2-nat`, published service ports must not depend on Docker Swarm
 inside managed LXC nodes, which leaves Docker's Swarm routing mesh unable to
 program the published-port load balancer. Externally published Tiny Swarm
 World services therefore use `mode: host` on manager-constrained services so
-the LXC proxy and Windows portproxy layers have a deterministic target.
+the LXC proxy and Windows stdio bridge have a deterministic target.
 
 Direct instance-level `tsw-proxy-*` devices on `swarm-manager` are classified
 as drift. Normal `platform init`, `platform reconcile`, `platform expose`,
@@ -85,8 +85,8 @@ raw provider command output.
 == External WSL2 browser exposure
 
 The Windows module stages the reviewed WSL2 bridge configuration.
-Linux setup consumes the binding. Inspect listener ownership, the current
-guest address and TLS trust separately. See link:../service-paths.md#browser-route[the browser route].
+Linux setup consumes the binding. Inspect listener ownership, the live
+HTTP/2 ping and TLS trust separately. See link:../service-paths.md#browser-route[the browser route].
 
 == Published Port Classification
 
@@ -102,14 +102,13 @@ configuration facts, not live readiness evidence.
 
 For a dedicated WSL2 NAT guest, follow the
 link:../manuals/wsl2-service-access.md[service-access runbook].
-Its optional port 443 relay redirects only traffic from the Windows
-gateway to the protected guest port 54443. Windows retains its loopback
-mapping and Incus retains exclusive ownership of guest loopback 443.
+Windows Node forwards TCP 443 over stdio directly to the Incus-owned guest
+loopback listener on port 443. No gateway redirect is involved.
 
 == Targeted Network Repair
 
 `install.sh` must not change WSL mode, Incus runtime files, iptables/nftables,
-Windows portproxy, or Windows Firewall. Use the explicit repair command and
+Windows listeners or Windows Firewall. Use the explicit repair command and
 review the dry-run first:
 
 [source,bash]

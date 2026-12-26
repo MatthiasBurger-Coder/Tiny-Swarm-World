@@ -66,6 +66,7 @@ class SwarmRuntimeError(OperationError, RuntimeError):
             raise ValueError("Runtime error detail must be a declared safe message.")
         if exit_code is not None and type(exit_code) is not int:
             raise TypeError("Process exit code must be numeric.")
+        self.exit_code = exit_code
         if failure.operation == "service.resolve":
             detail = {
                 "process_timeout": "LXC manager IP lookup timed out.",

@@ -6,6 +6,67 @@ BeforeAll {
 }
 
 Describe 'WSL-12 technical gate without a live runner' {
+    It 'rejects invalid prerequisite handoffs before staging' {
+        $plan = Join-Path $TestDrive 'invalid.json'
+        foreach ($case in @(@('platform',$true),@('platform','Operator'),@('upgrade','operator'))) {
+            @{user='tswoperator';repository='/home/tswoperator/test';track=$case[0]
+              guest_prerequisites=$case[1]} | ConvertTo-Json | Set-Content $plan
+            { & "$module/fixtures.ps1" -Step stage-and-bind -RunId ('f'*32) -Plan $plan } |
+                Should -Throw '*Unapproved prerequisite handoff*'
+        }
+    }
+
+    It 'observes only the exact returned preparation checkpoint without entering WSL' {
+        function wsl.exe { throw 'Unexpected guest invocation' }
+        $dir = New-Item -ItemType Directory -Force "$TestDrive/modules/tsw_windows_wsl"
+        Copy-Item "$module/provision.ps1","$module/checkpoint.ps1" $dir
+        $id = [guid]::NewGuid().ToString('D')
+        $plan = Join-Path $TestDrive 'profile.json'
+        $cfg = @{user='tswoperator';repository='/home/tswoperator/test';candidate=('b'*40);image_sha256=('c'*64)}
+        $cfg | ConvertTo-Json | Set-Content $plan
+        @'
+function Get-TswGuestRoot { $TestDrive }
+function Get-TswGuestInventory {
+    @{ExpectedPath='test';Target=@{Name='TSW-Ubuntu';Version=2;Id=$id;Path='test'}
+      Record=@{Distro='TSW-Ubuntu';Id=$id;LinuxUser=$cfg.user;Status='verified'
+               Revision=$cfg.candidate;UbuntuSha256=$cfg.image_sha256}}
+}
+'@ | Set-Content "$dir/provision_adapters.ps1"
+        . "$module/checkpoint.ps1"
+        $binding = @{Distro='TSW-Ubuntu';LinuxUser=$cfg.user;Repository=$cfg.repository}
+        $proof = Get-TswCheckpointRecord $binding $cfg.candidate $id 'prepare'
+        Push-Location $TestDrive
+        try {
+            foreach ($case in 'started','returned','wrong-registration','wrong-revision') {
+                if ($case -eq 'returned') { $proof.Phase = 'returned' }
+                $proof.Registration = if ($case -eq 'wrong-registration') { [guid]::NewGuid().ToString('D') } else { $id }
+                if ($case -eq 'wrong-revision') { $proof.Revision = 'd'*40 }
+                $proof | ConvertTo-Json -Compress | Set-Content 'TSW-Ubuntu.prepare.json' -NoNewline
+                $facts = & "$module/fixtures.ps1" -Step observe-prepare -RunId ('a'*32) -Plan $plan
+                $facts.prepared | Should -Be ($case -eq 'returned')
+                $facts.intervention | Should -BeFalse
+            }
+        } finally { Pop-Location }
+    }
+
+    It 'rejects unapproved guest runtime setup before invoking WSL' {
+        function wsl.exe { throw 'Unexpected guest invocation' }
+        Copy-Item "$module/fixtures.ps1" $TestDrive
+        Set-Content "$TestDrive/stage_workspace.ps1" '$global:LASTEXITCODE = 0'
+        $plan = Join-Path $TestDrive 'guest.json'
+        Push-Location $TestDrive
+        try {
+            $null = New-Item -ItemType Directory -Force -Path 'modules/tsw_windows_wsl'
+            Copy-Item "$TestDrive/stage_workspace.ps1" 'modules/tsw_windows_wsl'
+            foreach ($value in @('true', $false, 1)) {
+                @{user='tswoperator';repository='/home/tswoperator/test';track='platform'
+                  install_access_runtime=$value} | ConvertTo-Json | Set-Content -LiteralPath $plan
+                { & "$TestDrive/fixtures.ps1" -Step stage-and-bind -RunId ('e' * 32) -Plan $plan } |
+                    Should -Throw '*Missing platform access runtime approval*'
+            }
+        } finally { Pop-Location }
+    }
+
     It 'parses the complete acceptance bridge without executing it' {
         foreach ($script in 'lab.ps1','fixtures.ps1','site.ps1','resume_acceptance.ps1','acceptance_preflight.ps1','acceptance_update.ps1') {
             $tokens = $null
@@ -14,6 +75,28 @@ Describe 'WSL-12 technical gate without a live runner' {
                 (Join-Path $module $script), [ref]$tokens, [ref]$errors)
             @($errors).Count | Should -Be 0
         }
+    }
+
+    It 'checks the original exclusive socket through refusal and releases it afterwards' {
+        $held = [Collections.Generic.List[object]]::new()
+        function pwsh.exe { '{"Checks":[{"Check":"Ingress","Status":"warning"}]}' }
+        function python.exe {
+            $held.Add($socket.SafeHandle)
+            @{run=$args[6];step=$args[4];candidate='fixture';management='policy';profile='clean'
+              kind='windows-live';facts=@{refused=$true}} | ConvertTo-Json | Set-Content -LiteralPath $args[10]
+            $global:LASTEXITCODE = 0
+        }
+        # Exercise the real listener on an ephemeral port, never the host's HTTPS port.
+        (Get-Content "$module/site.ps1" -Raw).Replace('::Loopback,443)', '::Loopback,0)') |
+            Set-Content "$TestDrive/site.ps1"
+        $run = 'd' * 32
+        $null = New-Item -ItemType Directory -Path (Join-Path $TestDrive $run)
+        $plan = Join-Path $TestDrive 'profile.json'
+        @{candidate='fixture';management='policy';profile='clean'} | ConvertTo-Json | Set-Content $plan
+        $reply = & "$TestDrive/site.ps1" -Step act-conflict -RunId $run -Plan $plan
+        $reply.ok | Should -BeTrue
+        $held.Count | Should -Be 1
+        $held[0].IsClosed | Should -BeTrue
     }
 
     It 'keeps noisy child output out of action and observation records' {

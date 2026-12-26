@@ -1,4 +1,4 @@
-"""Prepare post-deployment service access for one dedicated WSL2 NAT distribution."""
+"""Prepare post-deployment service access for one dedicated WSL2 distribution."""
 import argparse
 import json
 import os
@@ -12,7 +12,7 @@ import time
 HERE = Path(__file__).resolve().parent
 if __package__:
     from . import workspace
-    from .access import authority, binding, https, nodes, require
+    from .access import authority, binding, install_units, nodes, require
 else:
     sys.path.insert(0, str(HERE))
     import workspace
@@ -20,7 +20,7 @@ else:
 
     if Path(sys.executable) != PYTHON or not sys.flags.isolated or not sys.dont_write_bytecode:
         sys.exit("Use the protected access_runtime.py launcher")
-    from access import authority, binding, https, nodes, require
+    from access import authority, binding, install_units, nodes, require
 
     require(Path(authority.cryptography.__file__).resolve().is_relative_to(SITE)
             and authority.cryptography.__version__ == "51.0.1", "Unexpected WSL cryptography package")
@@ -53,7 +53,7 @@ def pinned(cp, rows):
     require(cp["schema_version"] == 1 and cp["stage"] == "completed" and cp["pending_action"] is None,
             "Incomplete profile checkpoint. Resolve lifecycle state first")
     require(set(ids) == nodes.NAMES and len(set(ids.values())) == 3 and all(ids.values())
-            and https.PORT not in intent["catalog_ports"] and 443 in intent["catalog_ports"],
+            and 54443 not in intent["catalog_ports"] and 443 in intent["catalog_ports"],
             "Unexpected node identities or catalog ports")
     require(all(row["status"] == "Running" for row in rows), "Require running nodes on first setup")
     pins = nodes.identities(rows)
@@ -94,11 +94,11 @@ def run(args):
     tls = args.tls_root or workspace.tls_root()
     if args.apply:
         workspace.check_tls(tls)
-    guest, gateway = https.addresses()
+    install_units.check_transport()
     if args.export:
         check_guest_dns()
         bundle = export_when_ready(tls, args.ca_sha256)
-        print(json.dumps(dict(bundle, guest=guest, gateway=gateway, distro=args.distro)))
+        print(json.dumps(dict(bundle, distro=args.distro)))
         return
     checkpoint = Path(".tiny-swarm-world/installation/profile-operation.json")
     require(not checkpoint.is_symlink() and checkpoint.resolve() == Path.cwd() / checkpoint
@@ -109,7 +109,7 @@ def run(args):
     original_checkout(cp)
     pins = pinned(cp, nodes.inventory())
     ca, leaf = authority.certificates(tls, args.ca_sha256)
-    print(f"Guest {guest}, gateway {gateway}, leaf {authority.digest(leaf)}", flush=True)
+    print(f"Guest {args.distro}, loopback HTTPS leaf {authority.digest(leaf)}", flush=True)
     if os.path.lexists(tls / "revocation"):
         authority.public_bundle(tls, args.ca_sha256)
     elif not args.apply:
@@ -132,7 +132,7 @@ def main():
     parser.add_argument("--ca-sha256", default="")
     parser.add_argument("--tls-root", type=Path)
     modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--apply", action="store_true", help="Install or reuse the verified test guest units")
+    modes.add_argument("--apply", action="store_true", help="Install or reuse the verified test guest node unit")
     modes.add_argument("--export", action="store_true", help="Read verified public certificate and CRL for Windows")
     parser.add_argument("--initialize-crl", action="store_true",
                         help="I attest exclusive test CA custody and no prior CRLs or revocations")

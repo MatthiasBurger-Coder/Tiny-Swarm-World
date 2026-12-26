@@ -2,11 +2,10 @@
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
-import yaml
-
-from tiny_swarm_world.infrastructure.adapters.host.selected_port_registry import SelectedPortRegistryRunner
+from tiny_swarm_world.infrastructure.adapters.preflight.stdio_bridge import PLATFORM_PORTS
+from tiny_swarm_world.infrastructure.adapters.repositories.port_registry_yaml_repository import PortRegistryYamlRepository
 from tiny_swarm_world.infrastructure.adapters.repositories.compose_file_repository_yaml import ComposeFileRepositoryYaml
 from tiny_swarm_world.infrastructure.composition_runtime import _with_infisical_post_apply_steps, _deployment_stack_environment
 
@@ -14,31 +13,11 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class SelectiveFollowupTests(TestCase):
-    def test_wsl_bridge_receives_only_selected_ports_and_original_is_unchanged(self):
-        original = ROOT / "modules/tsw_core/infra/config/ports.yaml"
-        before = original.read_bytes()
-        seen = []
-
-        def run(action, **kwargs):
-            path = kwargs["port_registry_path"]
-            seen.append(path)
-            content = path.read_text()
-            # Existing PowerShell protocol exits the ports block at a non-indented line.
-            port_lines = content.split("ports:\n", 1)[1].splitlines()
-            self.assertTrue(port_lines[0].startswith("  - id:"))
-            payload = yaml.safe_load(content)
-            self.assertEqual({item["id"] for item in payload["ports"]}, {"portainer-http"})
-            self.assertEqual(action, "verify")
-            return SimpleNamespace(return_code=0)
-
-        delegate = Mock()
-        delegate.run.side_effect = run
-        runner = SelectedPortRegistryRunner(delegate, ("portainer-http",))
-        result = runner.run("verify", script_path=Path("bridge"), config_path=Path("config"),
-                            port_registry_path=original, timeout_seconds=5)
-        self.assertEqual(result.return_code, 0)
-        self.assertEqual(original.read_bytes(), before)
-        self.assertTrue(all(not path.exists() for path in seen))
+    def test_stdio_port_allowlist_matches_platform_tcp_registry(self):
+        registry = PortRegistryYamlRepository(ROOT / "modules/tsw_core/infra/config/ports.yaml").load()
+        ports = {entry.external_port for entry in registry.mappings
+                 if entry.external_port is not None and entry.protocol == "tcp"}
+        self.assertEqual(tuple(sorted(ports)), PLATFORM_PORTS)
 
     def test_infisical_synchronizes_before_jenkins_without_dashboard(self):
         infisical = SimpleNamespace(service_stack=SimpleNamespace(stack_name="infisical"))

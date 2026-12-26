@@ -20,7 +20,7 @@ def render_script(bridges: tuple[Bridge, ...], firewall: dict[str, Any]) -> byte
     lines.append(render_guard(
         bridges, firewall["ufw"], absent=firewall["status"].startswith("Status: absent"),
         ports=firewall.get("ports", ()), owners=firewall.get("managed_bridge_owners"),
-        is_wsl=firewall.get("is_wsl", False), compatibility=firewall.get("compatibility", False),
+        compatibility=firewall.get("compatibility", False),
     ))
     # No NAT, policies, flushes or broad accepts. Recheck collisions/owner in fresh
     # preparation before installing this immutable, explicitly scoped asset.

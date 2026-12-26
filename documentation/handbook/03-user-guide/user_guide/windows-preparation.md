@@ -52,7 +52,7 @@ $digest = Read-Host 'Publisher-verified lowercase SHA-256'
 .\setup_wsl.ps1 -Provision -ApproveProvision -UbuntuImage $image -UbuntuSha256 $digest
 ```
 
-Keep the guest running. [Stage the Linux checkout](../../04-operations/manuals/wsl2-service-access.md#stage-the-linux-workspace) on Linux storage at the same reviewed revision as Windows. [Prepare the binding](../../04-operations/manuals/wsl2-service-access.md#2-prepare) for this target. The binding connects the Linux checks to the reviewed Windows bridge and its specific listeners. Do not copy another machine's binding.
+Keep the guest running. [Stage the Linux checkout](../../04-operations/manuals/wsl2-service-access.md#stage-the-linux-workspace) on Linux storage at the same reviewed revision as Windows. [Prepare Node.js and the binding](../../04-operations/manuals/wsl2-service-access.md#2-prepare) for this target. The owner session launches the HTTP/2 bridge over WSL standard streams. Reserve all 24 loopback ports for this process. Do not copy another machine's binding.
 
 ## 3. Select the target and run one stage at a time
 

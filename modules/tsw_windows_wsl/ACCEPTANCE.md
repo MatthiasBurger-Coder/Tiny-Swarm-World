@@ -3,8 +3,11 @@
 This opt-in runner changes an isolated lab and signs out and reboots the current user.
 Never run it on a workstation or a privileged runner processing untrusted changes.
 Use the reviewed #580 guide, a clean Git checkout, Python 3.12+, PowerShell 7.3+,
-Playwright with Chromium, curl, the approved Ubuntu image and two independent
-Windows 11 lab profiles. Keep secrets in the operator's protected environment.
+Playwright with Chromium, curl and the approved Ubuntu image. One designated
+Windows 11 host can exercise both starting states sequentially. For `clean`
+there are no unrelated distributions. For `existing` keep an unrelated test
+distribution with an exported data marker. Never delete unrelated distributions
+to obtain a clean state. Keep secrets in the operator's protected environment.
 Install no credentials in tasks or command lines.
 
 ## Lab contract
@@ -16,9 +19,9 @@ Windows credentials, invent release pairs or select a destructive fault target.
 
 Plan fields (JSON):
 
-- Use a unique campaign ID of 32 lowercase hexadecimal characters across
-  six separately approved plans and run directories. Set `track` to
-  `platform`, `upgrade` or `recover_upgrade` once for each profile.
+- Use one campaign ID of 32 lowercase hexadecimal characters across four
+  approved plans and run directories. Run `platform` once per starting state.
+  Run `upgrade` and `recover_upgrade` once each on `existing`.
   Keep platform checks from preview through cleanup on one deployment.
   Each upgrade track has its own running, independently provisioned source
   installation and its own before and after checks. No task changes or
@@ -28,8 +31,12 @@ Plan fields (JSON):
   environment variable names. Never place the credentials in a plan.
 - profile is clean or existing. host is the SHA-256 of the UTF-8 MachineGuid
   with no trailing newline. candidate, management, source and guide are full
-  lowercase Git SHAs. The first three must be distinct. Both profiles must
-  use the same four revisions. Earlier reports without management cannot qualify.
+  lowercase Git SHAs. The first three must be distinct. Keep candidate,
+  source and guide fixed across the campaign. Pin management separately for
+  each run, including any resumption. After a management change, review the
+  affected scenarios and repeat those runs. Reuse an unaffected result only
+  in its original campaign with matching configuration and valid evidence.
+  Never edit an earlier report to make it match.
 - Keep the candidate checkout for the controller, provisioning, installation
   and the expected active product. Prepare a clean sibling Windows checkout
   named `tsw-management-<management SHA>` from the independently reviewed
@@ -39,7 +46,8 @@ Plan fields (JSON):
   with an existing parent. During each upgrade baseline the controller stages that
   revision, installs hash-locked dependencies in its own virtual environment,
   prepares its own binding and verifies the checkout. Existing state blocks
-  preparation. Only updates use these management checkouts.
+  preparation. The isolated platform controller below uses the Windows
+  management checkout without staging management in the guest.
   Each management handoff checks the approved plan, reservation, host,
   registration and pending run. Each phase is claimed once. After a failed
   handoff preserve the run and review the evidence before resetting the lab.
@@ -58,6 +66,27 @@ Plan fields (JSON):
 - apis lists protected stable data markers with name, path, header, env and sha256.
   The unauthenticated GET must return 401 or 403. The authenticated body must
   match the approved digest. Supply the entire header value via the named variable.
+
+### Fresh Portainer installation
+
+For a platform run with the internal Portainer test account, set
+`portainer_auth` to `internal-test` and `candidate_directory` to the clean
+product checkout's sibling directory name relative to the management parent.
+Use one Portainer login and one protected Portainer API with the Authorization
+header. Keep the existing site and API definitions for campaign comparison.
+Approve the new management SHA, site hash and plan bytes. Start
+`modules/tsw_windows_wsl/resume_acceptance.ps1` from the pinned management
+checkout, including for continuation. Do not run a pre-reset login script.
+The same Windows user needs Python and Playwright available after sign-in.
+
+The controller verifies both clean checkouts and runs product setup and
+session commands from the candidate. The management controller and scenario
+runner share the same reservation. Each process resolves the internal test
+account locally. Startup needs no running Portainer. After browser readiness
+and anonymous denial, each observation signs in over verified loopback HTTPS
+and sends the returned bearer token directly to the protected GET. The token
+never enters the plan, process environment or report. Omitting the mode
+retains the original candidate controller and mandatory credential variables.
 
 ## Packaged suite and technical checks (#577)
 
@@ -83,6 +112,22 @@ additional fields in the approved plan.
   a nonempty list of absolute paths to stable Windows test files. Include an
   unrelated distribution's exported data marker for the existing profile.
   settings_files lists any additional configuration files to compare.
+- For a fresh Noble guest without the access runtime, explicitly approve
+  `install_access_runtime: true` in the platform plan and refresh `hooks_sha256`.
+  After staging the checkout, the fixture verifies the receipt and pinned
+  Windows installer. The guest owner downloads the four locked wheels.
+  The root installer verifies their hashes before offline installation.
+  Binding preview and application run as the guest owner. Omit the field for
+  a guest with a prepared runtime. This step does not authorize Incus changes.
+- When a fresh guest needs additional approved prerequisites, set
+  `guest_prerequisites` to `operator` in the platform plan. After binding,
+  the controller keeps its reservation while the WSL agent checks the new
+  registration and follows the service-access guide for the guest packages,
+  Incus, container image, bridge and private configuration. Record the steps
+  separately. Enter `ready` only after a successful Linux preview. Cancel on
+  any failure. The controller still executes preview and preparation. Its
+  passive observer compares the complete returned preparation checkpoint
+  with the verified registration, user, checkout and candidate.
 - fault_service is an explicitly selected disposable Swarm service with one
   running manager-local container. The test stops only that container.
   Swarm must restore availability without manual intervention.
@@ -102,7 +147,7 @@ additional fields in the approved plan.
   Retain the clean source checkout,
   creation journal, manifest and binding. Follow the
   [linked recovery procedure](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md)
-  with the separate approved session helper, protected inventory and explicit
+  with the separate approved session helper, live stdio proof and explicit
   service approval. Keep the task running. Do not copy a deployment or
   reuse the platform guest.
 - Prepare a private draft outside Git with the intended plan fields and only
@@ -178,7 +223,36 @@ supplies observations. A blocked or failed child cannot supply a pass.
 The bridge holds loopback port 443, checks the preflight warning and bridge
 conflict, then releases the listener in a finally block. The interruption
 scenario waits for a new started checkpoint before stopping only the selected
-guest. Logon and reboot observation cannot re-run setup. Record any manual
+guest. This checkpoint proves the Windows handoff. Linux may still have no
+creation intent.
+
+For the isolated platform controller, approve `resume_pre_intent: true`
+along with `guest_prerequisites: operator`, the internal Portainer profile
+and the new management revision.
+The single claimed session action verifies the registration, returned
+preparation checkpoint and started installation checkpoint. It reads the
+candidate's Linux creation decision under the installation lease.
+
+- If absent, run `-PrepareLinux` interactively to review pending changes
+  such as the managed hosts block after a WSL restart. Confirm continued
+  absence, run `-PreviewLinux`, check for absence again, then run
+  `-Install` once with its interactive approvals. Require a returned
+  Windows checkpoint and a committed Linux decision.
+- If already committed, skip installation. In both paths run `-Resume`
+  and verify commitment and the returned handoff before session enrollment.
+- Stop on pending work, failed checks or changed identity. Never infer
+  absence from an exit code or run `-Repair` automatically. With the option
+  omitted the original `-Resume` path remains in effect.
+
+A failed session action closes that run. Preserve its report and record
+any later manual repair separately. For a replacement platform run, use
+a fresh approved plan and directory, then repeat from the owned reset.
+When the candidate changes, start a new campaign and keep its reports
+separate from the previous candidate's results.
+
+Keep the run's `resume-*` decision and exit-code files. Distinguish an
+explicit installation after early interruption from recovery of pending
+Linux work. Logon and reboot observation cannot re-run setup. Record any manual
 intervention by placing a manual-intervention marker in the run directory.
 Step results are claimed before execution and only boolean observations are
 retained. A missing, stale or already claimed result cannot be replayed.
@@ -192,6 +266,39 @@ automatic recovery. Review any failure through RCA and Three Amigos before retes
 
 Follow the project-wide [disposable test system policy](../../documentation/handbook/05-development/process/verification-state-policy.md#disposable-test-systems)
 for restarts, service maintenance and fresh deployments.
+
+## Runner trust and evidence
+
+Install the `cryptography` package with Ed25519 support in the Python
+environments used by the Windows controller, scenario suite and offline
+auditor. Provision an Ed25519 key pair through the operator's trusted key
+management process before the first reservation. Use the same signer across
+the campaign. The controller checks the key pair before reserving the host.
+
+Under `~/.config/tiny-swarm-world/` use these files in raw binary format.
+
+- `acceptance.key` is the 32-byte private seed on the runner only. Restrict
+  read access to the trusted runner identity. Keep it outside plans, checkouts,
+  task arguments, reports and exported evidence.
+- `acceptance.pub` is the matching 32-byte public key. Pin it independently
+  on the runner and auditor and protect it from replacement. Never obtain a
+  trust anchor from a report or its author-supplied bundle.
+
+The trusted controller signs the entire state at every checkpoint, including
+the run, approval, campaign, revisions, configuration, observations and verdict.
+Each scenario records its run ID and UTC interval. Its artifact points to
+`observations/<sha256>.json` beside the report. The controller creates each
+observation once and refuses conflicting bytes. The file reader checks the
+exact observation bytes against the signed content. Preserve the directory
+with its report. An in-memory audit verifies the embedded observations only.
+
+A valid prefix is incomplete. Only the controller and scenario dispatcher
+may use an authenticated pending checkpoint. A pending action cannot qualify.
+Unsigned historical reports remain historical evidence. Start a new campaign
+for signed qualification. Do not sign an imported report retroactively.
+The signature authenticates the runner's statement. It cannot detect a
+compromised runner or private key. The operator must select the intended
+campaign and retain its trusted public key.
 
 ## Execution
 
@@ -209,17 +316,25 @@ stops execution. On an abandoned run, use the same command with -Remove to
 unregister the task.
 Never delete a checkpoint to force a retry. Preserve the first result.
 
-Each plan produces .report.json and .report.md. Exit 3 means awaiting sign-in,
+Each plan produces .report.json and .report.md. The signed JSON is authoritative.
+Both files are staged before publication. If the final JSON replacement fails,
+the controller attempts to restore the prior Markdown. A process or machine
+crash between replacements can leave a stale view. Audit the signed JSON with
+its observations and disregard inconsistent Markdown.
+Exit 3 means awaiting sign-in,
 2 means blocked, 1 means unsuccessful and 0 means the requested check passed.
-Audit all six reports independently from the reviewed checkout. A single
+Audit the four reports independently from the reviewed checkout. A single
 successful report covers only its own track. Older reports without track
 and campaign cannot qualify.
 
 ~~~powershell
-python.exe -B -m modules.tsw_windows_wsl.acceptance --audit $cleanPlatform $cleanUpgrade $cleanRecovery $existingPlatform $existingUpgrade $existingRecovery
+python.exe -B -m modules.tsw_windows_wsl.acceptance --audit $cleanPlatform $existingPlatform $existingUpgrade $existingRecovery
 ~~~
 
-Audit trusted evidence only. JSON files are not signed attestations.
+The auditor also accepts a complete six-report campaign with both additional
+clean upgrade tracks. It rejects duplicates and partial sets of five.
+Missing or altered observations, an unknown signer or an invalid signature
+prevent qualification.
 No live result is required for #577.
 
 ## Boundary with #597

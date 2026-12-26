@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import json
 import os
 import re
 import socket
 import ssl
 from http.client import HTTPSConnection
 
-from .acceptance_windows import GUEST, read
+from .acceptance_windows import GUEST, read, site_login
 
 
 def docker(user, *args):
@@ -71,15 +72,41 @@ def cluster(config):
             "networks": attached and total > 0}
 
 
-def request(probe, auth):
+def api_connection(probe):
     host = probe["name"]
     if not re.fullmatch("[a-z0-9-]+", host) or not probe["path"].startswith("/"):
         raise ValueError("invalid API target")
     if {r[4][0] for r in socket.getaddrinfo(host + ".tsw.local", 443)} != {"127.0.0.1"}:
         raise ValueError("unexpected API route")
-    client = HTTPSConnection(host + ".tsw.local", timeout=15, context=ssl.create_default_context())
+    return HTTPSConnection(host + ".tsw.local", timeout=15, context=ssl.create_default_context())
+
+
+def portainer_token(config, probe):
+    if probe["name"] != "portainer" or probe["header"].lower() != "authorization":
+        raise ValueError("unexpected test API")
+    username, password = site_login(config, config["sites"][0])
+    client = api_connection(probe)
     try:
-        headers = {probe["header"]: os.environ[probe["env"]]} if auth else {}
+        body = json.dumps({"Username": username, "Password": password})
+        client.request("POST", "/api/auth", body, {"Content-Type": "application/json"})
+        response = client.getresponse()
+        if response.status != 200:
+            raise ValueError("Portainer login refused")
+        data = response.read(65537)
+        if len(data) > 65536:
+            raise ValueError("oversized login response")
+        token = json.loads(data)["jwt"]
+        if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", token):
+            raise ValueError("invalid login response")
+        return "Bearer " + token
+    finally:
+        client.close()
+
+
+def request(probe, auth, *, token=None):
+    client = api_connection(probe)
+    try:
+        headers = {probe["header"]: token if token is not None else os.environ[probe["env"]]} if auth else {}
         client.request("GET", probe["path"], headers=headers)
         response = client.getresponse()
         return response.status, response.read(1048577)
@@ -91,7 +118,10 @@ def api_data(config):
     for probe in config["apis"]:
         if request(probe, False)[0] not in (401, 403):
             return False
-        code, data = request(probe, True)
+        if "portainer_auth" in config:
+            code, data = request(probe, True, token=portainer_token(config, probe))
+        else:
+            code, data = request(probe, True)
         if code != 200 or len(data) > 1048576 or hashlib.sha256(data).hexdigest() != probe["sha256"]:
             return False
     return bool(config["apis"])
