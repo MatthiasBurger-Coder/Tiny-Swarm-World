@@ -22,6 +22,19 @@ function Test-TswStdioBridge([string]$Distro, [string]$Revision, [string]$Regist
     } catch { return $false }
 }
 
+function Wait-TswStdioBridge($Child, $Distro, $Revision, $Registration, $Clock) {
+    # Cold WSL startup shares the budget with listener and owner verification.
+    while (($remaining = 60000 - $Clock.ElapsedMilliseconds) -gt 0) {
+        if ($Child.WaitForExit([int][Math]::Min(500L, [long]$remaining))) {
+            throw "Bridge exited ($($Child.ExitCode)). Check Node, guest checkout and loopback ports."
+        }
+        if ($Clock.ElapsedMilliseconds -ge 60000) { break }
+        if ((Test-TswStdioBridge $Distro $Revision $Registration) -and
+            $Clock.ElapsedMilliseconds -lt 60000 -and !$Child.HasExited) { return }
+    }
+    throw 'Bridge ownership or loopback listeners unverified within 60 seconds'
+}
+
 function Start-TswStdioBridge($Plan, [string]$Revision) {
     $registration = Get-TswRegistrationId $Plan.Distro
     if ($Plan.ContainsKey('Registration') -and $Plan.Registration -cne $registration) { throw 'WSL registration changed' }
@@ -54,11 +67,7 @@ exec "$node" modules/tsw_windows_wsl/stdio_bridge.mjs --platform "$1" "$4" "$5"
     }
     $child = [Diagnostics.Process]::Start($start)
     try {
-        foreach ($attempt in 1..15) {
-            if ($child.WaitForExit(500)) { throw "Bridge exited ($($child.ExitCode)). Check Node, guest checkout and loopback ports." }
-            if (Test-TswStdioBridge $Plan.Distro $Revision $registration) { return }
-        }
-        throw 'Bridge ownership or loopback listeners unverified'
+        Wait-TswStdioBridge $child $Plan.Distro $Revision $registration ([Diagnostics.Stopwatch]::StartNew())
     } catch {
         if (!$child.HasExited) { $child.Kill($true) }
         throw

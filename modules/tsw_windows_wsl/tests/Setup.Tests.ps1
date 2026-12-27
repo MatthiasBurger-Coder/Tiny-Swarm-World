@@ -13,6 +13,26 @@ BeforeAll {
 }
 
 Describe 'WSL adapter boundaries' {
+    It 'allows a cold bridge to become verified after the original fifteen polls' {
+        $child = [pscustomobject]@{ ElapsedMilliseconds=0; HasExited=$false }
+        $child | Add-Member ScriptMethod WaitForExit { param($ms) $this.ElapsedMilliseconds += $ms; return $false }
+        Mock Test-TswStdioBridge { $child.ElapsedMilliseconds -ge 14000 }
+        Wait-TswStdioBridge $child 'TSW-Ubuntu' ('a' * 40) 'registration' $child
+        $child.ElapsedMilliseconds | Should -Be 14000
+        Should -Invoke Test-TswStdioBridge -Exactly -Times 28
+    }
+
+    It 'rejects a late proof and stops immediately on bridge exit' {
+        $child = [pscustomobject]@{ ElapsedMilliseconds=59400; HasExited=$false; ExitCode=2 }
+        $child | Add-Member ScriptMethod WaitForExit { param($ms) $this.ElapsedMilliseconds += $ms; return $this.HasExited }
+        Mock Test-TswStdioBridge { $child.ElapsedMilliseconds += 200; return $true }
+        { Wait-TswStdioBridge $child 'TSW-Ubuntu' 'rev' 'registration' $child } | Should -Throw '*60 seconds*'
+        $child.ElapsedMilliseconds = 0
+        $child.HasExited = $true
+        { Wait-TswStdioBridge $child 'TSW-Ubuntu' 'rev' 'registration' $child } | Should -Throw '*exited (2)*'
+        Should -Invoke Test-TswStdioBridge -Exactly -Times 1
+    }
+
     It 'forwards only configured non-secret inputs into the WSL child' {
         $config = Get-Content -Raw "$PSScriptRoot/../wsl.config.json" | ConvertFrom-Json -AsHashtable
         $start = [Diagnostics.ProcessStartInfo]::new()

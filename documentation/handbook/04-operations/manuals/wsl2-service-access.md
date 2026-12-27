@@ -284,6 +284,10 @@ Install a reviewed Node runtime in the guest at `~/.local/bin/node` or
 `/usr/bin/node`. Check that `node.exe` and `wslpath` are on the guest PATH.
 The isolated test used Linux Node 22.22.1 and Windows Node 26.15.1.
 
+Windows allows 60 seconds for cold WSL startup and verification of all 24
+loopback listeners, their owner, registration and revision. A late proof
+is rejected. A child process exit stops the wait immediately.
+
 **Previous service installations.** From the original reviewed release,
 remove only the verified TSW inventory task and use the owning bridge's
 uninstall action. Verify release of all owned ports. Retire the matching
