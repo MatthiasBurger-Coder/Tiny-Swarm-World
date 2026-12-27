@@ -332,6 +332,12 @@ def build_portainer_upgrade_journal(lifecycle: Any) -> Any:
     return build(lifecycle)
 
 
+def confirmed_rc11_runtime() -> Any:
+    from .composition_rc11_lab import confirmed_runtime
+
+    return confirmed_runtime()
+
+
 def build_product_upgrade(*, adoption_file=None) -> Any:
     from .composition_product import build_product_upgrade as build
 

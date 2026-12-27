@@ -52,6 +52,13 @@ def stdio_identity(root: Path, ports: tuple[int, ...]) -> tuple[str, int] | None
             root = Path.cwd()
         windows_bridge_binding(root)
         path = root / SOCKET_PATH
+        if os.environ.get("TSW_WSL_SESSION_PEER") == "1":
+            if root != Path.cwd() or not os.environ.get("TSW_WSL_REGISTRATION"):
+                return None
+            path = root.with_name(root.name + "-session") / SOCKET_PATH
+            state = path.parent.stat()
+            if path.resolve(strict=True) != path or state.st_uid != os.getuid() or state.st_mode & 0o077:
+                return None
         info = path.lstat()
         if (not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077
                 or not set(ports).issubset(PLATFORM_PORTS)):

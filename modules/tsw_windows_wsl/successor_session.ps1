@@ -11,19 +11,22 @@ function Assert-TswPhysicalSessionDirectory([string]$Path) {
 }
 
 function Assert-TswSuccessorHelper([string]$Module) {
-    # Git blobs at 46071658a0773693b9205290183a2d02e144d55a. Never load code from this directory.
+    # Reviewed stdio management helper. Never execute scripts from the inspected path.
     $pins = @{
-        session_start = 'E66B7ECC0981E9CD2F8D00C7C261C39B19458809A50AA584A37190B6C65DCD4A'
-        checkpoint = 'B3EFCFE38F750C1E57718D6FE1FA8C35ED523A585F707BCE5980544D64902299'
-        session_registration = 'D3F307695611C0E1291C545DE452A71BF1E6E76E20B721C6A573B2BBD5B66EAC'
-        setup_plan = 'F7247E3EF76A705188368F943EF9A9804047EE6FB9266F11022CDD2B330535F6'
-        setup_adapters = '93DF94C489C718EAE6DDB9D35889DF8E6F989696B7B33EEFE2FC774B4829B348'
-        windows_session = '73263442A30D67E01913A34DC1E4ADA084D2BDB32DFA7B6B8ACBAC8E7CD33FA8'
+        'session_start.ps1' = 'A18A9AE6D04847D92CE4888E7ABCA8EE63EFBCFF4C9354B84333B3063FFF3281'
+        'checkpoint.ps1' = '0B226001DCD4CB95FCFAED2C3DADF5DAE4F38D05B2531AA94CFA9D8644047B45'
+        'session_registration.ps1' = 'A9D9B52E4A119D84CC97BB365FC4CEB322DBD25FAAFA37230449FE30419D3D96'
+        'setup_plan.ps1' = '40714E989F50BA1FC038E6025496BC7FCCF65F3003A1F2F21A63EDF1388FBC40'
+        'setup_adapters.ps1' = '3417870EB61DCC57DE063EFBF0D8490E28B914638C703B7FA1B88E778259BD65'
+        'windows_session.ps1' = '516F8FC23BA30C8F56C8F408FBC1DBD0B8871E6314977874A3928A35AE42DD16'
+        'diagnostics.ps1' = '54A059D5CA823CA44624C5FA474D5DA887F9F0F8D8B3AF28C7F7C14DACB294DE'
+        'stdio.ps1' = '25D385F7CACE1EB892DBF6A361B3FC8B818DE527821750C26F3B1575153184B5'
+        'wsl.config.json' = '6B3452238DEA214C890EE06BE59B9D8AFC33694177BC5AC07C6C5915D8D73F8D'
     }
     Assert-TswPhysicalSessionDirectory $Module
     foreach ($name in $pins.Keys) {
-        $file = [IO.FileInfo]::new([IO.Path]::Combine($Module, "$name.ps1"))
-        if (!$file.Exists -or $file.Length -gt 16384 -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint -or
+        $file = [IO.FileInfo]::new([IO.Path]::Combine($Module, $name))
+        if (!$file.Exists -or $file.Length -gt 32768 -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint -or
             !(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256 -ErrorAction Stop).Hash.Equals($pins[$name])) {
             throw 'Unexpected recovery helper'
         }
@@ -53,14 +56,20 @@ function Get-TswSuccessorLink([hashtable]$Plan, $Task, [object[]]$Entries, [stri
         throw 'Expected a separate recovery checkout in the owner profile'
     }
     Assert-TswSuccessorHelper $helper
+    $revision = Get-TswWindowsRevision
+    if ($revision -cnotmatch '^[a-f0-9]{40}\z' -or
+        (Get-TswWindowsRevision "$helper/../..") -cne $revision) {
+        throw 'Session helper must match the reviewed management revision'
+    }
 
     Assert-TswSessionRegistration $Entries $Distro
     $guest = $Entries | Where-Object { $_.PSObject.Properties['DistributionName'] -and $Distro.Equals($_.DistributionName) }
     $state = Join-Path $env:LOCALAPPDATA 'TinySwarmWorld/WSL'
     Assert-TswPhysicalSessionDirectory $state
     $link = Get-TswSessionTarget (Join-Path $state "$Distro.session-$digest.json") $Distro $digest -Linked
-    if (!$link.Revision.Equals('46071658a0773693b9205290183a2d02e144d55a') -or
+    if (!$link.Revision.Equals($revision) -or
         !$link.Registration.Equals(([guid]$guest.PSChildName).ToString('D')) -or
+        !$link.Repository.Equals($review.Repository + '-session') -or
         !$link.LinuxUser.Equals($review.LinuxUser) -or !$link.InstallationRepository.Equals($review.InstallationRepository) -or
         !$link.ContainsKey('Services')) {
         throw 'Recovery link does not match the successor plan'

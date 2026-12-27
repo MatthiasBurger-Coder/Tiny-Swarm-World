@@ -26,6 +26,7 @@ if ($null -ne $SuccessorPlan) {
     if (!$UpdateSnapshot) { throw 'Successor inspection requires a snapshot' }
     . "$PSScriptRoot/checkpoint.ps1"
     . "$PSScriptRoot/setup_plan.ps1"
+    . "$PSScriptRoot/setup_adapters.ps1"
     . "$PSScriptRoot/successor_session.ps1"
 }
 Assert-TswSessionConsent $Apply $StartNodes $ApproveRootObservations

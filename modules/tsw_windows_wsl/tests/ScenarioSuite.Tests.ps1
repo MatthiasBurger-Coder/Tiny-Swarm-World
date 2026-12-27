@@ -351,6 +351,8 @@ function New-TswBundleDirectory { New-Item -ItemType Directory -Path "$PSScriptR
         function Get-TswReviewedSuccessorPlan($Plan) { $Plan }
         function Get-TswSessionOwnerSid { 'fixture-owner' }
         function Assert-TswSuccessorHelper {}
+        function Get-TswWindowsRevision($Root) { if ($Root) { return $helperRevision }; return 'a' * 40 }
+        $helperRevision = 'a' * 40
         function Assert-TswPhysicalSessionDirectory {}
         function Assert-TswSessionRegistration {}
         function Get-TswSessionTarget { $fixtureLink }
@@ -359,8 +361,8 @@ function New-TswBundleDirectory { New-Item -ItemType Directory -Path "$PSScriptR
         $plan = @{Distro='TSW-Ubuntu';LinuxUser='tswoperator';Repository='/home/tswoperator/management'
             InstallationRepository='/home/tswoperator/one'}
         $fixtureLink = @{LinuxUser=$plan.LinuxUser;InstallationRepository=$plan.InstallationRepository
-            Repository='/home/tswoperator/helper';Registration=$id;Services=('c'*64)
-            Revision='46071658a0773693b9205290183a2d02e144d55a'}
+            Repository='/home/tswoperator/management-session';Registration=$id;Services=('c'*64)
+            Revision=('a'*40)}
         $digest = 'A'*64
         $helper = "$env:USERPROFILE\fixture\modules\tsw_windows_wsl"
         $action = @{Execute=(Join-Path $PSHOME 'pwsh.exe')
@@ -368,6 +370,12 @@ function New-TswBundleDirectory { New-Item -ItemType Directory -Path "$PSScriptR
         $task = @{State='Running';Actions=@($action);TaskName='TinySwarmWorld-Session-TSW-Ubuntu'
             Description="Tiny Swarm World WSL session v1 fixture-owner TSW-Ubuntu recovery-nodes $digest"}
         { Get-TswSuccessorLink $plan $task @($guest) 'TSW-Ubuntu' } | Should -Not -Throw
+        $helperRevision = 'b' * 40
+        { Get-TswSuccessorLink $plan $task @($guest) 'TSW-Ubuntu' } | Should -Throw '*management revision*'
+        $helperRevision = 'a' * 40
+        $fixtureLink.Revision = '46071658a0773693b9205290183a2d02e144d55a'
+        { Get-TswSuccessorLink $plan $task @($guest) 'TSW-Ubuntu' } | Should -Throw '*does not match*'
+        $fixtureLink.Revision = $helperRevision
         $plan.InstallationRepository = '/home/tswoperator/two'
         { Get-TswSuccessorLink $plan $task @($guest) 'TSW-Ubuntu' } | Should -Throw '*does not match*'
         $plan.InstallationRepository = $fixtureLink.InstallationRepository

@@ -216,6 +216,10 @@ fi
 export TSW_WSL_CHECK_ID="$6"
 exec "$python" -B -m modules.tsw_windows_wsl --check
 '@
+    if ($Action -cin 'Check','Update' -and $Target.Repository -cmatch '^/home/tswoperator/management-[a-f0-9]{8}\z') {
+        $id = ([guid](Get-TswRegistrationId $Target.Distro)).ToString('D')
+        $probe = "export TSW_WSL_REGISTRATION=$id TSW_WSL_SESSION_PEER=1`n" + $probe
+    }
     if ($Target.ContainsKey('Registration')) {
         $registration = ([guid]$Target.Registration).ToString('D')
         $probe = "export TSW_WSL_REGISTRATION=$registration`n" + $probe

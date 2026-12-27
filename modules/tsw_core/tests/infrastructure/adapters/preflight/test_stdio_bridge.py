@@ -30,6 +30,28 @@ class StdioBridgeTests(unittest.TestCase):
         self.enterContext(patch.object(bridge.secrets, "token_hex", return_value=self.proof["nonce"]))
         self.client = self.enterContext(patch.object(socket, "socket")).return_value.__enter__.return_value
 
+    def test_management_challenges_only_its_registered_session_peer(self):
+        management = self.root / "management-12345678"
+        management.mkdir()
+        peer = management.with_name(management.name + "-session")
+        peer.mkdir()
+        binding = management / ".tiny-swarm-world/wsl-host-binding"
+        binding.mkdir(parents=True)
+        binding.joinpath("host-bindings.json").write_text('{"version":1,"transport":"stdio","distro":"fixture"}')
+        self.path.parent.rename(peer / ".tiny-swarm-world")
+        path = peer / bridge.SOCKET_PATH
+        path.parent.chmod(0o700)
+        os.environ["TSW_WSL_SESSION_PEER"] = "1"
+        with patch.object(Path, "cwd", return_value=management):
+            self.client.recv.return_value = json.dumps(self.proof).encode() + b"\n"
+            self.assertTrue(bridge.stdio_ready(management, (80,)))
+            self.client.connect.assert_called_once_with(str(path))
+            path.parent.chmod(0o755)
+            self.assertFalse(bridge.stdio_ready(management, (80,)))
+            path.parent.chmod(0o700)
+            del os.environ["TSW_WSL_REGISTRATION"]
+            self.assertFalse(bridge.stdio_ready(management, (80,)))
+
     def test_receives_one_fragmented_line(self):
         data = json.dumps(self.proof).encode() + b"\n"
         self.client.recv.side_effect = [data[:5], data[5:]]

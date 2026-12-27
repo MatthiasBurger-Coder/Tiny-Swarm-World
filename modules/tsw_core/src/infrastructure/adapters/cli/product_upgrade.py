@@ -64,6 +64,11 @@ async def run_product_upgrade(args):
 async def _run_request(args, service, consent):
     if args.preview:
         return await service.preview(args.to, recovery=args.recover)
+    if args.to == "beta-1-wsl13-rc11":
+        if not consent.accepted or not args.live or args.approve_live:
+            raise ValueError("Explicit RC11 upgrade consent required")
+        with composition.confirmed_rc11_runtime():
+            return await service.run(args.to, consent=consent, recovery=args.recover)
     return await service.run(args.to, consent=consent, recovery=args.recover)
 
 
