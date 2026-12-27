@@ -26,10 +26,26 @@ def command(argv, timeout=90, interactive=False, capture_result=False, *, cwd=RO
                           stderr=None if interactive else subprocess.PIPE, timeout=timeout, check=False)
 
 
+class ProbeError(RuntimeError):
+    def __init__(self, argv, code):
+        super().__init__("probe unavailable")
+        self.code = code
+        self.operation = "other"
+        if argv[:2] == ["wsl.exe", "--list"]:
+            self.operation = "inventory"
+        elif argv[:3] == ["wsl.exe", "-d", GUEST] and argv[6:11] == [
+                "incus", "exec", "swarm-manager", "--", "docker"]:
+            self.operation = {
+                ("node", "ls"): "nodes", ("service", "ls"): "services",
+                ("service", "inspect"): "owners", ("service", "ps"): "tasks",
+                ("inspect", "--type"): "task-details",
+            }.get(tuple(argv[11:13]), "other")
+
+
 def read(argv):
     result = command(argv)
     if result.returncode:
-        raise RuntimeError("probe unavailable")
+        raise ProbeError(argv, result.returncode)
     return result.stdout.replace(b"\x00", b"").decode("utf-8").strip()
 
 

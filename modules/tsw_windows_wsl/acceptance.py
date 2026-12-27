@@ -16,7 +16,7 @@ from .acceptance_audit import (
 from .acceptance_evidence import artifact, payload, public_key, read_report, signing_key
 from .acceptance_store import save
 from .acceptance_windows import (
-    GUEST, WindowsLab, digest, identity, inventory, product_root, require_reservation, site_login,
+    GUEST, ProbeError, WindowsLab, digest, identity, inventory, product_root, require_reservation, site_login,
 )
 
 BOUNDARIES = {"logon", "reboot"}
@@ -128,6 +128,8 @@ def _diagnose_block(path, phase, error):
     if category not in ("TimeoutError", "TimeoutExpired", "ValueError", "RuntimeError",
                          "ConnectionError", "SSLError", "Blocked", "Error", "OSError"):
         category = "other"
+    if type(error) is ProbeError and type(error.code) is int:
+        category = f"probe {error.operation} {error.code}"
     try:
         with path.with_suffix(".diagnostic").open("x", encoding="ascii") as output:
             output.write(f"{phase} {category} {location}\n")

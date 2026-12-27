@@ -397,6 +397,14 @@ class AcceptanceTests(unittest.TestCase):
         self.assertRegex(self.path.with_suffix(".diagnostic").read_text(),
                          r"^observation TimeoutError acceptance_probes [0-9]+\n$")
 
+    def test_failed_probe_retains_operation_and_exit_only(self):
+        self.lab.observe.side_effect = lambda *_: cluster({"user": "private"})
+        with patch("modules.tsw_windows_wsl.acceptance_windows.command",
+                   return_value=Mock(returncode=255, stderr=b"private")):
+            self.assertEqual(self.step(), 2)
+        self.assertRegex(self.path.with_suffix(".diagnostic").read_text(),
+                         r"^observation probe nodes 255 acceptance_windows [0-9]+\n$")
+
     def test_reboot_needs_new_session_same_host_and_different_boot(self):
         pending = dict(scenario="reboot", before=self.current)
         for changes in (dict(session="B"), dict(boot="2"), dict(host="other", boot="2", session="B")):
@@ -404,8 +412,9 @@ class AcceptanceTests(unittest.TestCase):
 
     @patch("modules.tsw_windows_wsl.acceptance_probes.docker")
     def test_running_task_without_network_fails(self, docker):
-        docker.side_effect = ["Ready Active\n" * 3, "web 1/1", "task",
-                              '[{"Status":{"State":"running"},"NetworksAttachments":[]}]']
+        docker.side_effect = ["Ready Active\n" * 3, "web 1/1", "a"*25 + " web", "b"*25,
+                              json.dumps([dict(ID="b"*25, ServiceID="a"*25, Status=dict(State="running"),
+                                               NetworksAttachments=[])])]
         result = cluster(dict(user="test", replicas=1, services=["web"]))
         self.assertTrue(result["nodes"])
         self.assertTrue(result["replicas"])
@@ -416,13 +425,25 @@ class AcceptanceTests(unittest.TestCase):
         counts = [3] + [1] * 17
         rows = [f"{service} {n}/{n}" for service, n in zip(services, counts)]
         responses = ["Ready Active\n" * 3, "\n".join([*rows, f"{name} {ratio}"])]
-        for n in counts:
-            responses.extend(["\n".join(map(str, range(n))),
-                              json.dumps([{"Status": {"State": "running"},
-                                           "NetworksAttachments": [{}]}] * n)])
+        running = [dict(ID=f"{i:023d}{slot:02d}", ServiceID=f"{i:025d}",
+                        Status=dict(State="running"), NetworksAttachments=[{}])
+                   for i, n in enumerate(counts) for slot in range(n)]
         responses.extend(["\n".join(t["ID"] for t in tasks), json.dumps(tasks)])
-        with patch("modules.tsw_windows_wsl.acceptance_probes.docker", side_effect=responses):
-            return cluster(dict(user="test", replicas=20, services=[*services, name]))
+        responses.append("\n".join(f"{i:025d} {n}" for i, n in enumerate(services)))
+        responses.extend(["\n".join(t["ID"] for t in running), json.dumps(running)])
+        with patch("modules.tsw_windows_wsl.acceptance_probes.docker", side_effect=responses) as probe:
+            facts = cluster(dict(user="test", replicas=20, services=[*services, name]))
+            self.assertEqual(probe.call_count, 7)
+            return facts
+
+    def test_batch_checks_each_task_identity_and_service_count(self):
+        service, task = "a"*25, "b"*25
+        for bad_id, owner in (("c"*25, service), (task, "d"*25)):
+            responses = ["Ready Active\n"*3, "web 1/1", service + " web", task,
+                         json.dumps([dict(ID=bad_id, ServiceID=owner)])]
+            with patch("modules.tsw_windows_wsl.acceptance_probes.docker", side_effect=responses):
+                with self.assertRaisesRegex(ValueError, "ownership"):
+                    cluster(dict(user="test", replicas=1, services=["web"]))
 
     def test_ac08_completed_bootstrap_with_18_running_services(self):
         success = dict(ID="b", Slot=1, DesiredState="shutdown", CreatedAt="2026-01-01T00:00:00.1Z",
