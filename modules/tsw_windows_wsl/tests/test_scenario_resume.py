@@ -51,12 +51,23 @@ class ResumeTests(unittest.TestCase):
 
     def test_waits_for_current_task_after_stale_service_success(self):
         self.lab.put("service-pin", "A"*64)
+        self.lab.plan.with_suffix(".report.json").write_text('{"pending":{"started":"2026-01-01T00:00:00Z"}}')
         status = "Session task status: Running\nLast session check reported services-verified."
-        with patch.object(windows, "read", side_effect=[status, "", status, "current"]) as reader, \
+        with patch.object(windows, "read", side_effect=[status, "", status, "services-verified"]) as reader, \
                 patch.object(windows.time, "sleep") as pause:
             self.lab.await_session()
         pause.assert_called_once_with(5)
         self.assertIn("LastRunTime", reader.call_args.args[0][-1])
+
+    def test_terminal_failure_does_not_spend_the_readiness_deadline(self):
+        self.lab.put("service-pin", "A"*64)
+        self.lab.plan.with_suffix(".report.json").write_text('{"pending":{"started":"2026-01-01T00:00:00Z"}}')
+        for result in ("nodes-failed", "services-failed"):
+            status = f"Session task status: Running\nLast session check reported {result}."
+            with patch.object(windows, "read", side_effect=[status, result]), patch.object(windows.time, "sleep") as pause:
+                with self.assertRaisesRegex(RuntimeError, result):
+                    self.lab.await_session()
+                pause.assert_not_called()
 
     def write(self, stage, phase, **changes):
         row = dict(Version=1, Distro="TSW-Ubuntu", Registration="registration", LinuxUser="tswoperator",

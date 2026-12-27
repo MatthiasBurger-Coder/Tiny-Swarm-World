@@ -459,6 +459,13 @@ It stops only the verified container once per owner logon and service.
 Swarm must supply a new task and container with a verified attachment.
 Neither HTTP errors nor slow startup authorize a stop.
 
+On cold start the current checkout waits up to 360 seconds for the enrolled
+systemd node unit. It checks the committed installation and running topology
+after the unit completes. The initial session before unit enrollment must
+already have running nodes. This path never issues a second Incus start.
+The owner task records `nodes-failed` or `services-failed` on a terminal
+failure. Pending and historical results cannot establish recovery.
+
 **Optional service recovery for the linked installation.** This requires
 the protected Windows inventory above and the four existing single-replica
 manager services Portainer, Service Access dashboard, Swagger Editor and

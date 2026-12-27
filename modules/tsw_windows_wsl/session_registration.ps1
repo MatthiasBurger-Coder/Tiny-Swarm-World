@@ -41,7 +41,7 @@ function Assert-TswSessionConsent([bool]$Apply, [bool]$StartNodes, [bool]$Approv
     }
 }
 
-function Set-TswSessionResult($Path, $Digest, [ValidateSet('preflight-unverified','nodes-unverified','nodes-verified','services-unverified','services-verified')]$Result) {
+function Set-TswSessionResult($Path, $Digest, [ValidateSet('preflight-unverified','nodes-unverified','nodes-verified','nodes-failed','services-unverified','services-verified','services-failed')]$Result) {
     $time = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
     Write-TswCheckpoint $Path "$Digest $time $Result" $true
 }
@@ -52,7 +52,7 @@ function Get-TswSessionResult($Path, $Digest, [switch]$Services) {
     try {
         $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
         if ($item.Length -gt 160 -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $unknown }
-        $allowed = if ($Services) { 'services-unverified|services-verified' } else { 'preflight-unverified|nodes-unverified|nodes-verified' }
+        $allowed = if ($Services) { 'services-unverified|services-verified|services-failed' } else { 'preflight-unverified|nodes-unverified|nodes-verified|nodes-failed' }
         $pattern = '^' + [regex]::Escape($Digest) + ' ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z) (' + $allowed + ')\z'
         if ([IO.File]::ReadAllText($Path) -cmatch $pattern) {
             return "Last session check at $($Matches[1]) reported $($Matches[2])."

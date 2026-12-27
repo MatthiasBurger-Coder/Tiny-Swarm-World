@@ -56,7 +56,9 @@ try {
     }
     if ((Get-TswRegistrationId $Distro) -cne $target.Registration) { throw 'Registration changed' }
     if ($verified) { Set-TswSessionResult $resultPath $Digest 'nodes-verified' }
+    else { Set-TswSessionResult $resultPath $Digest 'nodes-failed' }
     if ($verified -and $ApproveServiceRecovery) {
+        $servicesVerified = $false
         try {
             $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
             $login = Get-CimInstance Win32_Process -Filter "Name='winlogon.exe' AND SessionId=$session"
@@ -74,11 +76,15 @@ try {
                 if ($routes -and (Invoke-TswLinuxStage $target $revision) -eq 0 -and [DateTime]::UtcNow -le $deadline) {
                     if ((Get-TswRegistrationId $Distro) -cne $target.Registration) { throw 'Registration changed' }
                     Set-TswSessionResult "$resultPath.services" $Digest 'services-verified'
+                    $servicesVerified = $true
                     break
                 }
                 Start-Sleep -Seconds 10
             } while ([DateTime]::UtcNow -lt $deadline)
         } catch { Write-Warning 'Services unverified. Keeping the guest active for inspection.' }
+        if (!$servicesVerified -and (Get-TswRegistrationId $Distro) -ceq $target.Registration) {
+            Set-TswSessionResult "$resultPath.services" $Digest 'services-failed'
+        }
     }
 } finally { $lock.Dispose() }
 & "$env:SystemRoot/System32/wsl.exe" --distribution $Distro --user nobody --cd / --exec /usr/bin/sleep infinity

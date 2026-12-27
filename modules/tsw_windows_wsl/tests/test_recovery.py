@@ -6,6 +6,36 @@ from unittest.mock import AsyncMock, Mock, patch
 from modules.tsw_windows_wsl import recovery, session_nodes
 
 
+class ColdStartTests(unittest.IsolatedAsyncioTestCase):
+    unit = ("LoadState=loaded\nUnitFileState=enabled\nFragmentPath=/etc/systemd/system/tsw566-n26-nodes.service\n"
+            "DropInPaths=\nResult=success\nActiveState=active\nSubState=exited\nJob=\n")
+
+    async def test_wait_for_queued_and_activating_unit_without_starting_nodes(self):
+        queued = self.unit.replace("=active", "=inactive").replace("exited", "dead").replace("Job=", "Job=9")
+        starting = self.unit.replace("=active", "=activating").replace("exited", "start")
+        with patch.object(session_nodes.subprocess, "check_output", side_effect=[queued, starting, self.unit]) as show, \
+                patch.object(session_nodes.asyncio, "sleep", new_callable=AsyncMock) as sleep:
+            await session_nodes.await_node_unit()
+        self.assertEqual(sleep.await_count, 2)
+        for call in show.call_args_list:
+            self.assertEqual(call.args[0][:3], ["/usr/bin/systemctl", "show", "tsw566-n26-nodes.service"])
+
+    def test_refuse_failed_replaced_or_disabled_node_unit(self):
+        for output in (self.unit.replace("=active", "=failed"), self.unit.replace("success", "timeout"),
+                       self.unit.replace("enabled", "disabled"), self.unit.replace("DropInPaths=", "DropInPaths=/tmp/x"),
+                       self.unit.replace("/etc/", "/run/")):
+            with patch.object(session_nodes.subprocess, "check_output", return_value=output), self.assertRaises(ValueError):
+                session_nodes.node_unit_ready()
+
+    def test_absence_only_allowed_before_first_unit_enrollment(self):
+        absent = "LoadState=not-found\nActiveState=inactive\nSubState=dead"
+        with patch.object(session_nodes.subprocess, "check_output", return_value=absent), \
+                patch.object(session_nodes.os.path, "lexists", side_effect=[False, True]):
+            self.assertTrue(session_nodes.node_unit_ready())
+            with self.assertRaises(ValueError):
+                session_nodes.node_unit_ready()
+
+
 class RecoveryTests(unittest.TestCase):
     def setUp(self):
         self.journal = self.enterContext(patch.object(recovery, "JsonProfileLifecycleJournal")).return_value

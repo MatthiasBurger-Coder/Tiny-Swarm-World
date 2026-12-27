@@ -1243,11 +1243,15 @@ Describe 'Opt-in session observations' {
     It 'reports historical checks only for the matching handoff and hides malformed content' {
         $path = Join-Path $TestDrive 'guest.session-result'
         $digest = 'F' * 64
-        foreach ($status in 'preflight-unverified','nodes-unverified','nodes-verified') {
+        foreach ($status in 'preflight-unverified','nodes-unverified','nodes-verified','nodes-failed') {
             Set-TswSessionResult $path $digest $status
             Get-TswSessionResult $path $digest | Should -Match "reported $status"
             Get-TswSessionResult $path ('E' * 64) | Should -Match 'unavailable'
         }
+        Get-TswSessionResult $path $digest -Services | Should -Match 'unavailable'
+        Set-TswSessionResult $path $digest 'services-failed'
+        Get-TswSessionResult $path $digest -Services | Should -Match 'reported services-failed'
+        Get-TswSessionResult $path $digest | Should -Match 'unavailable'
         [IO.File]::WriteAllText($path, 'untrusted')
         Get-TswSessionResult $path $digest | Should -Be 'Last session check unavailable.'
     }

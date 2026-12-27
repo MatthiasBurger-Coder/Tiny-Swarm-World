@@ -2,9 +2,40 @@
 import asyncio
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 from . import stages
+from .access import nodes
+
+
+def node_unit_ready() -> bool:
+    """Only the enrolled systemd unit owns cold start on the current platform."""
+    unit = "tsw566-n26-nodes.service"
+    output = subprocess.check_output(
+        ["/usr/bin/systemctl", "show", unit, "--property",
+         "LoadState,UnitFileState,FragmentPath,DropInPaths,ActiveState,SubState,Result,Job"],
+        text=True, timeout=5, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    fields = dict(line.split("=", 1) for line in output.splitlines())
+    state = fields["ActiveState"], fields["SubState"]
+    # First enrollment precedes issuer setup. Only observe the running installation.
+    if fields["LoadState"] == "not-found" and state == ("inactive", "dead") and not os.path.lexists(nodes.PINS):
+        return True
+    if (fields["LoadState"] != "loaded" or fields["UnitFileState"] != "enabled"
+            or fields["FragmentPath"] != f"/etc/systemd/system/{unit}" or fields["DropInPaths"]):
+        raise ValueError("Unexpected node unit")
+    if state == ("active", "exited") and fields["Result"] == "success":
+        return True
+    if state[0] == "activating" or (state == ("inactive", "dead") and fields["Job"]):
+        return False
+    raise ValueError("Node startup failed")
+
+
+async def await_node_unit():
+    async with asyncio.timeout(360):
+        while not await asyncio.to_thread(node_unit_ready):
+            await asyncio.sleep(2)
 
 
 async def start_nodes(service, checkpoint, matrix):
@@ -62,6 +93,9 @@ async def main(revision: str, distro: str, installation: str = "", correlation: 
         raise ValueError("Invalid platform session")
     if installation and not platform:
         session_link.qualify_installation(root, distro)
+    if platform:
+        await await_node_unit()
+        stages.qualify(revision)
     lock = recovery.JsonInstallationOperationLock(root)
     journal = recovery.JsonProfileLifecycleJournal(root)
     with lock.exclusive("platform") as lease, journal.exclusive(lease):
@@ -78,7 +112,7 @@ async def main(revision: str, distro: str, installation: str = "", correlation: 
         service = InstallationProfileService(capabilities, runtime.for_operation(lease, checkpoint.intent),
                                              journal, recovery.JsonManifestRepository(journal.path.with_name("manifest.json")), lock)
         matrix = admitted_matrix(capabilities, LiveConsent(True, confirmed=True))
-        if service_digest:
+        if service_digest or platform:
             from .session_services import Manager, reconcile
             from tiny_swarm_world.application.services.installation_profile import observe, require_running
             from tiny_swarm_world.application.services.profile_setup import require_workers_running
@@ -87,6 +121,8 @@ async def main(revision: str, distro: str, installation: str = "", correlation: 
             require_workers_running(checkpoint, observed)
             if not installation or observed.instance_uuid != checkpoint.instance_uuid:
                 raise ValueError("Unverified installation")
+            if not service_digest:
+                return
             async with asyncio.timeout(60 if check_only else 420):
                 await reconcile(Manager(checkpoint, lease, platform=platform), service_digest, logon, check_only=check_only)
         else:
@@ -103,5 +139,5 @@ if __name__ == "__main__":
         if not all(sys.argv[5:]):
             raise ValueError("Empty session link")
         asyncio.run(main(sys.argv[1], sys.argv[2], *sys.argv[5:], check_only=mode == "--check-services"))
-    except (OSError, RuntimeError, ValueError, KeyError):
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
         sys.exit("Session start blocked. Inspect ownership, WSL owner observations and node readiness.")

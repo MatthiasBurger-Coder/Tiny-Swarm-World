@@ -1,6 +1,7 @@
 """Live-only WSL-12 adapter. The controller supplies an approved plan and private run directory."""
 from __future__ import annotations
 
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -223,23 +224,37 @@ class ScenarioLab:
     def await_session(self):
         pin = self.get("service-pin")
         require(re.fullmatch("[A-F0-9]{64}", pin))
+        pending = json.loads(self.plan.with_suffix(".report.json").read_bytes())["pending"]
+        started = int(datetime.fromisoformat(pending["started"]).timestamp())
         proof = f"""
 $task = Get-ScheduledTask -TaskPath '\\' -TaskName '{TASK}' -ErrorAction Stop
-if ($task.Description.EndsWith(' recovery-nodes {pin}') -and $task.State -eq 'Running') {{
-    $path = Join-Path $env:LOCALAPPDATA 'TinySwarmWorld/WSL/{GUEST}.session-result.services'
-    if ((Test-Path -LiteralPath $path) -and
-        [IO.File]::ReadAllText($path).EndsWith(' services-verified') -and
-        (Get-Item -LiteralPath $path).LastWriteTimeUtc -ge ($task | Get-ScheduledTaskInfo).LastRunTime.ToUniversalTime()) {{
-        'current'
+$since = ($task | Get-ScheduledTaskInfo).LastRunTime.ToUniversalTime()
+if ($task.Description.EndsWith(' recovery-nodes {pin}') -and $task.State -eq 'Running' -and
+    ([DateTimeOffset]$since).ToUnixTimeSeconds() -ge {started}) {{
+    $base = Join-Path $env:LOCALAPPDATA 'TinySwarmWorld/WSL/{GUEST}.session-result'
+    foreach ($path in $base,"$base.services") {{
+        $file = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+        if (!$file -or $file.Length -gt 160 -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint -or
+            $file.LastWriteTimeUtc -lt $since) {{ continue }}
+        $line = [IO.File]::ReadAllText($path)
+        if ($line.StartsWith('{pin} ') -and ($task | Get-ScheduledTaskInfo).LastRunTime.ToUniversalTime() -eq $since) {{
+            if ($path -eq $base -and $line.EndsWith(' nodes-failed')) {{ 'nodes-failed' }}
+            if ($path -ne $base -and $line.EndsWith(' services-failed')) {{ 'services-failed' }}
+            if ($path -ne $base -and $line.EndsWith(' services-verified')) {{ 'services-verified' }}
+        }}
     }}
 }}
 """
         deadline = time.monotonic() + 780
         while time.monotonic() < deadline:
             status = read(self.session)
-            if ("Session task status: Running" in status and "reported services-verified." in status
-                    and read([*PS, "-Command", proof]) == "current"):
-                return
+            if "Session task status: Running" in status:
+                result = read([*PS, "-Command", proof])
+                if result in ("nodes-failed", "services-failed", "services-verified") and f"reported {result}." in status:
+                    self.owned()
+                    if result != "services-verified":
+                        raise RuntimeError(result)
+                    return
             time.sleep(5)
         raise Blocked("platform service recovery unverified")
 
