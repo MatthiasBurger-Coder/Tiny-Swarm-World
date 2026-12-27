@@ -22,16 +22,35 @@ function Invoke-LabFixture([string]$Step) {
     return $reply
 }
 
-function Test-LabRoutes {
-    foreach ($route in $config.routes.GetEnumerator()) {
-        if ($route.Key -notmatch '^[a-z0-9-]+$') { return $false }
-        $name = "$($route.Key).tsw.local"
-        $ips = @([Net.Dns]::GetHostAddresses($name))
-        if ($ips.Count -ne 1 -or $ips[0].IPAddressToString -ne '127.0.0.1') { return $false }
-        $status = curl.exe -q --noproxy '*' --max-time 10 -s -o NUL -w '%{http_code}' "https://$name/"
-        if ($LASTEXITCODE -ne 0 -or $status -ne [string]$route.Value) { return $false }
-    }
-    return $config.routes.Count -gt 0
+function Get-LabRouteStatus($Label, $Clock) {
+    if ($Label -notmatch '^[a-z0-9-]+$') { return 'invalid' }
+    $name = "$Label.tsw.local"
+    $ips = @([Net.Dns]::GetHostAddresses($name))
+    if ($ips.Count -ne 1 -or $ips[0].IPAddressToString -ne '127.0.0.1') { return 'invalid' }
+    $seconds = [Math]::Min(10.0, [Math]::Floor((300000 - $Clock.ElapsedMilliseconds) / 1000))
+    if ($seconds -lt 1) { return 'expired' }
+    $status = curl.exe -q --noproxy '*' --max-time $seconds -s -o NUL -w '%{http_code}' "https://$name/"
+    if ($LASTEXITCODE -ne 0) { return 'transport-error' }
+    return $status
+}
+
+function Test-LabRoutes($Clock = [Diagnostics.Stopwatch]::StartNew()) {
+    if (!$config.routes.Count) { return $false }
+    $cold = $Scenario -in 'wsl_restart','logon','reboot'
+    do {
+        $ready = $true
+        foreach ($route in $config.routes.GetEnumerator()) {
+            $status = Get-LabRouteStatus $route.Key $Clock
+            if ($Clock.ElapsedMilliseconds -ge 300000) { return $false }
+            if ($status -eq [string]$route.Value) { continue }
+            if (!$cold -or $status -notin '502','503','504') { return $false }
+            $ready = $false
+        }
+        if ($ready) { return $true }
+        if ($Clock.ElapsedMilliseconds -ge 290000) { return $false }
+        Start-Sleep -Seconds 10
+    } while ($Clock.ElapsedMilliseconds -lt 300000)
+    return $false
 }
 
 function Invoke-LabSetup([hashtable]$Options) {

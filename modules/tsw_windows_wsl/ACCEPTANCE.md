@@ -60,6 +60,9 @@ Plan fields (JSON):
   and exit code 0. An older success cannot satisfy a failed or pending retry.
   versions and recovery are nonsecret environment and recovery metadata.
   routes maps service labels under tsw.local to expected HTTP status numbers.
+  After WSL restart, logon or reboot, allow up to 300 seconds for all routes
+  to match in one sweep. Retry HTTP 502, 503 or 504 after ten seconds.
+  DNS, TLS, transport and other unexpected status failures stop the check.
 - sites lists login definitions with name, path, user, password, submit, signed_in,
   user_env and password_env. Use CSS selectors for the four UI fields and
   environment variable names for the last two. Only same-origin traffic is allowed.

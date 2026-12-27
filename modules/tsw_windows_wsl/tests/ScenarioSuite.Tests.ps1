@@ -5,6 +5,44 @@ BeforeAll {
     . "$module/acceptance_preflight.ps1"
 }
 
+Describe 'WSL cold-start route readiness' {
+    BeforeAll {
+        Copy-Item "$module/lab.ps1" $TestDrive
+        Set-Content "$TestDrive/fixtures.ps1" 'param($Step) if ($Step -ne "baseline") { throw "No live fixture" }; @{ready=$true}'
+        $file = "$TestDrive/routes.json"
+        @{user='test'; repository='/tmp'; hooks_sha256=(Get-FileHash "$TestDrive/fixtures.ps1").Hash
+          routes=[ordered]@{nexus=200;traefik=401}} | ConvertTo-Json | Set-Content $file
+        $null = . "$TestDrive/lab.ps1" -Phase Baseline -Scenario wsl_restart -Plan $file
+    }
+
+    It 'requires a full successful sweep after a transient gateway response' {
+        $timer = @{ElapsedMilliseconds=0; Calls=0}
+        function Get-LabRouteStatus($Label,$Clock) {
+            $Clock.Calls++
+            if ($Label -eq 'traefik') { return '401' }
+            if ($Clock.Calls -le 2) { return '502' }
+            return '200'
+        }
+        function Start-Sleep($Seconds) { $timer.ElapsedMilliseconds += $Seconds * 1000 }
+        Test-LabRoutes $timer | Should -BeTrue
+        $timer.Calls | Should -Be 4
+        $timer.ElapsedMilliseconds | Should -Be 10000
+    }
+
+    It 'rejects <status> on <stage> without sleeping at <elapsed> ms' -ForEach @(
+        @{stage='logon';status='transport-error';elapsed=0}
+        @{stage='wsl_restart';status='403';elapsed=0}
+        @{stage='repeat';status='502';elapsed=0}
+        @{stage='reboot';status='503';elapsed=290000}
+        @{stage='reboot';status='200';elapsed=300000}
+    ) {
+        $Scenario = $stage
+        function Get-LabRouteStatus($Label,$Clock) { return $Clock.Reply }
+        function Start-Sleep { throw 'Unexpected retry' }
+        Test-LabRoutes @{ElapsedMilliseconds=$elapsed;Reply=$status} | Should -BeFalse
+    }
+}
+
 Describe 'WSL-12 technical gate without a live runner' {
     It 'uses the inherited console for both operator prompts and stops on sudo failure' {
         . "$module/provision_adapters.ps1"
