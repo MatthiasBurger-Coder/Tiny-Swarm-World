@@ -380,6 +380,22 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(self.step(), 2)
         self.assertNotIn("sensitive-example", self.path.read_text())
         self.assertEqual(self.report["rows"][0]["status"], "BLOCKED")
+        self.assertEqual(self.path.with_suffix(".diagnostic").read_text(), "action RuntimeError controller\n")
+
+    def test_existing_diagnostic_does_not_change_blocked_verdict(self):
+        diagnostic = self.path.with_suffix(".diagnostic")
+        diagnostic.write_text("original")
+        self.lab.observe.side_effect = TimeoutError("sensitive-example")
+        self.assertEqual(self.step(), 2)
+        self.assertEqual(diagnostic.read_text(), "original")
+        self.assertEqual(audit(self.report, self.key), "FAIL")
+
+    def test_observation_diagnostic_records_only_location_and_category(self):
+        self.lab.observe.side_effect = lambda *_: cluster({"user": "test"})
+        with patch("modules.tsw_windows_wsl.acceptance_probes.docker", side_effect=TimeoutError("secret")):
+            self.assertEqual(self.step(), 2)
+        self.assertRegex(self.path.with_suffix(".diagnostic").read_text(),
+                         r"^observation TimeoutError acceptance_probes [0-9]+\n$")
 
     def test_reboot_needs_new_session_same_host_and_different_boot(self):
         pending = dict(scenario="reboot", before=self.current)

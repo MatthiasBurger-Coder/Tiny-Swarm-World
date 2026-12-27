@@ -114,6 +114,27 @@ def record(path, report, signer, code, facts, intervention, status="FAIL"):
     return row["status"] == "PASS"
 
 
+def _diagnose_block(path, phase, error):
+    """Keep only fixed categories and controller line numbers outside signed evidence."""
+    location = "controller"
+    frame = error.__traceback__
+    while frame:
+        module = frame.tb_frame.f_globals.get("__name__")
+        for source in ("acceptance_windows", "acceptance_probes", "scenario_suite"):
+            if module == f"modules.tsw_windows_wsl.{source}":
+                location = f"{source} {frame.tb_lineno}"
+        frame = frame.tb_next
+    category = type(error).__name__
+    if category not in ("TimeoutError", "TimeoutExpired", "ValueError", "RuntimeError",
+                         "ConnectionError", "SSLError", "Blocked", "Error", "OSError"):
+        category = "other"
+    try:
+        with path.with_suffix(".diagnostic").open("x", encoding="ascii") as output:
+            output.write(f"{phase} {category} {location}\n")
+    except OSError:
+        pass
+
+
 def advance(path, report, lab, current, signer):
     state = audit(report, signer.public_key(), checkpoint=True)
     if state != "INCOMPLETE":
@@ -127,8 +148,9 @@ def advance(path, report, lab, current, signer):
             _publish(path, report, signer)
             try:
                 code = lab.act(name, report["run"])
-            except Exception:
+            except Exception as error:
                 record(path, report, signer, None, {}, True, "BLOCKED")
+                _diagnose_block(path, "action", error)
                 return 2
             if code:
                 record(path, report, signer, code, {}, False)
@@ -137,8 +159,9 @@ def advance(path, report, lab, current, signer):
                 return 3
         try:
             code, facts, intervention = lab.observe(name, report["run"], SCENARIOS[name])
-        except Exception:
+        except Exception as error:
             record(path, report, signer, None, {}, True, "BLOCKED")
+            _diagnose_block(path, "observation", error)
             return 2
         if not record(path, report, signer, code, facts, intervention):
             return 1
