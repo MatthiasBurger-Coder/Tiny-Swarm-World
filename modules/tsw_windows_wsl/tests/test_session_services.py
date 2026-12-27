@@ -21,14 +21,23 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
     async def recover(self):
         await services.reconcile(self.manager, "digest", "1-42", self.reserve, self.sleep)
 
-    async def test_platform_replaces_only_the_four_confirmed_detached_tasks(self):
+    async def test_platform_replaces_only_detached_swagger_nginx_and_jenkins_after_reboot(self):
+        await self.check_platform_recovery(("swagger_swagger-nginx", "jenkins_jenkins"))
+
+    async def test_platform_replaces_only_the_four_original_detached_tasks(self):
+        await self.check_platform_recovery(("nexus_nexus", "traefik_traefik", "swagger_swagger-ui",
+                                            "service-access_service-access-nginx"))
+
+    async def check_platform_recovery(self, detached):
         manager = services.Manager(Mock(intent=Mock(node_name="swarm-manager"), instance_uuid="uuid"),
                                    Mock(), platform=True)
         self.assertEqual(manager.services, ("nexus_nexus", "traefik_traefik", "swagger_swagger-ui",
-                                            "service-access_service-access-nginx"))
+                                            "service-access_service-access-nginx", "swagger_swagger-nginx",
+                                            "jenkins_jenkins"))
         self.manager.services = manager.services
-        old = {name: services.Task(name, str(i) * 64, False) for i, name in enumerate(manager.services)}
-        self.tasks.update(old)
+        self.tasks = {name: services.Task(name, str(i) * 64, name not in detached)
+                      for i, name in enumerate(manager.services)}
+        old = {name: self.tasks[name] for name in detached}
 
         def replace(cid):
             name, = [key for key, task in old.items() if task.container == cid]
@@ -37,8 +46,10 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.manager.stop.side_effect = replace
         await self.recover()
         await self.recover()
-        self.assertEqual(self.manager.stop.call_count, 4)
-        self.assertEqual(self.reserve.call_count, 4)
+        self.assertEqual([call.args[0] for call in self.manager.stop.call_args_list],
+                         [old[name].container for name in detached])
+        self.assertEqual([call.args for call in self.reserve.call_args_list],
+                         [("1-42", name) for name in detached])
         cid = "a" * 64
         manager.docker = Mock(return_value=cid)
         manager.stop(cid)

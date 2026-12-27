@@ -150,8 +150,9 @@ additional fields in the approved plan.
 - For a disposable platform test only, set `platform_service_recovery` to
   `true` in the approved plan to enroll the current installation after resume.
   The controller checks the service preview and pins the same checkout,
-  journal and service digest before registering the owner task. The four
-  approved services are Nexus, Traefik, Swagger UI and Service Access NGINX.
+  journal and service digest before registering the owner task. The six
+  approved services are Nexus, Traefik, Swagger UI, Service Access NGINX,
+  Swagger NGINX and Jenkins.
   After a cold start, wait for the owner task and independently probe the
   cluster, routes, browser, API and data. A failed report remains final.
   Omit this option for observation-only startup and for both upgrade tracks.

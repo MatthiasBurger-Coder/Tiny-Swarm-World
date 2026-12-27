@@ -448,8 +448,9 @@ guest open, inspect and remove only the matching managed task, then use
 plain `-Apply`. The saved link alone cannot start nodes.
 
 **Optional recovery on the current installation.** Only use this after
-approval for the four manager services `nexus_nexus`, `traefik_traefik`,
-`swagger_swagger-ui` and `service-access_service-access-nginx`. For this
+approval for the six manager services `nexus_nexus`, `traefik_traefik`,
+`swagger_swagger-ui`, `service-access_service-access-nginx`,
+`swagger_swagger-nginx` and `jenkins_jenkins`. For this
 profile pass the same committed checkout as both repository arguments to
 `link_session.ps1` with `-IncludeServices`. Review the current revision and
 digest, repeat with `-ApproveDigest`, then register the reviewed digest with

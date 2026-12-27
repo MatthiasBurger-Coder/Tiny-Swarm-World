@@ -1,4 +1,4 @@
-"""Bounded recovery of four previously enrolled manager tasks."""
+"""Bounded recovery of previously enrolled manager tasks."""
 import asyncio
 from dataclasses import dataclass
 from hashlib import sha256
@@ -13,7 +13,7 @@ from . import workspace
 SERVICES = ("service-access_service-access-dashboard", "portainer_portainer",
             "swagger_swagger-editor", "swagger_swagger-ui")
 PLATFORM_SERVICES = ("nexus_nexus", "traefik_traefik", "swagger_swagger-ui",
-                     "service-access_service-access-nginx")
+                     "service-access_service-access-nginx", "swagger_swagger-nginx", "jenkins_jenkins")
 NETWORK = "service_access_link"
 MANAGER = "swarm-manager"
 
