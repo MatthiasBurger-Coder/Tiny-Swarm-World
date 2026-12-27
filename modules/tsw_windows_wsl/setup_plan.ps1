@@ -18,12 +18,12 @@ function Get-TswUpdateLabel([string]$Revision, [string]$Source, [string]$Target)
 
 # Release review may pin a subset of Linux WSL_SUCCESSORS here.
 function Get-TswSuccessorPreviewPins {
-    return @()
+    return @('2d61fc2fe489c65f95a70b5241166f3dd2572e8b')
 }
 
 # Execution also requires an exact preview pin.
 function Get-TswSuccessorExecutionPins {
-    return @()
+    return @('2d61fc2fe489c65f95a70b5241166f3dd2572e8b')
 }
 
 # Validate mode and consent before accessing the host.

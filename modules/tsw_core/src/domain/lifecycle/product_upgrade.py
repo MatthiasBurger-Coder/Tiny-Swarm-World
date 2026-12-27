@@ -47,8 +47,13 @@ WSL_BETA_SOURCE = ProductRelease(
 
 # Publication review supplies exact release, revision, lock and reader metadata.
 # Preview entries never extend PRODUCT_UPGRADE_TARGETS (live and recovery).
-WSL_SUCCESSORS: tuple[ProductRelease, ...] = ()
-WSL_EXECUTABLE_REVISIONS: tuple[str, ...] = ()
+WSL_SUCCESSORS: tuple[ProductRelease, ...] = (
+    ProductRelease(
+        product=ProductIdentity(release='beta-1-wsl13-rc11', revision='2d61fc2fe489c65f95a70b5241166f3dd2572e8b',
+                                dependency_lock='sha256:ac9474784f50b87087e5e24a5a3163118aaf1f2845597d07f7dfa86eb713ff08'),
+        package_version='0.6.3', supported_manifest_schemas=(1, 2)),
+)
+WSL_EXECUTABLE_REVISIONS: tuple[str, ...] = ('2d61fc2fe489c65f95a70b5241166f3dd2572e8b',)
 
 
 def wsl_successor(tag: str) -> ProductRelease | None:
