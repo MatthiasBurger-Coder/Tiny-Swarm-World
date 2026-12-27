@@ -39,6 +39,11 @@ def validate(config, current):
         raise ValueError("unapproved host")
     if not valid_track(config) or not valid_revisions(config) or not config["sites"] or not config["routes"]:
         raise ValueError("missing upgrade pair or login")
+    if "platform_service_recovery" in config and (
+        config["platform_service_recovery"] is not True or config["track"] != "platform"
+        or config.get("disposable_guest") is not True or config.get("portainer_auth") != "internal-test"
+    ):
+        raise ValueError("unexpected platform recovery policy")
     if "resume_pre_intent" in config and (
         config["resume_pre_intent"] is not True or config["track"] != "platform"
         or config.get("guest_prerequisites") != "operator"

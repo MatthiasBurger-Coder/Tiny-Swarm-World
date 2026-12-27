@@ -113,7 +113,10 @@ function Get-TswSessionTarget($Path, $Distro, $Digest, [switch]$Linked) {
 
 function New-TswSessionLink($Target, $Revision, $Registration, $Owner, $Proof) {
     $legacy = '1780746861b9e09ed3abf4717ee63229a1819a15'
-    if ($Proof -isnot [string] -or $Proof -cnotmatch "^$legacy ([a-f0-9]{64})(?: ([a-f0-9]{64}))?\z") {
+    $current = $Target.InstallationRepository -ceq $Target.Repository
+    $controller = if ($current) { $Revision } else { $legacy }
+    if ($Revision -cnotmatch '^[a-f0-9]{40}\z' -or $Revision -ceq $legacy -or
+        $Proof -isnot [string] -or $Proof -cnotmatch "^$controller ([a-f0-9]{64})(?: ([a-f0-9]{64}))?\z") {
         throw 'Invalid session proof'
     }
     $correlation = $Matches[1]
@@ -122,13 +125,14 @@ function New-TswSessionLink($Target, $Revision, $Registration, $Owner, $Proof) {
         Diagnose = $true; Distro = $Target.Distro; LinuxUser = $Target.LinuxUser
         Repository = $Target.InstallationRepository
     }
-    if ($source.Code -or $source.Repository -ceq $Target.Repository -or $Revision -ceq $legacy -or
-        $Revision -cnotmatch '^[a-f0-9]{40}\z') { throw 'Expected a separate clean session checkout' }
+    if ($source.Code -or ($current -and !$services) -or $source.Repository -cne $Target.InstallationRepository) {
+        throw 'Invalid session installation or missing service proof'
+    }
     $link = [ordered]@{
         Version = 1; Distro = [string]$Target.Distro; Registration = ([guid]$Registration).ToString('D')
         LinuxUser = [string]$Target.LinuxUser; Repository = [string]$Target.Repository
         Revision = [string]$Revision; Stage = 'session'; Owner = [string]$Owner
-        InstallationRepository = [string]$source.Repository; Controller = $legacy; Correlation = $correlation
+        InstallationRepository = [string]$source.Repository; Controller = $controller; Correlation = $correlation
     }
     if ($services) { $link.Services = $services }
     return $link

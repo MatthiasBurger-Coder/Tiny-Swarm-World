@@ -8,7 +8,7 @@ from modules.tsw_windows_wsl import session_services as services
 
 class ServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.manager = Mock()
+        self.manager = Mock(services=services.SERVICES)
         self.manager.pin.return_value = ("digest", "node", "net", {})
         self.tasks = {name: services.Task(name, str(i) * 64, True)
                       for i, name in enumerate(services.SERVICES)}
@@ -20,6 +20,32 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def recover(self):
         await services.reconcile(self.manager, "digest", "1-42", self.reserve, self.sleep)
+
+    async def test_platform_replaces_only_the_four_confirmed_detached_tasks(self):
+        manager = services.Manager(Mock(intent=Mock(node_name="swarm-manager"), instance_uuid="uuid"),
+                                   Mock(), platform=True)
+        self.assertEqual(manager.services, ("nexus_nexus", "traefik_traefik", "swagger_swagger-ui",
+                                            "service-access_service-access-nginx"))
+        self.manager.services = manager.services
+        old = {name: services.Task(name, str(i) * 64, False) for i, name in enumerate(manager.services)}
+        self.tasks.update(old)
+
+        def replace(cid):
+            name, = [key for key, task in old.items() if task.container == cid]
+            self.tasks[name] = services.Task("new", "f" * 64, True)
+
+        self.manager.stop.side_effect = replace
+        await self.recover()
+        await self.recover()
+        self.assertEqual(self.manager.stop.call_count, 4)
+        self.assertEqual(self.reserve.call_count, 4)
+        cid = "a" * 64
+        manager.docker = Mock(return_value=cid)
+        manager.stop(cid)
+        manager.docker.assert_called_once_with("stop", "--timeout", "30", cid, timeout=45)
+        manager.docker.return_value = "b" * 64
+        with self.assertRaises(ValueError):
+            manager.stop(cid)
 
     async def test_no_stop_on_healthy_or_converging_tasks(self):
         await self.recover()

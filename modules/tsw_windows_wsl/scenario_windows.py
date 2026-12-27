@@ -201,6 +201,48 @@ class ScenarioLab:
         checked([*PS, "-Command", f"Start-ScheduledTask -TaskPath '\\' -TaskName '{TASK}'"])
         return healthy(self.cfg)
 
+    def enroll_session(self):
+        args = [*self.session, "-Apply", "-StartNodes", "-ApproveRootObservations"]
+        if self.cfg.get("platform_service_recovery") is True:
+            require(self.cfg["track"] == "platform" and self.cfg.get("disposable_guest") is True)
+            script = Path(self.setup_script).parent / "modules/tsw_windows_wsl/link_session.ps1"
+            link = [*PS, "-File", str(script), *self.target, "-InstallationRepository",
+                    self.cfg["repository"], "-IncludeServices"]
+            preview = json.loads(read(link))
+            pin = preview["Digest"]
+            require(preview["ServiceRecoveryEligible"] is True and preview["Enrolled"] is False
+                    and preview["Controller"] == preview["Revision"] == self.cfg["candidate"]
+                    and preview["Helper"] == preview["Installation"] == self.cfg["repository"]
+                    and preview["Distro"] == GUEST and re.fullmatch("[A-F0-9]{64}", pin))
+            self.owned()
+            require(json.loads(read([*link, "-ApproveDigest", pin])) == dict(preview, Enrolled=True))
+            self.put("service-pin", pin)
+            args.extend(["-LinkDigest", pin, "-ApproveServiceRecovery"])
+        checked(args)
+
+    def await_session(self):
+        pin = self.get("service-pin")
+        require(re.fullmatch("[A-F0-9]{64}", pin))
+        proof = f"""
+$task = Get-ScheduledTask -TaskPath '\\' -TaskName '{TASK}' -ErrorAction Stop
+if ($task.Description.EndsWith(' recovery-nodes {pin}') -and $task.State -eq 'Running') {{
+    $path = Join-Path $env:LOCALAPPDATA 'TinySwarmWorld/WSL/{GUEST}.session-result.services'
+    if ((Test-Path -LiteralPath $path) -and
+        [IO.File]::ReadAllText($path).EndsWith(' services-verified') -and
+        (Get-Item -LiteralPath $path).LastWriteTimeUtc -ge ($task | Get-ScheduledTaskInfo).LastRunTime.ToUniversalTime()) {{
+        'current'
+    }}
+}}
+"""
+        deadline = time.monotonic() + 780
+        while time.monotonic() < deadline:
+            status = read(self.session)
+            if ("Session task status: Running" in status and "reported services-verified." in status
+                    and read([*PS, "-Command", proof]) == "current"):
+                return
+            time.sleep(5)
+        raise Blocked("platform service recovery unverified")
+
     def stop(self):
         self.owned()
         checked(["wsl.exe", "--terminate", GUEST])
@@ -220,7 +262,7 @@ class ScenarioLab:
         args = ("ps", "--no-trunc", "--quiet", "--filter", "label=com.docker.swarm.service.name=" + service)
         ids = docker(self.cfg["user"], *args).splitlines()
         require(len(ids) == 1 and re.fullmatch("[a-f0-9]{64}", ids[0]))
-        docker(self.cfg["user"], "stop", "--time", "10", ids[0])
+        docker(self.cfg["user"], "stop", "--timeout", "10", ids[0])
         return {"ok": ids[0] not in docker(self.cfg["user"], *args).splitlines()}
 
     def diagnose(self):
@@ -266,7 +308,7 @@ class ScenarioLab:
                 resume_installation(self)
                 self.owned()
             require(self.phase("returned"))
-            checked([*self.session, "-Apply", "-StartNodes", "-ApproveRootObservations"])
+            self.enroll_session()
             return {"ok": True}
         if name == "diagnose":
             return self.diagnose()
@@ -305,6 +347,8 @@ class ScenarioLab:
             session = self.upgrade_session(self.cfg["track"], "baseline" if before else "observe")
             verify_source_identity(self, before)
             return dict(**self.get("act-" + name + ".json")["facts"], identity=True, **session)
+        if self.cfg.get("platform_service_recovery") is True and name in ("resume", "wsl_restart", "logon", "reboot"):
+            self.await_session()
         ready = healthy(self.cfg)
         if name in ("resume", "repeat"):
             return dict(installed=self.phase("returned") and ready, **self.owners())

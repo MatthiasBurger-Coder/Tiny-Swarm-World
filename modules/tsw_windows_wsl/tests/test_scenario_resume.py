@@ -35,6 +35,29 @@ class ResumeTests(unittest.TestCase):
         self.write("install", "started")
         self.failure = None
 
+    def test_platform_recovery_requires_matching_preview_and_enrollment(self):
+        self.cfg["platform_service_recovery"] = True
+        preview = dict(Controller=self.cfg["candidate"], Revision=self.cfg["candidate"],
+                       Installation=self.cfg["repository"], Helper=self.cfg["repository"],
+                       Digest="A"*64, Enrolled=False, ServiceRecoveryEligible=True, Distro=windows.GUEST)
+        with patch.object(windows, "read", side_effect=[json.dumps(preview), json.dumps(dict(preview, Enrolled=True))]):
+            self.lab.enroll_session()
+        self.assertEqual(self.session.call_args.args[0][-3:], ["-LinkDigest", "A"*64, "-ApproveServiceRecovery"])
+        self.session.reset_mock()
+        with patch.object(windows, "read", side_effect=[json.dumps(preview), json.dumps(dict(preview, Enrolled=True, Digest="B"*64))]):
+            with self.assertRaises(Blocked):
+                self.lab.enroll_session()
+        self.session.assert_not_called()
+
+    def test_waits_for_current_task_after_stale_service_success(self):
+        self.lab.put("service-pin", "A"*64)
+        status = "Session task status: Running\nLast session check reported services-verified."
+        with patch.object(windows, "read", side_effect=[status, "", status, "current"]) as reader, \
+                patch.object(windows.time, "sleep") as pause:
+            self.lab.await_session()
+        pause.assert_called_once_with(5)
+        self.assertIn("LastRunTime", reader.call_args.args[0][-1])
+
     def write(self, stage, phase, **changes):
         row = dict(Version=1, Distro="TSW-Ubuntu", Registration="registration", LinuxUser="tswoperator",
                    Repository=self.cfg["repository"], Revision=self.cfg["candidate"], Stage=stage, Phase=phase)

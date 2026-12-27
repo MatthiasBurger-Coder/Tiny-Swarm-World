@@ -12,6 +12,8 @@ from . import workspace
 
 SERVICES = ("service-access_service-access-dashboard", "portainer_portainer",
             "swagger_swagger-editor", "swagger_swagger-ui")
+PLATFORM_SERVICES = ("nexus_nexus", "traefik_traefik", "swagger_swagger-ui",
+                     "service-access_service-access-nginx")
 NETWORK = "service_access_link"
 MANAGER = "swarm-manager"
 
@@ -29,10 +31,11 @@ class Task:
 
 
 class Manager:
-    def __init__(self, checkpoint, lease):
+    def __init__(self, checkpoint, lease, *, platform=False):
         require(checkpoint.intent.node_name == MANAGER and checkpoint.instance_uuid)
         self.uuid = str(checkpoint.instance_uuid)
         self.lease = lease
+        self.services = PLATFORM_SERVICES if platform else SERVICES
 
     def command(self, *args, timeout=12):
         self.lease.require_active()
@@ -61,7 +64,7 @@ class Manager:
     def pin(self):
         node, network = self.identity()
         services = {}
-        for name in SERVICES:
+        for name in self.services:
             service = self.inspect("service", name)
             spec = service["Spec"]
             template = spec["TaskTemplate"]
@@ -99,7 +102,7 @@ class Manager:
 
     def stop(self, cid):
         require(re.fullmatch("[0-9a-f]{64}", cid))
-        require(self.docker("stop", "--time", "30", cid, timeout=45) == cid)
+        require(self.docker("stop", "--timeout", "30", cid, timeout=45) == cid)
 
     def swagger(self):
         cid = self.docker("ps", "--no-trunc", "-q", "--filter",
@@ -122,7 +125,7 @@ def attached(cid, network, endpoint, members):
 
 
 def claim(logon, name):
-    require(re.fullmatch(r"[1-9][0-9]*-[1-9][0-9]*", logon) and name in SERVICES)
+    require(re.fullmatch(r"[1-9][0-9]*-[1-9][0-9]*", logon) and name in SERVICES + PLATFORM_SERVICES)
     state = workspace.operator_home() / ".tsw-session-attempts"
     state.mkdir(mode=0o700, exist_ok=True)
     workspace.directory(state, private=True)
@@ -144,7 +147,7 @@ async def reconcile(manager, digest, logon, reserve=claim, sleep=asyncio.sleep, 
 
     def snapshot():
         pin = pinned()
-        return {name: manager.observe(name, pin) for name in SERVICES}
+        return {name: manager.observe(name, pin) for name in manager.services}
 
     if check_only:
         tasks = await asyncio.to_thread(snapshot)

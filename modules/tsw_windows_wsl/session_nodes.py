@@ -1,5 +1,6 @@
 """Opt-in session start of already committed, checkpoint-bound nodes."""
 import asyncio
+import os
 from pathlib import Path
 import sys
 
@@ -56,13 +57,17 @@ async def main(revision: str, distro: str, installation: str = "", correlation: 
     if bool(installation) != bool(correlation):
         raise ValueError("Incomplete session link")
     root = Path(installation) if installation else helper
-    if installation:
+    platform = bool(installation) and root == helper
+    if platform and (revision == session_link.LEGACY_REVISION or distro != os.environ["WSL_DISTRO_NAME"]):
+        raise ValueError("Invalid platform session")
+    if installation and not platform:
         session_link.qualify_installation(root, distro)
     lock = recovery.JsonInstallationOperationLock(root)
     journal = recovery.JsonProfileLifecycleJournal(root)
     with lock.exclusive("platform") as lease, journal.exclusive(lease):
         if installation:
-            checkpoint, _ = session_link.linked_creation(root, lease, correlation)
+            controller = revision if platform else session_link.LEGACY_REVISION
+            checkpoint, _ = session_link.linked_creation(root, lease, correlation, controller=controller)
         else:
             state, checkpoint = recovery.inspect_creation(root, revision)
             if state != "committed":
@@ -83,7 +88,7 @@ async def main(revision: str, distro: str, installation: str = "", correlation: 
             if not installation or observed.instance_uuid != checkpoint.instance_uuid:
                 raise ValueError("Unverified installation")
             async with asyncio.timeout(60 if check_only else 420):
-                await reconcile(Manager(checkpoint, lease), service_digest, logon, check_only=check_only)
+                await reconcile(Manager(checkpoint, lease, platform=platform), service_digest, logon, check_only=check_only)
         else:
             await start_nodes(service, checkpoint, matrix)
 

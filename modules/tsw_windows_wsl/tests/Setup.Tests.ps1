@@ -1269,6 +1269,16 @@ Describe 'Retained session link' {
         $link = New-TswSessionLink $target $revision $id 'owner' $proof
     }
 
+    It 'binds current installation recovery to the same revision and an explicit service digest' {
+        $target.InstallationRepository = $target.Repository
+        $current = "$revision $('b' * 64)"
+        { New-TswSessionLink $target $revision $id 'owner' $current } | Should -Throw
+        { New-TswSessionLink $target $revision $id 'owner' "$proof $('c' * 64)" } | Should -Throw
+        $same = New-TswSessionLink $target $revision $id 'owner' "$current $('c' * 64)"
+        $same.Controller | Should -BeExactly $revision
+        $same.Services | Should -BeExactly ('c' * 64)
+    }
+
     It 'previews without installation state and binds approval to the complete handoff' {
         $preview = Save-TswSessionLink $TestDrive $link ''
         $preview.Enrolled | Should -BeFalse

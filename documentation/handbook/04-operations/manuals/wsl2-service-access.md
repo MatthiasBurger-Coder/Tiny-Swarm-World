@@ -447,6 +447,18 @@ state changes, investigate before previewing again. To roll back, keep the
 guest open, inspect and remove only the matching managed task, then use
 plain `-Apply`. The saved link alone cannot start nodes.
 
+**Optional recovery on the current installation.** Only use this after
+approval for the four manager services `nexus_nexus`, `traefik_traefik`,
+`swagger_swagger-ui` and `service-access_service-access-nginx`. For this
+profile pass the same committed checkout as both repository arguments to
+`link_session.ps1` with `-IncludeServices`. Review the current revision and
+digest, repeat with `-ApproveDigest`, then register the reviewed digest with
+`-LinkDigest` and `-ApproveServiceRecovery` as below. The helper requires
+stable missing overlay membership, an empty endpoint and no assigned IP.
+It stops only the verified container once per owner logon and service.
+Swarm must supply a new task and container with a verified attachment.
+Neither HTTP errors nor slow startup authorize a stop.
+
 **Optional service recovery for the linked installation.** This requires
 the protected Windows inventory above and the four existing single-replica
 manager services Portainer, Service Access dashboard, Swagger Editor and
