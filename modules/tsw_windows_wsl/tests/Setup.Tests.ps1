@@ -1251,6 +1251,9 @@ Describe 'Opt-in session observations' {
         Get-TswSessionResult $path $digest -Services | Should -Match 'unavailable'
         Set-TswSessionResult $path $digest 'services-failed'
         Get-TswSessionResult $path $digest -Services | Should -Match 'reported services-failed'
+        Set-TswSessionResult $path $digest 'services-failed' -Phase 'before-claim'
+        Get-TswSessionResult $path $digest -Services | Should -Match 'reported services-failed\. Phase before-claim\.'
+        { Set-TswSessionResult $path $digest 'services-verified' -Phase 'routes' } | Should -Throw
         Get-TswSessionResult $path $digest | Should -Match 'unavailable'
         [IO.File]::WriteAllText($path, 'untrusted')
         Get-TswSessionResult $path $digest | Should -Be 'Last session check unavailable.'

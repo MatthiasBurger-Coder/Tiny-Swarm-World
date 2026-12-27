@@ -59,6 +59,7 @@ try {
     else { Set-TswSessionResult $resultPath $Digest 'nodes-failed' }
     if ($verified -and $ApproveServiceRecovery) {
         $servicesVerified = $false
+        $phase = 'identity'
         try {
             $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
             $login = Get-CimInstance Win32_Process -Filter "Name='winlogon.exe' AND SessionId=$session"
@@ -66,13 +67,17 @@ try {
             if ($inventoryLogon -cne $target.Logon) { throw 'Unverified owner session' }
             $target.ApproveServiceRecovery = $true
             $target.Mode = 'RecoverServices'
-            if ((Get-TswWindowsRevision) -cne $revision -or (Invoke-TswLinuxStage $target $revision) -ne 0) {
-                throw 'Guest services unverified'
-            }
+            if ((Get-TswWindowsRevision) -cne $revision) { throw 'Revision changed' }
+            $phase = 'recovery'
+            $code = Invoke-TswLinuxStage $target $revision
+            if ($code -in 41,42,43,44) { $phase = @('initial','second','before-claim','final')[$code - 41] }
+            if ($code -ne 0) { throw 'Guest services unverified' }
             $deadline = [DateTime]::UtcNow.AddMinutes(5)
             $target.Mode = 'VerifyServices'
             do {
+                $phase = 'routes'
                 try { $routes = Test-TswServiceRoutes } catch { $routes = $false }
+                if ($routes) { $phase = 'verification' }
                 if ($routes -and (Invoke-TswLinuxStage $target $revision) -eq 0 -and [DateTime]::UtcNow -le $deadline) {
                     if ((Get-TswRegistrationId $Distro) -cne $target.Registration) { throw 'Registration changed' }
                     Set-TswSessionResult "$resultPath.services" $Digest 'services-verified'
@@ -83,7 +88,7 @@ try {
             } while ([DateTime]::UtcNow -lt $deadline)
         } catch { Write-Warning 'Services unverified. Keeping the guest active for inspection.' }
         if (!$servicesVerified -and (Get-TswRegistrationId $Distro) -ceq $target.Registration) {
-            Set-TswSessionResult "$resultPath.services" $Digest 'services-failed'
+            Set-TswSessionResult "$resultPath.services" $Digest 'services-failed' -Phase $phase
         }
     }
 } finally { $lock.Dispose() }

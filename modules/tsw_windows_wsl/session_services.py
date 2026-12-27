@@ -18,6 +18,14 @@ NETWORK = "service_access_link"
 MANAGER = "swarm-manager"
 
 
+class PendingTask(ValueError):
+    """Swarm has not yet started a unique task for this service."""
+
+
+class ObservationTimeout(ValueError):
+    """A read-only service snapshot did not converge."""
+
+
 def require(condition):
     if not condition:
         raise ValueError("Unverified service ownership or attachment")
@@ -82,10 +90,15 @@ class Manager:
         _, node, network, services = pin
         service = services[name]
         task_id = self.docker("service", "ps", "-q", "--no-trunc", "--filter", "desired-state=running", service)
+        if not task_id:
+            raise PendingTask()
         require(re.fullmatch("[a-z0-9]{25}", task_id))
         task = self.inspect("task", task_id)
         require(task["ID"] == task_id and task["ServiceID"] == service and task["NodeID"] == node
-                and task["DesiredState"] == task["Status"]["State"] == "running"
+                and task["DesiredState"] == "running")
+        if task["Status"]["State"] in ("assigned", "accepted", "preparing", "ready", "starting"):
+            raise PendingTask()
+        require(task["Status"]["State"] == "running"
                 and any(n["Network"]["ID"] == network for n in task["NetworksAttachments"]))
         cid = task["Status"]["ContainerStatus"]["ContainerID"]
         require(re.fullmatch("[0-9a-f]{64}", cid))
@@ -155,25 +168,26 @@ async def reconcile(manager, digest, logon, reserve=claim, sleep=asyncio.sleep, 
         await asyncio.to_thread(manager.swagger)
         return
 
-    async def await_snapshot(*, healthy=False):
-        for _ in range(12):
+    async def await_snapshot(phase, *, healthy=False):
+        for attempt in range(24):
             try:
                 tasks = await asyncio.to_thread(snapshot)
                 if not healthy or all(t.attached for t in tasks.values()):
                     return tasks
-            except (ValueError, KeyError, subprocess.SubprocessError):
+            except (PendingTask, subprocess.SubprocessError):
                 pass
-            await sleep(5)
-        raise ValueError("Services did not converge")
+            if attempt < 23:
+                await sleep(5)
+        raise ObservationTimeout(phase)
 
-    first = await await_snapshot()
+    first = await await_snapshot("initial")
     await sleep(10)
-    second = await asyncio.to_thread(snapshot)
+    second = await await_snapshot("second")
     for name, old in first.items():
         if old.attached or second[name].attached:
             continue
         require(second[name] == old)
-        current = await asyncio.to_thread(snapshot)
+        current = await await_snapshot("before-claim")
         if current[name].attached:
             continue
         require(current[name] == old)
@@ -190,10 +204,10 @@ async def reconcile(manager, digest, logon, reserve=claim, sleep=asyncio.sleep, 
             await sleep(5)
             try:
                 new = await asyncio.to_thread(manager.observe, name, await asyncio.to_thread(pinned))
-            except (KeyError, ValueError, subprocess.SubprocessError):
+            except (PendingTask, subprocess.SubprocessError):
                 continue
             if new.task != old.task and new.container != old.container and new.attached:
                 break
         else:
             raise ValueError("Replacement unverified")
-    await await_snapshot(healthy=True)
+    await await_snapshot("final", healthy=True)

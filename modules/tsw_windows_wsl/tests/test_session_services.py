@@ -70,6 +70,36 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.manager.stop.assert_not_called()
         self.assertEqual(self.manager.swagger.call_count, 2)
 
+    async def test_second_snapshot_waits_for_pending_task_without_claim(self):
+        readings = [self.orphan, services.PendingTask(), self.tasks[self.name], self.tasks[self.name]]
+        self.manager.services = (self.name,)
+        self.manager.observe.side_effect = readings
+        await self.recover()
+        self.assertEqual([call.args for call in self.sleep.await_args_list], [(10,), (5,)])
+        self.reserve.assert_not_called()
+        self.manager.stop.assert_not_called()
+
+    async def test_preclaim_observation_can_converge_without_mutation(self):
+        self.manager.services = (self.name,)
+        self.manager.observe.side_effect = [self.orphan, self.orphan, services.PendingTask(),
+                                            self.tasks[self.name], self.tasks[self.name]]
+        await self.recover()
+        self.reserve.assert_not_called()
+        self.manager.stop.assert_not_called()
+
+    async def test_pending_snapshot_exhaustion_and_pin_drift_are_distinct(self):
+        self.manager.observe.side_effect = services.PendingTask()
+        with self.assertRaisesRegex(services.ObservationTimeout, "initial"):
+            await self.recover()
+        self.assertEqual(self.manager.pin.call_count, 24)
+        self.manager.pin.reset_mock()
+        self.manager.pin.return_value = ("changed", "node", "net", {})
+        with self.assertRaisesRegex(ValueError, "ownership"):
+            await self.recover()
+        self.manager.pin.assert_called_once()
+        self.reserve.assert_not_called()
+        self.manager.stop.assert_not_called()
+
     async def test_reserves_then_replaces_only_persistent_missing_attachment(self):
         self.tasks[self.name] = self.orphan
 

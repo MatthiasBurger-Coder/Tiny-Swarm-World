@@ -130,6 +130,8 @@ async def main(revision: str, distro: str, installation: str = "", correlation: 
 
 
 if __name__ == "__main__":
+    from .session_services import ObservationTimeout
+
     try:
         if len(sys.argv) not in (5, 7, 10) or sys.argv[3:5] != ["--approve-session-start", "--approve-root-observations"]:
             raise ValueError("Explicit opt-in required")
@@ -139,5 +141,7 @@ if __name__ == "__main__":
         if not all(sys.argv[5:]):
             raise ValueError("Empty session link")
         asyncio.run(main(sys.argv[1], sys.argv[2], *sys.argv[5:], check_only=mode == "--check-services"))
+    except ObservationTimeout as error:
+        sys.exit({"initial": 41, "second": 42, "before-claim": 43, "final": 44}[str(error)])
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
         sys.exit("Session start blocked. Inspect ownership, WSL owner observations and node readiness.")

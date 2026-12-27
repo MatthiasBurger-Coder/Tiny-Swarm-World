@@ -458,6 +458,11 @@ digest, repeat with `-ApproveDigest`, then register the reviewed digest with
 stable missing overlay membership, an empty endpoint and no assigned IP.
 It stops only the verified container once per owner logon and service.
 Swarm must supply a new task and container with a verified attachment.
+During startup each read-only snapshot allows up to 24 observations five
+seconds apart for pending tasks and command failures, within the overall
+420-second recovery budget. An ownership mismatch stops recovery immediately.
+The session result records the failed phase. Claims and stop operations
+are never retried.
 Neither HTTP errors nor slow startup authorize a stop.
 
 On cold start the current checkout waits up to 360 seconds for the enrolled

@@ -41,8 +41,11 @@ function Assert-TswSessionConsent([bool]$Apply, [bool]$StartNodes, [bool]$Approv
     }
 }
 
-function Set-TswSessionResult($Path, $Digest, [ValidateSet('preflight-unverified','nodes-unverified','nodes-verified','nodes-failed','services-unverified','services-verified','services-failed')]$Result) {
+function Set-TswSessionResult($Path, $Digest, [ValidateSet('preflight-unverified','nodes-unverified','nodes-verified','nodes-failed','services-unverified','services-verified','services-failed')]$Result,
+    [ValidateSet('identity','recovery','initial','second','before-claim','final','routes','verification')][string]$Phase) {
     $time = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
+    if ($Phase -and $Result -cne 'services-failed') { throw 'Unexpected failure phase' }
+    if ($Phase) { $time += " $Phase" }
     Write-TswCheckpoint $Path "$Digest $time $Result" $true
 }
 
@@ -53,9 +56,11 @@ function Get-TswSessionResult($Path, $Digest, [switch]$Services) {
         $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
         if ($item.Length -gt 160 -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $unknown }
         $allowed = if ($Services) { 'services-unverified|services-verified|services-failed' } else { 'preflight-unverified|nodes-unverified|nodes-verified|nodes-failed' }
-        $pattern = '^' + [regex]::Escape($Digest) + ' ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z) (' + $allowed + ')\z'
+        $phase = if ($Services) { '(?:(identity|recovery|initial|second|before-claim|final|routes|verification) (?=services-failed))?' } else { '' }
+        $pattern = '^' + [regex]::Escape($Digest) + ' ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z) ' + $phase + '(?<result>' + $allowed + ')\z'
         if ([IO.File]::ReadAllText($Path) -cmatch $pattern) {
-            return "Last session check at $($Matches[1]) reported $($Matches[2])."
+            $detail = if ($Services -and $Matches[2]) { " Phase $($Matches[2])." } else { '' }
+            return "Last session check at $($Matches[1]) reported $($Matches['result']).$detail"
         }
     } catch { return $unknown }
     return $unknown
