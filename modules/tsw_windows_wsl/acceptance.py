@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import sys
+from time import monotonic_ns
 import uuid
 
 from .acceptance_audit import (
@@ -114,12 +115,17 @@ def record(path, report, signer, code, facts, intervention, status="FAIL"):
     return row["status"] == "PASS"
 
 
-def _diagnose_block(path, phase, error):
+def _diagnose_block(path, phase, error, started):
     """Keep only fixed categories and controller line numbers outside signed evidence."""
     location = "controller"
+    operation = "controller"
     frame = error.__traceback__
     while frame:
         module = frame.tb_frame.f_globals.get("__name__")
+        name = frame.tb_frame.f_code.co_name
+        if module in ("modules.tsw_windows_wsl.acceptance_windows", "modules.tsw_windows_wsl.acceptance_probes"):
+            if name in ("adapter", "inventory", "cluster", "check_bootstrap", "browser_and_routes", "api_data"):
+                operation = name
         for source in ("acceptance_windows", "acceptance_probes", "scenario_suite"):
             if module == f"modules.tsw_windows_wsl.{source}":
                 location = f"{source} {frame.tb_lineno}"
@@ -132,7 +138,8 @@ def _diagnose_block(path, phase, error):
         category = f"probe {error.operation} {error.code}"
     try:
         with path.with_suffix(".diagnostic").open("x", encoding="ascii") as output:
-            output.write(f"{phase} {category} {location}\n")
+            elapsed = (monotonic_ns() - started) // 1_000_000
+            output.write(f"{phase} {category} {location} operation={operation} elapsed_ms={elapsed}\n")
     except OSError:
         pass
 
@@ -148,22 +155,24 @@ def advance(path, report, lab, current, signer):
         else:
             report["pending"] = dict(scenario=name, before=current.copy(), started=now())
             _publish(path, report, signer)
+            started = monotonic_ns()
             try:
                 code = lab.act(name, report["run"])
             except Exception as error:
                 record(path, report, signer, None, {}, True, "BLOCKED")
-                _diagnose_block(path, "action", error)
+                _diagnose_block(path, "action", error, started)
                 return 2
             if code:
                 record(path, report, signer, code, {}, False)
                 return 1
             if name in BOUNDARIES:
                 return 3
+        started = monotonic_ns()
         try:
             code, facts, intervention = lab.observe(name, report["run"], SCENARIOS[name])
         except Exception as error:
             record(path, report, signer, None, {}, True, "BLOCKED")
-            _diagnose_block(path, "observation", error)
+            _diagnose_block(path, "observation", error, started)
             return 2
         if not record(path, report, signer, code, facts, intervention):
             return 1

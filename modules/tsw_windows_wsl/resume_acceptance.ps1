@@ -31,20 +31,20 @@ $report = [IO.Path]::ChangeExtension($Plan, '.report.json')
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 Set-Location -LiteralPath $root
 $config = Get-Content -LiteralPath $Plan -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
-$isolated = $config.ContainsKey('portainer_auth')
+$upgradeController = $config.ContainsKey('candidate_directory') -and $config['track'] -cin 'upgrade','recover_upgrade'
+$isolated = $config.ContainsKey('portainer_auth') -or $upgradeController
 if ($isolated) {
     # Repeat both pins at sign-in before loading any candidate scripts.
     . "$PSScriptRoot/setup_adapters.ps1"
-    if ($config.portainer_auth -cne 'internal-test' -or $config.track -cne 'platform' -or
-        $config.candidate_directory -isnot [string] -or $config.candidate_directory -cnotmatch '^[A-Za-z0-9_-]+\z' -or
-        (Get-TswWindowsRevision $root) -cne $config.management) { exit 2 }
-    $product = Join-Path (Split-Path $root) $config.candidate_directory
-    if ((Get-Item -LiteralPath $product -Force).Attributes -band [IO.FileAttributes]::ReparsePoint -or
-        (Get-TswWindowsRevision $product) -cne $config.candidate) { exit 2 }
+    if ($config.ContainsKey('portainer_auth') -and
+        ($config.portainer_auth -cne 'internal-test' -or $config.track -cne 'platform')) { exit 2 }
+    . "$PSScriptRoot/acceptance_preflight.ps1"
+    try { $product = Get-TswAcceptanceProduct $config $root } catch { exit 2 }
     $module = Join-Path $product 'modules/tsw_windows_wsl'
     . "$module/setup_adapters.ps1"
     . "$module/acceptance_preflight.ps1"
-    if ((Get-TswAcceptanceManagement $config) -ne $root) { exit 2 }
+    $management = Get-TswAcceptanceManagement $config
+    if ($management -ne $root) { exit 2 }
 }
 if ($ContinueOnly) {
     if (!(Test-Path -LiteralPath $report)) { return }

@@ -1,3 +1,15 @@
+function Get-TswAcceptanceProduct([hashtable]$Config, [string]$Root) {
+    if ($Config.candidate_directory -isnot [string] -or
+        $Config.candidate_directory -cnotmatch '^[A-Za-z0-9_-]+\z' -or
+        (Get-TswWindowsRevision $Root) -cne $Config.management) {
+        throw 'Invalid controller checkout'
+    }
+    $product = Join-Path (Split-Path $Root) $Config.candidate_directory
+    if ($product -eq $Root -or (Get-Item -LiteralPath $product -Force).Attributes -band [IO.FileAttributes]::ReparsePoint -or
+        (Get-TswWindowsRevision $product) -cne $Config.candidate) { throw 'Invalid product checkout' }
+    return $product
+}
+
 function Get-TswManagementRoot([string]$Revision) {
     if ($Revision -cnotmatch '^[a-f0-9]{40}\z') { throw 'Invalid management revision' }
     $candidate = (Get-Item -LiteralPath "$PSScriptRoot/../..").FullName

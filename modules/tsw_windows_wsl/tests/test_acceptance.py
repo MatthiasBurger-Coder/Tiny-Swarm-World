@@ -117,6 +117,14 @@ class PortainerAcceptanceTests(unittest.TestCase):
             with patch("modules.tsw_windows_wsl.acceptance_windows.ROOT", root):
                 read.side_effect = pins
                 self.assertEqual(product_root(self.config), product)
+                for track in ("upgrade", "recover_upgrade"):
+                    upgrade = dict(self.config, track=track)
+                    del upgrade["portainer_auth"]
+                    read.side_effect = pins
+                    self.assertEqual(product_root(upgrade), product)
+                    read.side_effect = pins[:3]
+                    with self.assertRaises(ValueError):
+                        product_root(dict(upgrade, candidate_directory="../product"))
                 for index in (1, 2, 4, 5):
                     changed = pins.copy()
                     changed[index] = "changed"
@@ -380,7 +388,8 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(self.step(), 2)
         self.assertNotIn("sensitive-example", self.path.read_text())
         self.assertEqual(self.report["rows"][0]["status"], "BLOCKED")
-        self.assertEqual(self.path.with_suffix(".diagnostic").read_text(), "action RuntimeError controller\n")
+        self.assertRegex(self.path.with_suffix(".diagnostic").read_text(),
+                         r"^action RuntimeError controller operation=controller elapsed_ms=\d+\n$")
 
     def test_existing_diagnostic_does_not_change_blocked_verdict(self):
         diagnostic = self.path.with_suffix(".diagnostic")
@@ -395,7 +404,7 @@ class AcceptanceTests(unittest.TestCase):
         with patch("modules.tsw_windows_wsl.acceptance_probes.docker", side_effect=TimeoutError("secret")):
             self.assertEqual(self.step(), 2)
         self.assertRegex(self.path.with_suffix(".diagnostic").read_text(),
-                         r"^observation TimeoutError acceptance_probes [0-9]+\n$")
+                         r"^observation TimeoutError acceptance_probes [0-9]+ operation=cluster elapsed_ms=\d+\n$")
 
     def test_failed_probe_retains_operation_and_exit_only(self):
         self.lab.observe.side_effect = lambda *_: cluster({"user": "private"})
@@ -403,7 +412,29 @@ class AcceptanceTests(unittest.TestCase):
                    return_value=Mock(returncode=255, stderr=b"private")):
             self.assertEqual(self.step(), 2)
         self.assertRegex(self.path.with_suffix(".diagnostic").read_text(),
-                         r"^observation probe nodes 255 acceptance_windows [0-9]+\n$")
+                         r"^observation probe nodes 255 acceptance_windows [0-9]+ operation=cluster elapsed_ms=\d+\n$")
+
+    def test_upgrade_probe_exception_preserves_signed_failure_and_excludes_private_output(self):
+        from modules.tsw_windows_wsl.acceptance_probes import docker
+
+        self.report.update(track="upgrade", profile="existing",
+                           fixture={k: hashlib.sha256(k.encode()).hexdigest() for k in SOURCE_IDS})
+        _publish(self.path, self.report, self.signer)
+
+        def observe(name, run, keys):
+            if name == "source_baseline":
+                return 0, dict.fromkeys(keys, True), False
+            return docker("private-user", "inspect", "--type", "task", "private-task")
+
+        self.lab.observe.side_effect = observe
+        with patch("modules.tsw_windows_wsl.acceptance_windows.command",
+                   return_value=Mock(returncode=255, stderr=b"private-error")):
+            self.assertEqual(self.step(), 2)
+        self.assertEqual(audit(self.report, self.key), "FAIL")
+        self.assertEqual([row["status"] for row in self.report["rows"]], ["PASS", "BLOCKED"])
+        self.assertRegex(self.path.with_suffix(".diagnostic").read_text(),
+                         r"^observation probe task-details 255 acceptance_windows \d+ operation=controller elapsed_ms=\d+\n$")
+        self.assertNotIn("private-", self.path.read_text())
 
     def test_reboot_needs_new_session_same_host_and_different_boot(self):
         pending = dict(scenario="reboot", before=self.current)

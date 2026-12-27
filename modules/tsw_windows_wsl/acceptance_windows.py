@@ -86,8 +86,13 @@ def validate_checkout(candidate, root=ROOT):
         raise ValueError("candidate mismatch")
 
 
+def uses_management(config):
+    return "portainer_auth" in config or (
+        "candidate_directory" in config and config.get("track") in ("upgrade", "recover_upgrade"))
+
+
 def product_root(config):
-    if "portainer_auth" not in config:
+    if not uses_management(config):
         validate_checkout(config["candidate"])
         return ROOT
     validate_checkout(config["management"], ROOT)

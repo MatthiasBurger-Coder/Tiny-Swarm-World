@@ -5,6 +5,28 @@ BeforeAll {
     . "$module/acceptance_preflight.ps1"
 }
 
+Describe 'Pinned acceptance controller' {
+    It 'requires two distinct clean checkouts and a direct sibling name' {
+        $controller = (New-Item -ItemType Directory -Path "$TestDrive/controller").FullName
+        $candidate = (New-Item -ItemType Directory -Path "$TestDrive/candidate").FullName
+        function Get-TswWindowsRevision($Path) {
+            if ($Path -eq $controller) { return 'a' * 40 }
+            if ($Path -eq $candidate) { return 'b' * 40 }
+            throw 'Unexpected checkout'
+        }
+        $cfg = @{ management='a'*40; candidate='b'*40; candidate_directory='candidate' }
+        Get-TswAcceptanceProduct $cfg $controller | Should -Be $candidate
+        foreach ($key in 'management','candidate','candidate_directory') {
+            $changed = $cfg.Clone()
+            $changed[$key] = if ($key -eq 'candidate_directory') { '../candidate' } else { 'c'*40 }
+            { Get-TswAcceptanceProduct $changed $controller } | Should -Throw
+        }
+        $cfg.candidate_directory = 'controller'
+        $cfg.candidate = $cfg.management
+        { Get-TswAcceptanceProduct $cfg $controller } | Should -Throw
+    }
+}
+
 Describe 'WSL cold-start route readiness' {
     BeforeAll {
         Copy-Item "$module/lab.ps1" $TestDrive
