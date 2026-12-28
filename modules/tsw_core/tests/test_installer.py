@@ -711,6 +711,22 @@ class TestInstaller(unittest.TestCase):
 
         self.assertEqual(python_bin, "python3")
 
+    def test_required_venv_cannot_be_bypassed_by_system_imports_or_skip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = installer.InstallerPaths(Path(directory) / "local.env", Path(directory) / "venv")
+            runtime = installer.HostRuntime("wsl2", "test")
+            env = {"TSW_INSTALL_SKIP_NATIVE_DEPENDENCY_BOOTSTRAP": "1"}
+            with patch.object(process, "_python_imports_available", return_value=True) as imports:
+                with self.assertRaises(installer.InstallerError):
+                    process.ensure_python_environment(runtime, paths, env, require_venv=True)
+                imports.assert_not_called()
+                python = paths.native_linux_venv / "bin/python"
+                python.parent.mkdir(parents=True)
+                python.touch()
+                for settings in (env, {}):
+                    self.assertEqual(process.ensure_python_environment(
+                        runtime, paths, settings, require_venv=True), str(python))
+
     def test_ensure_python_environment_bootstraps_wsl_when_imports_are_missing(self):
         with tempfile.TemporaryDirectory() as tempdir:
             paths = installer.InstallerPaths(
@@ -974,7 +990,6 @@ class TestInstaller(unittest.TestCase):
             (
                 "./tsw doctor network",
                 "./tsw network repair --linux-forwarding --apply",
-                "powershell.exe -ExecutionPolicy Bypass -File .\\bootstrap\\windows\\doctor-portproxy.ps1",
             ),
         )
         self.assertEqual(

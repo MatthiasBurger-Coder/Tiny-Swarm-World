@@ -8,7 +8,6 @@ import subprocess
 import tempfile
 import urllib.error
 import unittest
-from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -23,8 +22,6 @@ from tiny_swarm_world.infrastructure.adapters.preflight import (
     HostPreflightProbe,
     ensure_common_executable_paths,
 )
-
-TEST_BRIDGE_STATE_PATH = Path("external-host/.tws-wsl-bridge.state.json")
 
 
 class TestHostPreflightProbe(unittest.TestCase):
@@ -408,78 +405,23 @@ class TestHostPreflightProbe(unittest.TestCase):
         self.assertIs(expected, actual)
         self.assertEqual(detector.calls, 1)
 
-    def test_windows_wsl_bridge_status_reports_missing_state_file(self):
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            probe = HostPreflightProbe(
-                Path(temporary_directory),
-                windows_wsl_bridge_state_path=TEST_BRIDGE_STATE_PATH,
-            )
-
-            status = probe.windows_wsl_bridge_status((80, 10000))
-
+    def test_stdio_requires_a_live_socket_even_with_old_state_present(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "bridge-state.json").write_text('{"agentStatus":"ready"}')
+            status = HostPreflightProbe(root).windows_wsl_bridge_status((80, 10000))
         self.assertFalse(status.prepared)
-        self.assertEqual(status.reason, "state_missing")
         self.assertEqual(status.missing_ports, (80, 10000))
-        self.assertEqual(status.state_path, "external-host/.tws-wsl-bridge.state.json")
+        self.assertEqual(status.state_path, ".tiny-swarm-world/stdio.sock")
 
-    def test_windows_wsl_bridge_status_accepts_current_ip_and_all_expected_ports(self):
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            _write_bridge_state(root, wsl_ip="172.20.0.2", ports=(80, 10000))
-            probe = HostPreflightProbe(
-                root,
-                windows_wsl_bridge_state_path=TEST_BRIDGE_STATE_PATH,
-            )
-
-            with patch(
-                "tiny_swarm_world.infrastructure.adapters.preflight.host_preflight_probe.current_wsl_ipv4",
-                return_value="172.20.0.2",
-            ):
-                status = probe.windows_wsl_bridge_status((80, 10000))
-
+    def test_stdio_exempts_only_verified_requested_ports(self):
+        with patch("tiny_swarm_world.infrastructure.adapters.preflight.windows_wsl_bridge_state.stdio_ready",
+                   return_value=True) as ready:
+            status = HostPreflightProbe(Path.cwd()).windows_wsl_bridge_status((80, 10000))
+        ready.assert_called_once_with(Path.cwd(), (80, 10000))
         self.assertTrue(status.prepared)
-        self.assertEqual(status.reason, "prepared")
         self.assertEqual(status.mapped_ports, (80, 10000))
         self.assertEqual(status.missing_ports, ())
-
-    def test_windows_wsl_bridge_status_detects_changed_wsl_ip(self):
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            _write_bridge_state(root, wsl_ip="172.20.0.2", ports=(80,))
-            probe = HostPreflightProbe(
-                root,
-                windows_wsl_bridge_state_path=TEST_BRIDGE_STATE_PATH,
-            )
-
-            with patch(
-                "tiny_swarm_world.infrastructure.adapters.preflight.host_preflight_probe.current_wsl_ipv4",
-                return_value="172.21.0.9",
-            ):
-                status = probe.windows_wsl_bridge_status((80,))
-
-        self.assertFalse(status.prepared)
-        self.assertEqual(status.reason, "wsl_ip_changed")
-        self.assertEqual(status.state_wsl_ip, "172.20.0.2")
-        self.assertEqual(status.current_wsl_ip, "172.21.0.9")
-
-    def test_windows_wsl_bridge_status_detects_missing_expected_ports(self):
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            _write_bridge_state(root, wsl_ip="172.20.0.2", ports=(80,))
-            probe = HostPreflightProbe(
-                root,
-                windows_wsl_bridge_state_path=TEST_BRIDGE_STATE_PATH,
-            )
-
-            with patch(
-                "tiny_swarm_world.infrastructure.adapters.preflight.host_preflight_probe.current_wsl_ipv4",
-                return_value="172.20.0.2",
-            ):
-                status = probe.windows_wsl_bridge_status((80, 10000))
-
-        self.assertFalse(status.prepared)
-        self.assertEqual(status.reason, "missing_ports")
-        self.assertEqual(status.missing_ports, (10000,))
 
     def test_secret_available_uses_environment_without_reading_values(self):
         probe = HostPreflightProbe(Path.cwd())
@@ -894,30 +836,3 @@ def _write_os_signal(root: Path, *parts: str, text: str) -> None:
     target = root.joinpath(*parts)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
-
-
-def _write_bridge_state(root: Path, *, wsl_ip: str, ports: tuple[int, ...]) -> None:
-    target = root / "external-host" / ".tws-wsl-bridge.state.json"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    state = {
-        "contractVersion": 2,
-        "agentMode": "windows-service",
-        "agentStatus": "ready",
-        "serviceName": "TinySwarmWorldWslBridge",
-        "bundleId": "B" * 64,
-        "bundleHashes": {
-            "ports.yaml": "A" * 64,
-            "tws-wsl-bridge-service.ps1": "A" * 64,
-            "tws-wsl-bridge.config.json": "A" * 64,
-            "tws-wsl-bridge.ps1": "A" * 64,
-        },
-        "generatedAt": datetime.now(UTC).isoformat(),
-        "action": "install",
-        "wslIp": wsl_ip,
-        "listenAddress": "0.0.0.0",
-        "mappings": [
-            {"name": f"port-{port}", "listenPort": port, "connectPort": port}
-            for port in ports
-        ],
-    }
-    target.write_text(json.dumps(state), encoding="utf-8")

@@ -28,7 +28,7 @@ def preparation_asset_hashes(repository_root: Path, *, is_wsl: bool) -> tuple[st
     if is_wsl:
         from tiny_swarm_world.infrastructure.host_bindings import windows_bridge_binding
 
-        inputs += windows_bridge_binding(repository_root).identity_assets
+        inputs += (windows_bridge_binding(repository_root),)
     if any(path.is_symlink() or not path.is_file() or any(parent.is_symlink() for parent in path.parents)
            for path in inputs):
         raise RuntimeError("Preparation source/configuration asset is unsafe or unavailable.")

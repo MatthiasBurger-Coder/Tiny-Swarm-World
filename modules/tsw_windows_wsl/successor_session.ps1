@@ -31,13 +31,8 @@ function Assert-TswSuccessorHelper([string]$Module) {
 }
 
 function Get-TswSuccessorLink([hashtable]$Plan, $Task, [object[]]$Entries, [string]$Distro) {
-    $options = $Plan.Clone()
-    foreach ($field in 'Code','Mode','SuccessorPreview','Correlation','Services','RecoveryRepository') {
-        $options.Remove($field)
-    }
-    $review = New-TswSetupPlan $options
-    if ($review.Code -ne 0 -or $review.Mode -cne 'Update' -or $review['SuccessorPreview'] -isnot [bool] -or
-        !$review.SuccessorPreview -or !$Distro.Equals($review.Distro)) { throw 'Expected initial successor preview' }
+    $review = Get-TswReviewedSuccessorPlan $Plan
+    if (!$Distro.Equals($review.Distro)) { throw 'Unexpected successor distribution' }
 
     $sid = Get-TswSessionOwnerSid
     $prefix = "Tiny Swarm World WSL session v1 $sid $Distro recovery-nodes "
@@ -68,12 +63,12 @@ function Get-TswSuccessorLink([hashtable]$Plan, $Task, [object[]]$Entries, [stri
         !$link.Registration.Equals(([guid]$guest.PSChildName).ToString('D')) -or
         !$link.LinuxUser.Equals($review.LinuxUser) -or !$link.InstallationRepository.Equals($review.InstallationRepository) -or
         !$link.ContainsKey('Services')) {
-        throw 'Recovery link does not match the preview'
+        throw 'Recovery link does not match the successor plan'
     }
     foreach ($path in $review.Repository, $review.InstallationRepository) {
         if (($path + '/').StartsWith($link.Repository + '/', [StringComparison]::Ordinal) -or
             ($link.Repository + '/').StartsWith($path + '/', [StringComparison]::Ordinal)) {
-            throw 'Recovery and preview checkouts overlap'
+            throw 'Recovery and management checkouts overlap'
         }
     }
     return $link

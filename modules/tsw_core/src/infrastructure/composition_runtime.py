@@ -586,34 +586,6 @@ def _build_native_linux_host_preparation():
     return NativeLinuxHostPreparation()
 
 
-def _build_wsl_host_preparation(
-    *,
-    script_path: Path,
-    config_path: Path,
-    registry_path: Path,
-    timeout_seconds: float,
-    selected_port_ids: tuple[str, ...] | None = None,
-):
-    from tiny_swarm_world.infrastructure.adapters.host import (
-        WindowsCommandRunner,
-        WslHostPreparation,
-        SelectedPortRegistryRunner,
-    )
-
-    from tiny_swarm_world.application.ports.host import PortWindowsCommandRunner
-
-    runner: PortWindowsCommandRunner = WindowsCommandRunner()
-    if selected_port_ids is not None:
-        runner = SelectedPortRegistryRunner(runner, selected_port_ids)
-    return WslHostPreparation(
-        runner,
-        script_path=script_path,
-        config_path=config_path,
-        port_registry_path=registry_path,
-        timeout_seconds=timeout_seconds,
-    )
-
-
 def build_project_filesystem_inspector() -> ProjectFilesystemInspector:
     return ProjectFilesystemInspector()
 

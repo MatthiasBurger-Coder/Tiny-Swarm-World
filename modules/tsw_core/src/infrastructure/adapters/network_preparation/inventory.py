@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from tiny_swarm_world.application.ports.network_preparation import NetworkPreparationFailure
-from tiny_swarm_world.domain.network_preparation import NetworkAction, NetworkSnapshot
+from tiny_swarm_world.domain.network_preparation import NetworkSnapshot
 from tiny_swarm_world.infrastructure.adapters.incus_preparation import runtime as incus
 from tiny_swarm_world.infrastructure.adapters.incus_preparation.preservation import stable_links
 from tiny_swarm_world.infrastructure.adapters.network_preparation import configuration, firewall_inventory, runtime
@@ -52,7 +52,7 @@ async def inspect_network(self) -> NetworkSnapshot:
     names, ports, exposure = configuration.local_names(self.config_root / "ports.yaml", self.profile, instances)
     listeners = await runtime.privileged(("ss", "-H", "-O", "-ltnpe"))
     provenance = await configuration.verify_listeners(listeners, ports, instances, exposure)
-    firewall = await firewall_inventory.inventory(bridges, ports, owners=owners, is_wsl=self.windows is not None)
+    firewall = await firewall_inventory.inventory(bridges, ports, owners=owners)
     firewall["ports"] = ports
     firewall["desired_rules"] = tuple((chain, rule) for bridge in bridges
         for chain, rules in (("FORWARD", forwarding_rules(bridge)), ("INPUT", input_rules(bridge) if firewall["input_restricted"] else ()))
@@ -63,15 +63,8 @@ async def inspect_network(self) -> NetworkSnapshot:
             "owner": (firewall["ufw"], firewall["owners"], firewall["status"].splitlines()[0]), "foreign_firewall": firewall_foreign(firewall),
             "foreign_hosts": hosts_foreign()}
     actions, observations = await LinuxPlanner(self.config_root, self.proc_root, self._payloads).plan(names, bridges, firewall)
-    windows_state = await self.windows.inspect(links) if self.windows is not None else None
-    if windows_state and windows_state["blockers"]:
-        raise NetworkPreparationFailure("Windows bridge inventory blocked: " + ", ".join(windows_state["blockers"]))
+    windows_state = await self.windows.inspect() if self.windows is not None else None
     linux_ready = not actions
-    if windows_state and windows_state.get("action"):
-        kind = windows_state["action"]
-        action = NetworkAction("windows:" + kind, "windows", f"Existing Windows bridge owner: {kind}, selected distro and observed address.", 180)
-        self._payloads[action.id] = windows_state
-        actions.append(action)
     fingerprint = digest((base, observations, firewall, windows_state))
     return NetworkSnapshot(fingerprint, digest(base), tuple(actions), linux_ready=linux_ready,
-                           bridge_ready=bool(windows_state and windows_state["bridge_ready"]), is_wsl=self.windows is not None)
+                           bridge_ready=bool(windows_state), is_wsl=self.windows is not None)

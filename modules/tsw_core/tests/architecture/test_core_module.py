@@ -11,7 +11,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 import asyncio
 from modules.tsw_core.tests.support.module_fixture import copy_core_source
 
@@ -91,8 +91,9 @@ class CoreModuleTests(unittest.TestCase):
     def test_malformed_host_binding_is_a_blocked_runtime_error(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            manifest = root / "host-bindings.json"
-            with patch.dict(os.environ, {}, clear=True):
+            manifest = root / ".tiny-swarm-world/wsl-host-binding/host-bindings.json"
+            manifest.parent.mkdir(parents=True)
+            with patch.dict(os.environ, {"WSL_DISTRO_NAME": "fixture"}, clear=True):
                 for value in ({}, [], {"windows_bridge": []}, {"windows_bridge": {"script": 7}},
                               {"windows_bridge": {"script": "", "config": "c", "identity_glob": "*"}}):
                     with self.subTest(value=value):
@@ -100,24 +101,22 @@ class CoreModuleTests(unittest.TestCase):
                         with self.assertRaises(RuntimeError):
                             windows_bridge_binding(root)
 
-    def test_changed_binding_cannot_invoke_a_previously_cached_script(self):
+    def test_changed_binding_cannot_authorize_network_preparation(self):
         from tiny_swarm_world.application.ports.network_preparation import NetworkPreparationFailure
         from tiny_swarm_world.infrastructure.adapters.network_preparation.windows import WindowsNetworkPreparation
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "bridge.ps1").write_text("fixture")
-            values = {"windows_bridge": {"script": "bridge.ps1", "config": "config.json", "identity_glob": "*.ps1"}}
-            manifest = root / "host-bindings.json"
-            manifest.write_text(json.dumps(values))
-            runner = Mock()
-            with patch.dict(os.environ, {}, clear=True):
-                adapter = WindowsNetworkPreparation(runner, root, root)
-                values["windows_bridge"]["script"] = "other.ps1"
-                manifest.write_text(json.dumps(values))
+            manifest = root / ".tiny-swarm-world/wsl-host-binding/host-bindings.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({"version": 1, "transport": "stdio", "distro": "fixture"}))
+            (root / ".tiny-swarm-world/stdio.sock").touch()
+            with patch.dict(os.environ, {"WSL_DISTRO_NAME": "fixture"}, clear=True):
+                adapter = WindowsNetworkPreparation(root)
+                self.assertEqual(windows_bridge_binding(root), manifest)
+                manifest.write_text("{}")
                 with self.assertRaises(NetworkPreparationFailure):
-                    asyncio.run(adapter._run("inventory", "fixture", "172.20.1.2", 1))
-            runner.run.assert_not_called()
+                    asyncio.run(adapter.inspect())
 
     def test_host_assets_are_injected_and_still_fingerprinted(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -132,7 +131,7 @@ class CoreModuleTests(unittest.TestCase):
                              "modules/tsw_core/src/infrastructure/composition_network_preparation.py",
                              "modules/tsw_core/src/infrastructure/adapters/network_preparation/files.py",
                              "modules/tsw_core/src/infrastructure/adapters/network_preparation/privileged_files.py",
-                             "external-host/bridge.ps1", "external-host/config.json"):
+                             ".tiny-swarm-world/wsl-host-binding/host-bindings.json"):
                 path = root / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("fixture")
@@ -142,14 +141,12 @@ class CoreModuleTests(unittest.TestCase):
             initial_core = preparation_asset_hashes(root, is_wsl=False)
             shim.write_text("# altered compatibility fixture\n")
             self.assertNotEqual(initial_core, preparation_asset_hashes(root, is_wsl=False))
-            binding = root / "host-bindings.json"
-            binding.write_text(json.dumps({"windows_bridge": {"script": "external-host/bridge.ps1",
-                "config": "external-host/config.json", "identity_glob": "external-host/**/*.ps1"}}))
-            with patch.dict(os.environ, {}, clear=True):
-                supplied = windows_bridge_binding(root)
-                self.assertEqual(supplied.script, root / "external-host/bridge.ps1")
+            binding = root / ".tiny-swarm-world/wsl-host-binding/host-bindings.json"
+            binding.write_text(json.dumps({"version": 1, "transport": "stdio", "distro": "fixture"}))
+            with patch.dict(os.environ, {"WSL_DISTRO_NAME": "fixture"}, clear=True):
+                self.assertEqual(windows_bridge_binding(root), binding)
                 before = preparation_asset_hashes(root, is_wsl=True)
-                supplied.script.write_text("changed")
+                binding.write_text(binding.read_text() + "\n")
                 self.assertNotEqual(before, preparation_asset_hashes(root, is_wsl=True))
                 binding.unlink()
                 # Native core has no dependency on a host binding.

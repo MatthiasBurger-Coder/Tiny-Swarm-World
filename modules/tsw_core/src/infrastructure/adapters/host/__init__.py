@@ -7,10 +7,6 @@ from typing import Any
 
 
 _EXPORTS = {
-    "SelectedPortRegistryRunner": (
-        "tiny_swarm_world.infrastructure.adapters.host.selected_port_registry",
-        "SelectedPortRegistryRunner",
-    ),
     "HostEnvironmentDetector": (
         "tiny_swarm_world.infrastructure.adapters.host.host_environment_detector",
         "HostEnvironmentDetector",
@@ -38,14 +34,6 @@ _EXPORTS = {
     "NativeLinuxHostPreparation": (
         "tiny_swarm_world.infrastructure.adapters.host.native_linux_host_preparation",
         "NativeLinuxHostPreparation",
-    ),
-    "WindowsCommandRunner": (
-        "tiny_swarm_world.infrastructure.adapters.host.windows_command_runner",
-        "WindowsCommandRunner",
-    ),
-    "WslHostPreparation": (
-        "tiny_swarm_world.infrastructure.adapters.host.wsl_host_preparation",
-        "WslHostPreparation",
     ),
 }
 

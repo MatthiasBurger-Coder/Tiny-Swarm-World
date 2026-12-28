@@ -24,8 +24,6 @@ from tiny_swarm_world.application.ports.installation import (
     HostRuntime,
     InstallerError,
     WINDOWS_EXPOSURE_ENVIRONMENT,
-    WINDOWS_WSL_BRIDGE_MAX_AGE_SECONDS,
-    WINDOWS_WSL_BRIDGE_TEST_STATE_ENVIRONMENT,
     WindowsWslBridgeGuardResult,
 )
 
@@ -115,19 +113,12 @@ def _windows_wsl_bridge_guard(
     env: Mapping[str, str],
     cwd: Path,
 ) -> WindowsWslBridgeGuardResult:
+    from tiny_swarm_world.infrastructure.adapters.preflight.stdio_bridge import SOCKET_PATH
     from tiny_swarm_world.infrastructure.adapters.preflight.windows_wsl_bridge_state import (
-        configured_windows_wsl_bridge_state_path,
+        windows_wsl_bridge_status,
     )
 
-    configured_state_path = configured_windows_wsl_bridge_state_path(env)
-    test_state_path = env.get(WINDOWS_WSL_BRIDGE_TEST_STATE_ENVIRONMENT, "").strip()
-    if env.get("TSW_INSTALL_TEST_MODE") == "1" and test_state_path:
-        configured_state_path = Path(test_state_path)
-    state_path = (
-        configured_state_path
-        if configured_state_path.is_absolute()
-        else cwd / configured_state_path
-    )
+    state_path = cwd / SOCKET_PATH
     expected_ports = _windows_wsl_bridge_expected_ports(
         cwd,
         infra_root=Path(env["TSW_INFRA_ROOT"]) if env.get("TSW_INFRA_ROOT") else None,
@@ -143,26 +134,7 @@ def _windows_wsl_bridge_guard(
             state_path,
             expected_ports=expected_ports,
         )
-    if not state_path.exists():
-        return WindowsWslBridgeGuardResult(
-            False,
-            "state_missing",
-            state_path,
-            expected_ports=expected_ports,
-            missing_ports=expected_ports,
-        )
-    from tiny_swarm_world.infrastructure.adapters.preflight.windows_wsl_bridge_state import (
-        current_wsl_ipv4,
-        windows_wsl_bridge_status,
-    )
-
-    status = windows_wsl_bridge_status(
-        cwd,
-        expected_ports,
-        state_path=configured_state_path,
-        max_age_seconds=WINDOWS_WSL_BRIDGE_MAX_AGE_SECONDS,
-        current_wsl_ipv4=current_wsl_ipv4,
-    )
+    status = windows_wsl_bridge_status(cwd, expected_ports)
     return WindowsWslBridgeGuardResult(
         status.prepared,
         status.reason,

@@ -9,6 +9,14 @@ from tiny_swarm_world.infrastructure.adapters.clients.lxc.swarm.swarm_stack_runt
 )
 
 
+def asset_digest_script(destination: str) -> str:
+    """Observe the published file without creating directories or following a symlink."""
+    return (
+        f"set -eu; target={_quote_remote_path(destination)}; "
+        '[ ! -L "$target" ]; [ -f "$target" ]; sha256sum < "$target"'
+    )
+
+
 def asset_write_script(destination: str, content: str) -> str:
     """Protect live assets from truncated input; final local writes are not atomic.
 

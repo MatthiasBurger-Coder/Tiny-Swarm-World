@@ -129,6 +129,7 @@ Cross-references from other parts do not change that ownership.
 * link:{handbook-root}handbook/02-architecture/arc42/09_decisions/adr-traefik-https-ingress-existing-ca.adoc[adr-traefik-https-ingress-existing-ca.adoc]
 * link:{handbook-root}handbook/02-architecture/arc42/09_decisions/adr-traefik-managed-or-operator-ca.adoc[adr-traefik-managed-or-operator-ca.adoc]
 * link:{handbook-root}handbook/02-architecture/arc42/09_decisions/adr-windows-wsl-bridge-service-agent.adoc[adr-windows-wsl-bridge-service-agent.adoc]
+* link:{handbook-root}handbook/02-architecture/arc42/09_decisions/adr-windows-wsl-stdio-bridge.adoc[adr-windows-wsl-stdio-bridge.adoc]
 * link:{handbook-root}handbook/02-architecture/arc42/09_decisions/adr-windows-wsl-lifecycle-preparation.adoc[adr-windows-wsl-lifecycle-preparation.adoc]
 * link:{handbook-root}handbook/02-architecture/arc42/09_decisions/adr-wsl-capacity-adaptation.adoc[adr-wsl-capacity-adaptation.adoc]
 * link:{handbook-root}handbook/02-architecture/arc42/09_decisions/adr-wsl-install-reconciliation.adoc[adr-wsl-install-reconciliation.adoc]

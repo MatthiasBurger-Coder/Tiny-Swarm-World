@@ -1,25 +1,3 @@
-function Assert-TswProtectedPath($Path) {
-    $item = Get-Item -LiteralPath $Path -Force
-    $acl = Get-Acl -LiteralPath $Path
-    $trusted = 'S-1-5-18','S-1-5-32-544'
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint -or
-        $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) {
-        throw 'Expected an administrator-owned physical path'
-    }
-    foreach ($rule in $acl.Access) {
-        if ($rule.AccessControlType -eq 'Allow' -and
-            $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $trusted -and
-            ([int]$rule.FileSystemRights -band (-bnot 0x1200a9))) { throw 'Unexpected write access' }
-    }
-}
-
-function Assert-TswInventoryProtection {
-    $root = 'C:\ProgramData\TinySwarmWorld'
-    foreach ($path in $root,"$root\SessionInventory","$root\SessionInventory\result.json") {
-        Assert-TswProtectedPath $path
-    }
-}
-
 function Assert-TswSessionRegistration([object[]]$Entries, [string]$Distro) {
     # Lxss may include metadata keys alongside the distribution registrations.
     $guests = @($Entries | Where-Object {
@@ -63,8 +41,11 @@ function Assert-TswSessionConsent([bool]$Apply, [bool]$StartNodes, [bool]$Approv
     }
 }
 
-function Set-TswSessionResult($Path, $Digest, [ValidateSet('preflight-unverified','nodes-unverified','nodes-verified','services-unverified','services-verified')]$Result) {
+function Set-TswSessionResult($Path, $Digest, [ValidateSet('preflight-unverified','nodes-unverified','nodes-verified','nodes-failed','services-unverified','services-verified','services-failed')]$Result,
+    [ValidateSet('identity','recovery','initial','second','before-claim','final','routes','verification')][string]$Phase) {
     $time = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
+    if ($Phase -and $Result -cne 'services-failed') { throw 'Unexpected failure phase' }
+    if ($Phase) { $time += " $Phase" }
     Write-TswCheckpoint $Path "$Digest $time $Result" $true
 }
 
@@ -74,10 +55,12 @@ function Get-TswSessionResult($Path, $Digest, [switch]$Services) {
     try {
         $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
         if ($item.Length -gt 160 -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $unknown }
-        $allowed = if ($Services) { 'services-unverified|services-verified' } else { 'preflight-unverified|nodes-unverified|nodes-verified' }
-        $pattern = '^' + [regex]::Escape($Digest) + ' ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z) (' + $allowed + ')\z'
+        $allowed = if ($Services) { 'services-unverified|services-verified|services-failed' } else { 'preflight-unverified|nodes-unverified|nodes-verified|nodes-failed' }
+        $phase = if ($Services) { '(?:(identity|recovery|initial|second|before-claim|final|routes|verification) (?=services-failed))?' } else { '' }
+        $pattern = '^' + [regex]::Escape($Digest) + ' ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z) ' + $phase + '(?<result>' + $allowed + ')\z'
         if ([IO.File]::ReadAllText($Path) -cmatch $pattern) {
-            return "Last session check at $($Matches[1]) reported $($Matches[2])."
+            $detail = if ($Services -and $Matches[2]) { " Phase $($Matches[2])." } else { '' }
+            return "Last session check at $($Matches[1]) reported $($Matches['result']).$detail"
         }
     } catch { return $unknown }
     return $unknown

@@ -187,6 +187,22 @@ def _prepare_remaining(*, read_only: bool, service_profile: str) -> int:
     return result
 
 
+def _python_readiness(prepared_python: Path) -> tuple[bool, bool]:
+    """Return readiness and whether managed WSL stages require the checkout interpreter."""
+    from tiny_swarm_world.infrastructure import composition_installation as installer
+
+    env = os.environ
+    binding = Path.cwd() / ".tiny-swarm-world/wsl-host-binding/host-bindings.json"
+    require_venv = (env.get("TSW_HOST_BINDINGS_PATH") == str(binding)
+                    and installer.detect_host_runtime(env).name == "wsl2")
+    if not require_venv and installer._python_imports_available(sys.executable, env):
+        return True, False
+    if not prepared_python.is_file():
+        return False, require_venv
+    _validate_mutation_paths(is_wsl=installer.detect_host_runtime(env).name == "wsl2")
+    return installer._python_imports_available(prepared_python.as_posix(), env), require_venv
+
+
 def _prepare_python_dependencies(*, read_only: bool, service_profile: str = "service-access") -> int:
     from tiny_swarm_world.infrastructure import composition_installation as installer
 
@@ -194,11 +210,7 @@ def _prepare_python_dependencies(*, read_only: bool, service_profile: str = "ser
     paths = installer._paths_from_env(env, Path.cwd())
     prepared_python = paths.native_linux_venv / "bin" / "python"
     try:
-        ready = installer._python_imports_available(sys.executable, env)
-        if not ready and prepared_python.is_file():
-            runtime = installer.detect_host_runtime(env)
-            _validate_mutation_paths(is_wsl=runtime.name == "wsl2")
-            ready = installer._python_imports_available(prepared_python.as_posix(), env)
+        ready, require_venv = _python_readiness(prepared_python)
     except (installer.InstallerError, OSError, RuntimeError):
         print("BLOCKED: Python probe failed or timed out. Next: ./modules/tsw_native_linux/boostrap/prepare_linux.sh --dry-run", file=sys.stderr)
         return 2
@@ -206,7 +218,8 @@ def _prepare_python_dependencies(*, read_only: bool, service_profile: str = "ser
         print("Python dependencies are already prepared; services are not verified.")
         report_standalone_next("./modules/tsw_native_linux/boostrap/prepare_linux.sh", "--preflight")
         return 0
-    print("Python dependencies are missing from the system interpreter and prepared venv.")
+    print("The checkout Python environment needs preparation." if require_venv else
+          "Python dependencies are missing from the system interpreter and prepared venv.")
     if read_only:
         return report_pending("No Python environment was changed.")
     try:
@@ -230,9 +243,9 @@ def _prepare_python_dependencies(*, read_only: bool, service_profile: str = "ser
         if _validate_mutation_paths(is_wsl=runtime.name == "wsl2") != identity:
             raise RuntimeError("Python release assets changed after consent.")
         print(f"Python preparation evidence: {record_python_preparation('started', writer=python_evidence)}")
-        python_bin = installer.ensure_python_environment(
-            runtime, paths, env
-        )
+        python_bin = installer.ensure_python_environment(runtime, paths, env, require_venv=require_venv)
+        if require_venv and python_bin != prepared_python.as_posix():
+            raise installer.InstallerError("Preparation did not return the required checkout interpreter.")
         if not installer._python_imports_available(python_bin, env):
             raise installer.InstallerError("Prepared Python dependencies are not importable.")
         record_python_preparation("succeeded", writer=python_evidence)

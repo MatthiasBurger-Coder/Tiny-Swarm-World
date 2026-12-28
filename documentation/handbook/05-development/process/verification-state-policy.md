@@ -5,6 +5,29 @@ live, browser, installation, or external quality checks apply to a change.
 It is referenced by `AGENTS.md`, `QUALITY.md`, the workflow processes, and the
 issue-completion discipline.
 
+## Disposable test systems
+
+These rules apply across all issues and workflows on designated native Linux,
+Windows and WSL test systems. They do not authorize changes to development
+workspaces, unrelated distributions, shared settings or user data.
+
+- Keep the host operating system installed. No host snapshot, restore point
+  or backup is required for testing or cleanup. Reset only TSW-owned test
+  state. Preserve the evidence for each run.
+- If a system stops responding, restart the affected guest or host within
+  the authorized scope. Between runs, adjust the configuration or version of
+  affected test services, update them in place or reinstall them as needed.
+  Verify service health and record the versions used for the next run.
+- Start independent live installation tests with a fresh TSW installation.
+  Keep the Windows reset and fresh deployment rule for every independent
+  Windows run. Coordinate Windows and WSL through the orchestrator, Windows
+  agent and WSL agent. Native Linux checks use their own verified context.
+- Preserve state across steps of a repeat, upgrade or recovery scenario.
+  Record unplanned restarts and manual repairs as interventions. They cannot
+  establish automatic recovery. Keep the original result when retesting.
+- Reuse valid approvals for the same scope. Identify missing prerequisites
+  and supply them when authorized. Request only missing permissions.
+
 ## Cross-platform rehearsal (#613)
 
 | Requirement | Procedure | Evidence |

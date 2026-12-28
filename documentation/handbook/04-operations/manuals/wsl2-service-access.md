@@ -1,6 +1,6 @@
 # WSL2 service access on a Windows test PC
 
-**RC11 only.** Use the tagged checkout for all commands below. For the earlier Windows service bridge on main, use the [previous runbook](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/6134a15bb0eb784987be50b715c0612b64d33d5d/documentation/handbook/04-operations/manuals/wsl2-service-access.md). Never mix bridge implementations.
+**RC11 only.** Use the tagged checkout for all commands below. For the earlier Windows service bridge, use the [previous runbook](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/6134a15bb0eb784987be50b715c0612b64d33d5d/documentation/handbook/04-operations/manuals/wsl2-service-access.md). Never mix bridge implementations.
 
 Start with [the Windows mode guide](../../03-user-guide/user_guide/windows-preparation.md).
 Use this checklist for **each installation** and after a change of guest,
@@ -897,12 +897,17 @@ For isolated recovery observations, authenticate to Portainer afresh each
 time and compare the same marker. Keep tokens out of evidence.
 
 Before a #579 campaign, provision the
-[trusted controller key and independent audit pin](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/modules/tsw_windows_wsl/ACCEPTANCE.md#runner-trust-and-evidence).
+[trusted controller key and independent audit pin](../../../../modules/tsw_windows_wsl/ACCEPTANCE.md#runner-trust-and-evidence).
 Keep each signed JSON report with its content-addressed observations.
 Unsigned earlier runs cannot qualify a new campaign.
 
+For an older product candidate, follow the
+[isolated upgrade diagnostics procedure](../../../../modules/tsw_windows_wsl/ACCEPTANCE.md#isolated-upgrade-diagnostics)
+to run observations from the pinned management checkout. Keep diagnostics
+separate from signed acceptance evidence.
+
 For each #579 source installation, follow the
-[source preparation and inspection contract](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/modules/tsw_windows_wsl/ACCEPTANCE.md#lab-contract).
+[source preparation and inspection contract](../../../../modules/tsw_windows_wsl/ACCEPTANCE.md#lab-contract).
 Use the original guest CLI at `17807468`. After explicit linked recovery
 activation, inspect the separately approved draft with `-InspectSource`.
 Review the six private digests before approving the final plan. A draft
@@ -913,7 +918,7 @@ with 20 replicas and one completed `pulsar_pulsar-manager-bootstrap`.
 Keep all 19 names in the plan. Count only the 20 running replicas in this
 fixture. Verify the latest bootstrap task separately at 0/1, state
 `complete`, exit code 0. A running retry or a failed latest task blocks
-the upgrade. See the [cluster regression](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/modules/tsw_windows_wsl/tests/test_acceptance.py).
+the upgrade. See the [cluster regression](../../../../modules/tsw_windows_wsl/tests/test_acceptance.py).
 
 For the original schema 2 installation with no external overrides, use
 `markers: manifest-v2` in the upgrade specification. The probe checks the

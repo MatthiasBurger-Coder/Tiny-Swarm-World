@@ -38,15 +38,18 @@ def ensure_python_environment(
     host_runtime: HostRuntime,
     paths: InstallerPaths,
     env: Mapping[str, str],
+    *,
+    require_venv: bool = False,
 ) -> str:
     python_bin = "python3"
-    if env.get("TSW_INSTALL_SKIP_NATIVE_DEPENDENCY_BOOTSTRAP") == "1":
-        return python_bin
-    if _python_imports_available(python_bin, env):
+    skip = env.get("TSW_INSTALL_SKIP_NATIVE_DEPENDENCY_BOOTSTRAP") == "1"
+    if not require_venv and (skip or _python_imports_available(python_bin, env)):
         return python_bin
     venv_python = paths.native_linux_venv / "bin" / "python"
     if venv_python.is_file() and _python_imports_available(venv_python.as_posix(), env):
         return venv_python.as_posix()
+    if skip:
+        raise InstallerError("Required checkout venv is unavailable and dependency bootstrap is disabled.")
     runtime_label = "WSL" if host_runtime.name == "wsl2" else "Native Linux"
     print(
         f"{runtime_label} Python dependencies are missing; preparing {paths.native_linux_venv.as_posix()}.",

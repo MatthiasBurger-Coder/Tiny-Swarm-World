@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from modules.tsw_windows_wsl.access import https, nodes
+from modules.tsw_windows_wsl.access import install_units, nodes
 
 HAS_CRYPTO = importlib.util.find_spec("cryptography") is not None
 if HAS_CRYPTO:
@@ -17,7 +17,7 @@ if HAS_CRYPTO:
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
     from modules.tsw_windows_wsl import wsl_access as access
-    from modules.tsw_windows_wsl.access import authority, install_units
+    from modules.tsw_windows_wsl.access import authority
 
 
 class NetworkTests(unittest.TestCase):
@@ -32,28 +32,20 @@ class NetworkTests(unittest.TestCase):
                 nodes.main()
             start.assert_not_called()
 
-    def test_only_redirected_gateway_connections(self):
-        guest, gateway = "192.0.2.3", "192.0.2.1"
-        def original(port):
-            return b"\x02\x00" + port.to_bytes(2, "big") + socket.inet_aton(guest) + bytes(8)
-        self.assertTrue(https.allowed(gateway, original(443), guest, gateway))
-        self.assertFalse(https.allowed(gateway, original(54443), guest, gateway))
-        self.assertFalse(https.allowed(guest, original(443), guest, gateway))
-        self.assertFalse(https.allowed(gateway, original(443), gateway, gateway))
-        rules = https.rules(guest, gateway)
-        self.assertIn('iifname "eth0" ip saddr 192.0.2.1 ip daddr 192.0.2.3 tcp dport 443', rules)
-        self.assertIn("tcp dport 54443 drop", rules)
+    def test_legacy_relay_or_open_internal_port_blocks_stdio(self):
+        with patch.object(install_units, "systemctl", side_effect=["active", "not-found", "not-found"]), \
+                patch.object(install_units.subprocess, "check_output", side_effect=[b"*:54443", b""]) as read:
+            with self.assertRaisesRegex(ValueError, "previous HTTPS relay"):
+                install_units.check_transport()
+            read.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "listener"):
+                install_units.check_transport()
+            install_units.check_transport()
+            read.assert_called_with(["/usr/bin/ss", "-ltnH", "sport = :54443"], timeout=5)
 
     def test_foreign_listener_is_rejected(self):
         with self.assertRaises(RuntimeError):
             nodes.check_listener(['LISTEN 0 64 0.0.0.0:443 *:* users:(("other",pid=1))'])
-
-    def test_stop_does_not_remove_foreign_table(self):
-        with patch.object(https.sys, "argv", ["relay", "stop"]), patch.object(https, "HANDLE") as handle, \
-                patch.object(https, "table_handle", return_value="23"), patch.object(https, "read") as read:
-            handle.read_text.return_value = "22"
-            https.main()
-            read.assert_not_called()
 
 
 @unittest.skipUnless(HAS_CRYPTO, "Requires guest python3-cryptography")
@@ -70,7 +62,7 @@ class GuestTests(unittest.TestCase):
             patch.object(access.workspace, "probe"),
             patch.object(access.workspace, "check_tls", side_effect=ValueError("tls")) as tls,
             patch.object(access.binding, "prepare") as prepare,
-            patch.object(https, "addresses") as addresses,
+            patch.object(install_units, "check_transport") as transport,
         ):
             with self.assertRaisesRegex(ValueError, "state"):
                 access.run(args)
@@ -79,7 +71,7 @@ class GuestTests(unittest.TestCase):
                 access.run(args)
             tls.assert_called_once_with(args.tls_root)
             prepare.assert_not_called()
-            addresses.assert_not_called()
+            transport.assert_not_called()
 
     def test_guest_dns_rejects_mixed_answers_and_missing_routes(self):
         local = (2, 1, 6, "", ("127.0.0.1", 443))
@@ -126,50 +118,46 @@ class GuestTests(unittest.TestCase):
                 access.export_when_ready(None, "")
             self.assertEqual(action.call_count, 3)
 
+    def mock_guest(self):
+        self.enterContext(patch.object(install_units.os, "geteuid", return_value=0))
+        self.enterContext(patch.object(install_units.subprocess, "check_output", return_value="wsl"))
+        self.enterContext(patch.object(install_units, "check_transport"))
+        self.enterContext(patch.object(Path, "read_text", return_value="wsl2"))
+        self.enterContext(patch.object(nodes, "inventory", return_value=[]))
+        self.enterContext(patch.object(nodes, "listeners",
+                                      return_value=['LISTEN 0 64 127.0.0.1:443 *:* users:(("incusd",pid=2))']))
+
+    @staticmethod
+    def systemctl(*args, **kwargs):
+        if "FragmentPath" in args:
+            return "/etc/systemd/system/" + args[-1]
+        if "LoadState" in args:
+            return "not-found"
+        return {"is-active": "active", "is-enabled": "enabled"}.get(args[0], "")
+
     def test_already_active_is_noop_and_foreign_state_blocks(self):
-        with patch.object(install_units.os, "geteuid", return_value=0), \
-                patch.object(https, "read", return_value="wsl"), patch.object(Path, "read_text", return_value="wsl2"), \
-                patch.object(nodes, "inventory", return_value=[]), patch.object(nodes, "listeners",
-                return_value=['LISTEN 0 64 127.0.0.1:443 *:* users:(("incusd",pid=2))']), \
-                patch.object(install_units, "compare", return_value=True), patch.object(https, "HANDLE") as handle, \
-                patch.object(https, "table_handle", return_value="3"), patch.object(install_units, "systemctl") as ctl:
-            def observed(*args, **kwargs):
-                if "FragmentPath" in args:
-                    return "/etc/systemd/system/" + args[-1]
-                if "DropInPaths" in args:
-                    return ""
-                return {"is-active": "active", "is-enabled": "enabled"}[args[0]]
-            ctl.side_effect = observed
-            handle.read_text.return_value = "3"
+        self.mock_guest()
+        with patch.object(install_units, "compare", return_value=True), \
+                patch.object(install_units, "systemctl", side_effect=self.systemctl) as ctl:
             install_units.install({}, True)
-            handle.read_text.return_value = "4"
+            self.assertNotIn("enable", [call.args[0] for call in ctl.call_args_list])
+            ctl.side_effect = ["/foreign"]
             with self.assertRaises(ValueError):
                 install_units.install({}, True)
 
     def test_fresh_guest_preview_writes_nothing_and_apply_preserves_existing_files(self):
-        with tempfile.TemporaryDirectory() as temp, patch.object(install_units.os, "geteuid", return_value=0), \
-                patch.object(https, "read", side_effect=lambda command, *args: "wsl" if "virt" in command else ""), \
-                patch.object(Path, "read_text", return_value="wsl2"), patch.object(nodes, "inventory", return_value=[]), \
-                patch.object(nodes, "listeners", return_value=['LISTEN 0 64 127.0.0.1:443 *:* users:(("incusd",pid=2))']), \
-                patch.object(https, "table_handle", return_value=None), patch.object(https, "HANDLE") as handle, \
-                patch.object(https, "addresses", return_value=("192.0.2.3", "192.0.2.1")), \
-                patch.object(install_units.subprocess, "run") as nft, patch.object(install_units, "systemctl") as ctl, \
-                patch.object(install_units, "relay_owned", return_value=True), patch.object(install_units, "files") as files, \
+        self.mock_guest()
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(install_units, "systemctl", side_effect=self.systemctl) as ctl, \
+                patch.object(install_units, "files") as files, \
                 patch.object(install_units, "compare", side_effect=[False, False, True, False]):
-            handle.exists.return_value = False
             target = Path(temp) / "nodes.py"
             files.return_value = {target: b"original"}
-            def observed(*args, **kwargs):
-                if "FragmentPath" in args:
-                    return "/etc/systemd/system/" + args[-1]
-                return "not-found" if "LoadState" in args else ""
-            ctl.side_effect = observed
             install_units.install({}, False)
             self.assertFalse(target.exists())
-            self.assertIn("--check", nft.call_args.args[0])
             install_units.install({}, True)
             self.assertEqual(target.read_bytes(), b"original")
-            ctl.assert_any_call("enable", "--now", install_units.RELAY)
+            ctl.assert_any_call("enable", "--now", install_units.START)
             target.write_bytes(b"other")
             with self.assertRaises(FileExistsError):
                 install_units.install({}, True)

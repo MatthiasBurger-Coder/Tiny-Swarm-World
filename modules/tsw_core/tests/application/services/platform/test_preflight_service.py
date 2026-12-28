@@ -610,7 +610,7 @@ class TestPreflightService(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.passed)
         self.assertEqual(bridge_check.category.value, "WINDOWS_EXPOSURE")
         self.assertIn("Windows <-> WSL bridge is not prepared", bridge_check.message)
-        self.assertIn("Windows bridge installation tooling is no longer shipped", bridge_check.remediation)
+        self.assertIn("Start the stdio bridge", bridge_check.remediation)
         self.assertEqual(bridge_check.evidence["missing_ports"], "80,10000")
 
     async def test_wsl2_live_preflight_reports_stale_bridge_refresh_guidance(self):
@@ -635,7 +635,7 @@ class TestPreflightService(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(result.passed)
         self.assertEqual(bridge_check.evidence["state_age_seconds"], "42")
-        self.assertIn("Restart-Service", bridge_check.remediation)
+        self.assertIn("Start the stdio bridge", bridge_check.remediation)
 
     async def test_wsl2_live_preflight_passes_when_windows_bridge_state_is_prepared(self):
         result = await PreflightService(

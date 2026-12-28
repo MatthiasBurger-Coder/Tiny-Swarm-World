@@ -23,9 +23,6 @@ from tiny_swarm_world.domain.host_environment import HostEnvironmentKind, HostEn
 from tiny_swarm_world.domain.preflight import WindowsWslBridgeStatus
 from tiny_swarm_world.infrastructure.adapters.host import HostEnvironmentDetector
 from tiny_swarm_world.infrastructure.adapters.preflight.windows_wsl_bridge_state import (
-    DEFAULT_WINDOWS_WSL_BRIDGE_STATE_MAX_AGE_SECONDS,
-    configured_windows_wsl_bridge_state_path,
-    current_wsl_ipv4,
     windows_wsl_bridge_status,
 )
 from tiny_swarm_world.infrastructure.adapters.preflight.service_probes.registry import (
@@ -56,8 +53,6 @@ class HostPreflightProbe(PortHostPreflightProbe):
         os_root: Path | None = None,
         project_paths: ProjectPaths | None = None,
         host_environment_detector: PortHostEnvironmentDetector | None = None,
-        windows_wsl_bridge_state_max_age_seconds: int = DEFAULT_WINDOWS_WSL_BRIDGE_STATE_MAX_AGE_SECONDS,
-        windows_wsl_bridge_state_path: Path | None = None,
         process_runner: ProcessRunner | None = None,
         service_probe_registry: ServiceProbeRegistry | None = None,
     ):
@@ -74,10 +69,6 @@ class HostPreflightProbe(PortHostPreflightProbe):
             COMMON_LINUX_EXECUTABLE_DIRECTORIES
             if executable_fallback_directories is None
             else executable_fallback_directories
-        )
-        self.windows_wsl_bridge_state_max_age_seconds = windows_wsl_bridge_state_max_age_seconds
-        self.windows_wsl_bridge_state_path = (
-            windows_wsl_bridge_state_path or configured_windows_wsl_bridge_state_path()
         )
         self.process_runner = process_runner or SubprocessProcessRunner()
         self.service_probe_registry = service_probe_registry or default_service_probe_registry(
@@ -235,13 +226,7 @@ class HostPreflightProbe(PortHostPreflightProbe):
         self,
         expected_ports: Sequence[int],
     ) -> WindowsWslBridgeStatus:
-        return windows_wsl_bridge_status(
-            self.root,
-            expected_ports,
-            state_path=self.windows_wsl_bridge_state_path,
-            max_age_seconds=self.windows_wsl_bridge_state_max_age_seconds,
-            current_wsl_ipv4=current_wsl_ipv4,
-        )
+        return windows_wsl_bridge_status(self.root, expected_ports)
 
     def _tracked_text_files(self) -> tuple[Path, ...]:
         suffixes = {".py", ".sh", ".yaml", ".yml", ".json", ".md", ".adoc"}

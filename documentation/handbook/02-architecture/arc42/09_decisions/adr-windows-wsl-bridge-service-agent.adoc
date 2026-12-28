@@ -1,7 +1,7 @@
 = ADR: Windows Service Agent for WSL Bridge Reconciliation
 
 *Date:* 2026-07-11
-*Status:* Accepted; live migration and recovery verified on 2026-07-12 by the
+*Status:* Superseded by link:adr-windows-wsl-stdio-bridge.adoc[owner-session HTTP/2 bridge] on 2026-12-26. Previously accepted, live migration and recovery verified on 2026-07-12 by the
 follow-up workflow
 *Decision makers:* Tiny Swarm World architecture governance, with requirement,
 security, test, and operations review for the live-install recovery follow-up

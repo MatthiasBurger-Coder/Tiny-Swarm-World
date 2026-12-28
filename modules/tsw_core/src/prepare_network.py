@@ -59,8 +59,13 @@ async def prepare(*, read_only: bool, service_profile: str) -> int:
         return 2
     for action in plan.actions:
         print(f"Network plan: {action.id}; {action.description}; timeout={action.timeout_seconds:g}s; retries=0.")
+    if plan.is_wsl and not plan.bridge_ready:
+        if read_only:
+            return report_pending("The Windows session must start the stdio bridge before network preparation.")
+        print("BLOCKED: Start the Windows session's stdio bridge first.")
+        return 2
     if plan.verified:
-        print("READY: Linux network prerequisites and applicable Windows bridge registration/configuration/agent observed. Endpoints and login UNVERIFIED; services_verified=false.")
+        print("READY: Linux network prerequisites and applicable Windows stdio bridge observed. Endpoints and login UNVERIFIED; services_verified=false.")
         return 0
     if read_only:
         if plan.actions:

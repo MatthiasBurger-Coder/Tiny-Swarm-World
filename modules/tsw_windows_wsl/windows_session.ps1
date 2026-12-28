@@ -90,10 +90,6 @@ if ($Remove) {
     return
 }
 
-$config = Join-Path $env:ProgramData 'TinySwarmWorld\WslBridge\bundle\tws-wsl-bridge.config.json'
-$bridge = Get-Content -Raw -LiteralPath $config | ConvertFrom-Json
-if ($bridge.distro -cne $Distro -or $bridge.listenAddress -ne '127.0.0.1' -or
-    $bridge.hostsAddress -ne '127.0.0.1') { throw 'Bridge target or loopback binding differs' }
 $entries = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' |
     ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath })
 if ($UpdateSnapshot) {

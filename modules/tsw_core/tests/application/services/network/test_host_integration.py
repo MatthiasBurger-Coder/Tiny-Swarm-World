@@ -96,7 +96,7 @@ class TestNetworkDoctorService(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(report.passed)
         self.assertIn("Runtime: native-linux", rendered)
         self.assertIn("WINDOWS_WSL_NOT_APPLICABLE", rendered)
-        self.assertIn("WINDOWS_PORTPROXY_NOT_APPLICABLE", rendered)
+        self.assertIn("WINDOWS_STDIO_NOT_APPLICABLE", rendered)
 
     async def test_unsupported_host_stops_before_network_or_incus_probes(self):
         probe = _UnsupportedHostProbe()

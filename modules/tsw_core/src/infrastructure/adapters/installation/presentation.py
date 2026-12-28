@@ -160,7 +160,6 @@ def _suggested_checks_for_phase(name: str, *, log_text: str = "") -> tuple[str, 
             commands = [
                 "./tsw doctor network",
                 "./tsw network repair --linux-forwarding --apply",
-                "powershell.exe -ExecutionPolicy Bypass -File .\\bootstrap\\windows\\doctor-portproxy.ps1",
             ]
         else:
             commands = [
@@ -228,10 +227,6 @@ def _safe_installer_line_value(value: str) -> str:
 
 
 def _windows_wsl_bridge_suggested_commands(reason: str) -> tuple[str, ...]:
-    if reason in {"wsl_ip_changed", "state_stale_by_age", "agent_not_ready"}:
-        return (
-            'powershell.exe -NoProfile -Command "Restart-Service -Name TinySwarmWorldWslBridge"',
-        )
     return ()
 
 
@@ -241,7 +236,7 @@ def _print_windows_wsl_bridge_failure(
 ) -> None:
     print("[FAIL] Windows <-> WSL bridge is not prepared.", file=sys.stderr)
     print(f"Reason: {guard.reason}", file=sys.stderr)
-    print(f"State file: {_relative_display_path(guard.state_path)}", file=sys.stderr)
+    print(f"Bridge socket: {_relative_display_path(guard.state_path)}", file=sys.stderr)
     if guard.current_wsl_ip or guard.state_wsl_ip:
         print(f"Current WSL IP: {guard.current_wsl_ip or 'unknown'}", file=sys.stderr)
         print(f"State WSL IP: {guard.state_wsl_ip or 'unknown'}", file=sys.stderr)
@@ -251,12 +246,7 @@ def _print_windows_wsl_bridge_failure(
             file=sys.stderr,
         )
     print("", file=sys.stderr)
-    print("Windows bridge installation tooling is no longer shipped in this checkout.", file=sys.stderr)
-    if guard.reason in {"wsl_ip_changed", "state_stale_by_age", "agent_not_ready"}:
-        print("", file=sys.stderr)
-        print("Or restart the existing Windows bridge service:", file=sys.stderr)
-        print("  Restart-Service -Name TinySwarmWorldWslBridge", file=sys.stderr)
-    print("", file=sys.stderr)
+    print("Start the stdio bridge in the selected Windows session and verify its loopback listeners.", file=sys.stderr)
     print("To run WSL2 without Windows localhost exposure, set:", file=sys.stderr)
     print("  TSW_WINDOWS_EXPOSURE=disabled", file=sys.stderr)
     print(f"Evidence directory: {evidence_dir.as_posix()}", file=sys.stderr)
@@ -430,7 +420,7 @@ def _setup_failure_guidance_lines(log_text: str) -> tuple[str, ...]:
         "    ./tsw network repair --linux-forwarding --apply",
         "  If DNS or HTTP egress is blocked for another reason, fix that domain before",
         "  rerunning install.sh. The installer does not change iptables, Incus runtime",
-        "  files, WSL mode, Windows portproxy, or Windows Firewall automatically.",
+        "  files, WSL mode, Windows listeners, or Windows Firewall automatically.",
     )
 
 

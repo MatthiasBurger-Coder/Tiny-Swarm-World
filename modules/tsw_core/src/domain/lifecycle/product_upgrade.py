@@ -48,6 +48,7 @@ WSL_BETA_SOURCE = ProductRelease(
 # Publication review supplies exact release, revision, lock and reader metadata.
 # Preview entries never extend PRODUCT_UPGRADE_TARGETS (live and recovery).
 WSL_SUCCESSORS: tuple[ProductRelease, ...] = ()
+WSL_EXECUTABLE_REVISIONS: tuple[str, ...] = ()
 
 
 def wsl_successor(tag: str) -> ProductRelease | None:
@@ -62,6 +63,16 @@ def wsl_successor(tag: str) -> ProductRelease | None:
             or target.product.revision in {SOURCE_REVISION, TARGET_REVISION, WSL_BETA_SOURCE.product.revision}
             or target.product.config_schema != 1 or 2 not in target.supported_manifest_schemas):
         raise ValueError('Invalid or ambiguous WSL successor policy.')
+    return target
+
+
+def executable_wsl_successor(tag: str) -> ProductRelease | None:
+    """Activation requires a separate, unambiguous revision approval."""
+    target = wsl_successor(tag)
+    if target is None or WSL_EXECUTABLE_REVISIONS.count(target.product.revision) != 1:
+        return None
+    if sum(item.product.revision == target.product.revision for item in WSL_SUCCESSORS) != 1:
+        raise ValueError('Ambiguous executable WSL revision.')
     return target
 
 

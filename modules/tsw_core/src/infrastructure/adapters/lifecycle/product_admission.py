@@ -133,21 +133,23 @@ def _clean_checkout(installation, *, allow_external):
 def validate(installation, plan):
     # Revalidate persisted reader metadata before source/runtime/staging effects.
     ProductPlan.model_validate(plan.model_dump())
+    observed = None
     if wsl_successor(plan.target.product.release) is not None:
         from tiny_swarm_world.infrastructure.adapters.lifecycle.wsl_bundle import require_official_origin
-        from tiny_swarm_world.infrastructure.adapters.lifecycle.wsl_successor import require_direct_source
+        from tiny_swarm_world.infrastructure.adapters.lifecycle.wsl_successor import validate_transition
 
         admit_release_pair(plan.source, plan.target)
         require_official_origin(installation)
-        require_direct_source(installation, installation.manifests.load())
+        observed = installation.manifests.load()
+        validate_transition(installation, plan, observed)
     elif plan.target.product.release in RC6_RELEASES or plan.source.product.revision == WSL_BETA_SOURCE.product.revision:
         admit_release_pair(plan.source, plan.target)
     require_settled_updates(installation.root)
     _clean_source(installation, allow_external=plan.configuration_source is not None)
-    _validate_inputs(installation, plan)
+    _validate_inputs(installation, plan, observed=observed)
 
 
-def _validate_inputs(installation, plan):
+def _validate_inputs(installation, plan, *, observed=None):
     from tiny_swarm_world.infrastructure.adapters.lifecycle.product_configuration_source import validate as validate_configuration
 
     validate_configuration(installation, plan)
@@ -158,6 +160,8 @@ def _validate_inputs(installation, plan):
         raise LifecycleStateError('Release ref/content moved; pinned operation cannot resume against a different target.')
     installation._host_and_resources(plan)
     snapshot = installation.manifests.load()
+    if observed is not None and observed != snapshot:
+        raise LifecycleStateError('WSL manifest changed during transition validation.')
     expected = plan.committed_manifest()
     if not ((snapshot.token == plan.manifest_token and snapshot.manifest == (None if plan.adoption else plan.manifest))
             or snapshot.manifest == expected):

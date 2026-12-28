@@ -8,7 +8,7 @@ from modules.tsw_windows_wsl import session_services as services
 
 class ServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.manager = Mock()
+        self.manager = Mock(services=services.SERVICES)
         self.manager.pin.return_value = ("digest", "node", "net", {})
         self.tasks = {name: services.Task(name, str(i) * 64, True)
                       for i, name in enumerate(services.SERVICES)}
@@ -21,6 +21,43 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
     async def recover(self):
         await services.reconcile(self.manager, "digest", "1-42", self.reserve, self.sleep)
 
+    async def test_platform_replaces_only_detached_swagger_nginx_and_jenkins_after_reboot(self):
+        await self.check_platform_recovery(("swagger_swagger-nginx", "jenkins_jenkins"))
+
+    async def test_platform_replaces_only_the_four_original_detached_tasks(self):
+        await self.check_platform_recovery(("nexus_nexus", "traefik_traefik", "swagger_swagger-ui",
+                                            "service-access_service-access-nginx"))
+
+    async def check_platform_recovery(self, detached):
+        manager = services.Manager(Mock(intent=Mock(node_name="swarm-manager"), instance_uuid="uuid"),
+                                   Mock(), platform=True)
+        self.assertEqual(manager.services, ("nexus_nexus", "traefik_traefik", "swagger_swagger-ui",
+                                            "service-access_service-access-nginx", "swagger_swagger-nginx",
+                                            "jenkins_jenkins"))
+        self.manager.services = manager.services
+        self.tasks = {name: services.Task(name, str(i) * 64, name not in detached)
+                      for i, name in enumerate(manager.services)}
+        old = {name: self.tasks[name] for name in detached}
+
+        def replace(cid):
+            name, = [key for key, task in old.items() if task.container == cid]
+            self.tasks[name] = services.Task("new", "f" * 64, True)
+
+        self.manager.stop.side_effect = replace
+        await self.recover()
+        await self.recover()
+        self.assertEqual([call.args[0] for call in self.manager.stop.call_args_list],
+                         [old[name].container for name in detached])
+        self.assertEqual([call.args for call in self.reserve.call_args_list],
+                         [("1-42", name) for name in detached])
+        cid = "a" * 64
+        manager.docker = Mock(return_value=cid)
+        manager.stop(cid)
+        manager.docker.assert_called_once_with("stop", "--timeout", "30", cid, timeout=45)
+        manager.docker.return_value = "b" * 64
+        with self.assertRaises(ValueError):
+            manager.stop(cid)
+
     async def test_no_stop_on_healthy_or_converging_tasks(self):
         await self.recover()
         await services.reconcile(self.manager, "digest", "1-42", check_only=True)
@@ -32,6 +69,36 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.reserve.assert_not_called()
         self.manager.stop.assert_not_called()
         self.assertEqual(self.manager.swagger.call_count, 2)
+
+    async def test_second_snapshot_waits_for_pending_task_without_claim(self):
+        readings = [self.orphan, services.PendingTask(), self.tasks[self.name], self.tasks[self.name]]
+        self.manager.services = (self.name,)
+        self.manager.observe.side_effect = readings
+        await self.recover()
+        self.assertEqual([call.args for call in self.sleep.await_args_list], [(10,), (5,)])
+        self.reserve.assert_not_called()
+        self.manager.stop.assert_not_called()
+
+    async def test_preclaim_observation_can_converge_without_mutation(self):
+        self.manager.services = (self.name,)
+        self.manager.observe.side_effect = [self.orphan, self.orphan, services.PendingTask(),
+                                            self.tasks[self.name], self.tasks[self.name]]
+        await self.recover()
+        self.reserve.assert_not_called()
+        self.manager.stop.assert_not_called()
+
+    async def test_pending_snapshot_exhaustion_and_pin_drift_are_distinct(self):
+        self.manager.observe.side_effect = services.PendingTask()
+        with self.assertRaisesRegex(services.ObservationTimeout, "initial"):
+            await self.recover()
+        self.assertEqual(self.manager.pin.call_count, 24)
+        self.manager.pin.reset_mock()
+        self.manager.pin.return_value = ("changed", "node", "net", {})
+        with self.assertRaisesRegex(ValueError, "ownership"):
+            await self.recover()
+        self.manager.pin.assert_called_once()
+        self.reserve.assert_not_called()
+        self.manager.stop.assert_not_called()
 
     async def test_reserves_then_replaces_only_persistent_missing_attachment(self):
         self.tasks[self.name] = self.orphan

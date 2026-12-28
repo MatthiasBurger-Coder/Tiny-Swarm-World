@@ -1,7 +1,6 @@
 """Read-only WSL admission for the published prepared-Git product upgrade."""
 import argparse
 from hashlib import sha256
-import json
 import os
 from pathlib import Path
 import re
@@ -15,9 +14,11 @@ from tiny_swarm_world.domain.lifecycle.product_upgrade import (
 )
 from tiny_swarm_world.infrastructure.adapters.lifecycle.manifest import JsonManifestRepository
 from tiny_swarm_world.infrastructure.adapters.lifecycle.profile_journal import read_checkpoint
+from tiny_swarm_world.infrastructure.adapters.preflight.stdio_bridge import stdio_identity
 
 from . import session_link, stages, workspace
-from .access import https, install_units, require
+from .access import install_units, require
+from .experimental import PORTS
 
 
 def revision_refusal(observed: str, *, successor: bool = False) -> str:
@@ -30,7 +31,7 @@ def revision_refusal(observed: str, *, successor: bool = False) -> str:
         "9d1de0ae3213804aefcc7bb6321134643ddf5c6f": "package 0.6.3 (Beta-1 development, #574 merge 9d1de0ae)",
         TARGET_REVISION: f"release {TARGET_RELEASE} (target checkout)",
     }.get(observed, "unknown revision")
-    expected = (f"WSL preview requires source {WSL_BETA_SOURCE.product.revision}."
+    expected = (f"WSL update requires source {WSL_BETA_SOURCE.product.revision}."
                 if successor else f"Prepared Git requires source {SOURCE_RELEASE} ({SOURCE_REVISION}) -> "
                 f"target {TARGET_RELEASE} ({TARGET_REVISION}).")
     return (
@@ -48,15 +49,14 @@ def unit_invocation(unit: str) -> str:
     return invocation
 
 
-def verify_relay(distro: str) -> tuple[str, str, str]:
+def verify_relay(distro: str) -> tuple[str, str, int]:
     require(bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", distro)), "Invalid distribution")
+    install_units.check_transport()
     install_units.check_units()
     nodes = unit_invocation(install_units.START)
-    relay = unit_invocation(install_units.RELAY)
-    require(nodes != relay, "Ambiguous unit identity")
-    require(install_units.systemctl("is-enabled", install_units.RELAY) == "enabled", "Disabled relay")
+    require(install_units.systemctl("is-enabled", install_units.START) == "enabled", "Disabled node startup")
 
-    # The installed scripts and nft handle are root-only. Never execute checkout code as root.
+    # The installed node script is root-only. Never execute checkout code as root.
     def observe(*command: str) -> str:
         return subprocess.check_output(
             ["/mnt/c/Windows/System32/wsl.exe", "--distribution", distro, "--user", "root",
@@ -69,27 +69,26 @@ def verify_relay(distro: str) -> tuple[str, str, str]:
         parent = path.parent.stat()
         require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
                 and path.resolve() == path and parent.st_uid == 0 and not parent.st_mode & 0o022,
-                "Unsafe relay file")
+                "Unsafe node startup file")
         require(observe("/usr/bin/sha256sum", str(path)).split()[0] == sha256(content).hexdigest(),
-                "Changed relay file")
-    runtime = https.HANDLE.parent.lstat()
-    require(stat.S_ISDIR(runtime.st_mode) and runtime.st_uid == 0 and stat.S_IMODE(runtime.st_mode) == 0o700,
-            "Unsafe relay state")
-    handle = observe("/usr/bin/cat", str(https.HANDLE))
-    tables = json.loads(observe("/usr/sbin/nft", "-j", "-a", "list", "tables"))["nftables"]
-    matches = [str(row["table"]["handle"]) for row in tables
-               if row.get("table", {}).get("name") == https.TABLE and row["table"]["family"] == "ip"]
-    require(handle.isdecimal() and matches == [handle], "Relay ownership mismatch")
-    return nodes, relay, handle
+                "Changed node startup file")
+    # The bridge remains in the management checkout when the CLI targets the installation.
+    identity = stdio_identity(Path.cwd(), PORTS)
+    if identity is None:
+        raise ValueError("Stdio transport unavailable")
+    return nodes, *identity
 
 
-def recorded_version(root: Path, *, successor: bool = False) -> str:
+def recorded_version(root: Path, *, successor: str | None = None) -> str:
     manifest = JsonManifestRepository(root / ".tiny-swarm-world/installation/manifest.json").load().manifest
     if successor:
+        executable = policy.executable_wsl_successor(successor)
         require(manifest is not None and manifest.host == "wsl2" and manifest.schema_version == 2
-                and manifest.installation_profile is not None and manifest.product == WSL_BETA_SOURCE.product,
-                "Expected the original WSL installation")
-        return WSL_BETA_SOURCE.product.release
+                and manifest.installation_profile is not None
+                and (manifest.product == WSL_BETA_SOURCE.product
+                     or (executable is not None and manifest.product == executable.product)),
+                "Expected the pinned WSL installation")
+        return manifest.product.release
     if manifest is None:
         return "unrecorded (Linux inventory or recovery journal required)"
     product = manifest.product
@@ -105,11 +104,13 @@ def target_release(args: argparse.Namespace) -> str:
         return TARGET_RELEASE
     require(args.source == WSL_BETA_SOURCE.product.revision
             and bool(re.fullmatch("[0-9a-f]{64}", args.session_correlation or ""))
-            and not (args.apply or args.resume or args.inventory), "Initial WSL preview only")
+            and not args.inventory, "Expected a linked WSL installation without adoption")
     matches = [item for item in policy.WSL_SUCCESSORS if item.product.revision == args.target]
     require(len(matches) == 1, "Unknown or ambiguous WSL successor")
     tag = matches[0].product.release
     require(policy.wsl_successor(tag) == matches[0], "Unreviewed WSL successor")
+    if args.apply or args.resume:
+        require(policy.executable_wsl_successor(tag) == matches[0], "WSL successor is preview only")
     return tag
 
 
@@ -138,7 +139,7 @@ def prepare(args: argparse.Namespace) -> tuple[str, str, list[str]]:
         verify_session(root, os.environ["WSL_DISTRO_NAME"], args.session_correlation)
     else:
         workspace.verify_checkout(root, args.source, upgrade_source=True)
-    current = recorded_version(root, successor=successor)
+    current = recorded_version(root, successor=target if successor else None)
     if args.infrastructure:
         workspace.directory(args.infrastructure, private=True)
     if args.inventory:
@@ -159,7 +160,7 @@ OBSERVATION_ERRORS = (
 )
 
 
-def run_checked(command: list[str], distro: str, identity: tuple[str, str, str],
+def run_checked(command: list[str], distro: str, identity: tuple[str, str, int],
                 session: tuple[Path, str] | None = None) -> None:
     from tiny_swarm_world.__main__ import cli
 
@@ -212,7 +213,8 @@ def main(argv: list[str]) -> None:
         sys.exit("Update blocked. Check source, inventory, relay ownership and original operation.")
     successor = args.source == WSL_BETA_SOURCE.product.revision
     source = WSL_BETA_SOURCE.product.release if successor else SOURCE_RELEASE
-    impact = ("Linux: initial preview only. Activation unavailable." if successor else
+    preview_only = successor and policy.executable_wsl_successor(target) is None
+    impact = ("Linux: initial preview only. Activation unavailable." if preview_only else
               "Linux: stage code, environment and configuration, retain component images.")
     print(f"Current manifest: {current}. Prepared Git source {source} ({args.source}) "
           f"-> target {target} ({args.target}).\n"
@@ -223,9 +225,9 @@ def main(argv: list[str]) -> None:
     os.environ.pop("TSW_INFRA_ROOT", None)
     if args.infrastructure:
         os.environ["TSW_INFRA_ROOT"] = str(args.infrastructure)
-    if args.apply:
-        run_checked(["--preview" if value == "--live" else value for value in command], distro, identity)
     session = (args.installation, args.session_correlation) if successor else None
+    if args.apply:
+        run_checked(["--preview" if value == "--live" else value for value in command], distro, identity, session)
     run_checked(command, distro, identity, session)
 
 

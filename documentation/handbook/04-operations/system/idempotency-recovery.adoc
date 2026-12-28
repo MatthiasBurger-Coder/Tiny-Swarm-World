@@ -129,6 +129,14 @@ transient transport retry; mutating callers use the default of no transport
 retry. A transient Incus child-PID failure does not prove the script had no
 effect.
 
+For public stack assets, a final manager-shell exit 255 triggers one read-only
+check on the same manager with a ten-second timeout. The transfer can proceed
+only when the destination is a regular file, is not a symbolic link and has
+the exact SHA-256 digest of the intended bytes. An ambiguous check preserves
+the original failure. This check neither repeats a write nor establishes that
+the stack was deployed. The LXC runtime log records the diagnostic category
+and asset check result without exposing command output.
+
 After any failed mutation, retain the workflow result and verification evidence,
 inspect the target read-only, compare it with the desired input, and choose an
 explicit rerun or supported recovery. Where observation is unavailable, stop

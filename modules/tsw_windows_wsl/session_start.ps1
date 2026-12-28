@@ -26,25 +26,19 @@ try {
     if ($revision -cne $target.Revision -or (Get-TswRegistrationId $Distro) -cne $target.Registration) {
         throw 'Session identity changed'
     }
-    # The first check wakes the selected guest. Allow the bridge heartbeat to settle.
+    Start-TswStdioBridge -Plan $target -Revision $revision
     $ready = $false
     $inventoryLogon = $null
     $attempts = if ($ApproveServiceRecovery) { 24 } else { 6 }
     foreach ($attempt in 1..$attempts) {
         try {
-            $proof = 'C:\ProgramData\TinySwarmWorld\SessionInventory\result.json'
-            if (Test-Path -LiteralPath $proof) {
-                Assert-TswInventoryProtection
-                $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
-                $login = Get-CimInstance Win32_Process -Filter "Name='winlogon.exe' AND SessionId=$session"
-                $epoch = $login.CreationDate.ToUniversalTime().Ticks
-                $argsList = Get-TswGuestArguments $target $revision SessionInventory "$session-$epoch"
-                $ready = (Invoke-TswGuestProcess -Arguments $argsList) -ceq 'inventory-verified'
-                if ($ready) { $inventoryLogon = "$session-$epoch" }
-            } else {
-                $ready = Test-TswGuestCheckout $target $revision
-                if ($ApproveServiceRecovery) { $ready = $false }
-            }
+            $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+            $login = Get-CimInstance Win32_Process -Filter "Name='winlogon.exe' AND SessionId=$session"
+            $epoch = $login.CreationDate.ToUniversalTime().Ticks
+            $argsList = Get-TswGuestArguments $target $revision SessionInventory "$session-$epoch"
+            $ready = (Invoke-TswGuestProcess -Arguments $argsList) -ceq 'inventory-verified' -and
+                (Test-TswStdioBridge -Distro $Distro -Revision $revision -Registration $target.Registration)
+            if ($ready) { $inventoryLogon = "$session-$epoch" }
         } catch { $ready = $false }
         if ($ready) { break }
         Start-Sleep -Seconds 5
@@ -62,7 +56,10 @@ try {
     }
     if ((Get-TswRegistrationId $Distro) -cne $target.Registration) { throw 'Registration changed' }
     if ($verified) { Set-TswSessionResult $resultPath $Digest 'nodes-verified' }
+    else { Set-TswSessionResult $resultPath $Digest 'nodes-failed' }
     if ($verified -and $ApproveServiceRecovery) {
+        $servicesVerified = $false
+        $phase = 'identity'
         try {
             $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
             $login = Get-CimInstance Win32_Process -Filter "Name='winlogon.exe' AND SessionId=$session"
@@ -70,21 +67,29 @@ try {
             if ($inventoryLogon -cne $target.Logon) { throw 'Unverified owner session' }
             $target.ApproveServiceRecovery = $true
             $target.Mode = 'RecoverServices'
-            if ((Get-TswWindowsRevision) -cne $revision -or (Invoke-TswLinuxStage $target $revision) -ne 0) {
-                throw 'Guest services unverified'
-            }
+            if ((Get-TswWindowsRevision) -cne $revision) { throw 'Revision changed' }
+            $phase = 'recovery'
+            $code = Invoke-TswLinuxStage $target $revision
+            if ($code -in 41,42,43,44) { $phase = @('initial','second','before-claim','final')[$code - 41] }
+            if ($code -ne 0) { throw 'Guest services unverified' }
             $deadline = [DateTime]::UtcNow.AddMinutes(5)
             $target.Mode = 'VerifyServices'
             do {
+                $phase = 'routes'
                 try { $routes = Test-TswServiceRoutes } catch { $routes = $false }
+                if ($routes) { $phase = 'verification' }
                 if ($routes -and (Invoke-TswLinuxStage $target $revision) -eq 0 -and [DateTime]::UtcNow -le $deadline) {
                     if ((Get-TswRegistrationId $Distro) -cne $target.Registration) { throw 'Registration changed' }
                     Set-TswSessionResult "$resultPath.services" $Digest 'services-verified'
+                    $servicesVerified = $true
                     break
                 }
                 Start-Sleep -Seconds 10
             } while ([DateTime]::UtcNow -lt $deadline)
         } catch { Write-Warning 'Services unverified. Keeping the guest active for inspection.' }
+        if (!$servicesVerified -and (Get-TswRegistrationId $Distro) -ceq $target.Registration) {
+            Set-TswSessionResult "$resultPath.services" $Digest 'services-failed' -Phase $phase
+        }
     }
 } finally { $lock.Dispose() }
 & "$env:SystemRoot/System32/wsl.exe" --distribution $Distro --user nobody --cd / --exec /usr/bin/sleep infinity

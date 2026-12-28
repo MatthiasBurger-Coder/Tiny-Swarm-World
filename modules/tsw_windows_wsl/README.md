@@ -259,24 +259,16 @@ material only. No native Linux entry point calls these scripts.
 
 ## WSL-06 bridge decision
 
-[Issue #571](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/571)
-uses the current verified #569 guest. The
-[historical tree](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/tree/f57d30553475b1ab415429359e0e712ea7a0950a)
-provides provenance. All runtime inputs come from this checkout.
+The [owner-session ADR](../../documentation/handbook/02-architecture/arc42/09_decisions/adr-windows-wsl-stdio-bridge.adoc)
+selects [stdio_bridge.mjs](stdio_bridge.mjs) for Windows forwarding.
+[stdio.ps1](stdio.ps1) launches the selected guest and verifies ownership
+of all 24 loopback listeners. [wsl.config.json](wsl.config.json) separates
+the platform ports, optional development routes and non-secret setup inputs.
+The guest connects directly to the same loopback ports over HTTP/2 CONNECT.
 
-| Historical member | Decision |
-|---|---|
-| `host-bindings.json` | Retain the [manifest](bridge/host-bindings.json) and relative paths under a private staging root. Never set a repository-wide default. |
-| `tws-wsl-bridge.ps1` | Revise the [bridge](bridge/modules/tsw_windows_wsl/bootstrap/tws-wsl-bridge.ps1) for loopback only. Refuse existing bridge firewall rules, preserve scheduled tasks and validate old proxy ownership before publishing a new address. |
-| `tws-wsl-bridge-service.ps1` | Retain the [service loop](bridge/modules/tsw_windows_wsl/bootstrap/tws-wsl-bridge-service.ps1) and protected installed bundle. |
-| `tws-wsl-bridge.config.json` | Replace automatic distro selection and wildcard binding with [generated configuration](access/binding.py) for the named guest. |
-
-Use the [preparation procedure](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md#2-prepare).
-Never invoke the payload directly. Earlier N26 state needs owner review.
-The #573 handoff consists of the staged `TSW_HOST_BINDINGS_PATH`, selected
-guest and matching revision after a fresh successful `--check`. Repeat
-the check whenever the guest address changes. Clean Windows HTTPS and
-restart qualification remain open.
+Use the [preparation procedure](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md#2-prepare)
+for Node prerequisites, retirement of legacy installations and binding.
+Confirm live listener ownership and guest readiness before application checks.
 
 ## Verification
 
@@ -287,6 +279,7 @@ through the entry script. They need no WSL installation.
 ```powershell
 Invoke-Pester -Path ./modules/tsw_windows_wsl/tests/Setup.Tests.ps1
 Invoke-Pester -Path ./modules/tsw_windows_wsl/tests/Bridge.Tests.ps1
+node.exe --test ./modules/tsw_windows_wsl/tests/stdio_bridge.test.mjs
 ```
 
 From the repository root in the dedicated Noble guest, use the protected
@@ -326,9 +319,9 @@ The [scoped decision](../../documentation/handbook/02-architecture/arc42/09_deci
 allows an explicit Linux-side experiment for the prepared WSL2 service-access
 fixture. Standard Classic setup retains its native-only binding.
 
-Use the staged manifest and scripts from the [module binding](#wsl-06-bridge-decision),
-the Classic port registry, an explicit distro and loopback addresses.
-Keep the protected Windows service running. Use a clean candidate checkout,
+Use the [guest binding](#wsl-06-bridge-decision), Classic port registry,
+explicit distro and loopback addresses. Keep the owner session active.
+Use a clean candidate checkout,
 its own editable Python environment, the staged preparation and preflight,
 an authenticated terminal and the protected setup environment. From the
 repository root, only with approval to create nodes and deploy services, run
@@ -346,7 +339,7 @@ instead of calling the native setup command inside WSL2.
 Append `--recover` only for an existing operation on that same revision and
 configuration. Never transfer an intent between revisions. Both host phases
 inspect the bridge without refreshing or removing it. If blocked, check
-the target, ownership, installed bundle, mappings and heartbeat before retrying.
+the target, ownership, revision, listeners and live ping before retrying.
 Host verification makes no claim about application availability or logins.
 
 The experimental command supplies the installer's default Docker secret
@@ -355,10 +348,6 @@ It preserves explicit names and restores the caller's environment on exit.
 These are references to existing Docker secrets. No key material is exported
 by this step.
 
-For Windows acceptance, check the guest address targeted by portproxy after
-the application has started. A loopback-only Incus listener needs a separate
-forwarder. A `socat_missing_skipped` result leaves Windows access unverified.
-The [first N26 experiment](WSL-01.md#n26-recovery-and-forwarding) used a
-temporary 443 listener that blocked recovery. The later
-[gateway-only relay](WSL-01.md#n26-https-and-distribution-restart--2026-12-20-utc)
+For Windows acceptance verify direct loopback HTTPS through the owner session.
+Historical N26 experiments used an extra forwarding hop. The stdio bridge
 keeps Incus alone on loopback 443. Do not layer the two solutions.

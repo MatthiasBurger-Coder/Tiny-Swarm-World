@@ -1,6 +1,8 @@
-function Get-TswWindowsRevision {
+. "$PSScriptRoot/stdio.ps1"
+
+function Get-TswWindowsRevision([string]$Root = "$PSScriptRoot/../..") {
     if (!$IsWindows) { throw 'Windows required' }
-    $root = (Get-Item -LiteralPath "$PSScriptRoot/../..").FullName
+    $root = (Get-Item -LiteralPath $Root).FullName
     $gitArgs = @('--no-optional-locks', '-C', $root)
     $top = & git.exe @gitArgs rev-parse --show-toplevel 2>$null
     if ($LASTEXITCODE -or !$top -or [IO.Path]::GetFullPath($top) -ne $root) { throw 'Wrong checkout' }
@@ -170,7 +172,7 @@ export PYTHONPATH=. PYTHONNOUSERSITE=1
 export TSW_HOST_BINDINGS_PATH="$PWD/.tiny-swarm-world/wsl-host-binding/host-bindings.json"
 export TSW_REPOSITORY_ROOT="$PWD"
 export TSW_LXC_PROXY_LISTEN_ADDRESS=127.0.0.1
-if [ "$5" = PreviewLinux ] || [ "$5" = PrepareLinux ]; then
+if [ "$5" = PreviewLinux ] || [ "$5" = PrepareLinux ] || [ "$5" = GuestPrerequisites ]; then
     exec /usr/bin/python3 -B -S -m modules.tsw_windows_wsl.stages "$5" "$4"
 fi
 python=.tiny-swarm-world/install-venv/bin/python
@@ -214,6 +216,10 @@ fi
 export TSW_WSL_CHECK_ID="$6"
 exec "$python" -B -m modules.tsw_windows_wsl --check
 '@
+    if ($Target.ContainsKey('Registration')) {
+        $registration = ([guid]$Target.Registration).ToString('D')
+        $probe = "export TSW_WSL_REGISTRATION=$registration`n" + $probe
+    }
     $wslArgs = @('--distribution', $Target.Distro, '--user', $Target.LinuxUser,
         '--cd', $Target.Repository, '--exec', '/bin/sh', '-c', ($probe -replace "`r", ''),
         'tsw-check', $Target.Distro, $Target.LinuxUser, $Target.Repository, $Revision, $Action, $CheckId)
@@ -222,10 +228,11 @@ exec "$python" -B -m modules.tsw_windows_wsl --check
             throw 'Relay inspection requires approval'
         }
         $wslArgs += @($Target.InstallationRepository, $Target.SourceRevision, $Target.TargetRevision, '--inspect-relay')
-        if ($Target['SuccessorPreview']) {
-            if ($Target['ApplyUpdate'] -or $Target['RecoverUpdate'] -or $Target['AdoptionManifest'] -or
-                $Target['SessionCorrelation'] -isnot [string] -or $Target['SessionCorrelation'] -cnotmatch '^[a-f0-9]{64}\z') {
-                throw 'Expected an attested initial successor preview'
+        if ($Target['SuccessorPreview'] -or $Target['SuccessorExecution'] -or
+            $Target.SourceRevision -ceq '1780746861b9e09ed3abf4717ee63229a1819a15') {
+            $null = Get-TswReviewedSuccessorPlan $Target
+            if ($Target['SessionCorrelation'] -isnot [string] -or $Target['SessionCorrelation'] -cnotmatch '^[a-f0-9]{64}\z') {
+                throw 'Expected an attested successor session'
             }
             $wslArgs += @('--session-correlation', $Target.SessionCorrelation)
         }
@@ -249,16 +256,54 @@ function Test-TswGuestCheckout($Target, $Revision) {
     return Test-TswVerificationEvent (Invoke-TswGuestProcess -Arguments $wslArgs) $id
 }
 
+function Set-TswGuestEnvironment($Start, $Config) {
+    if ($Config.version -ne 1 -or $Config.environment -isnot [Collections.IDictionary]) {
+        throw 'Invalid WSL environment configuration'
+    }
+    $keys = @(
+        'TSW_PORTAINER_STACK_REQUEST_TIMEOUT_SECONDS', 'TSW_DEPLOYMENT_VERIFY_TIMEOUT_SECONDS',
+        'TSW_SETUP_WORKFLOW_TIMEOUT_SECONDS', 'TSW_SETUP_HEARTBEAT_INTERVAL_SECONDS',
+        'TSW_SETUP_MAX_CONCURRENCY', 'TSW_WINDOWS_BRIDGE_TIMEOUT_SECONDS',
+        'TSW_INFISICAL_READINESS_ATTEMPTS', 'TSW_INFISICAL_READINESS_INTERVAL_SECONDS',
+        'TSW_LXC_DOCKER_REGISTRY_MIRROR', 'TSW_PULSAR_ADMIN_URL', 'TSW_PULSAR_PUBLIC_ADMIN_URL',
+        'TSW_TRAEFIK_TLS_CERT_SECRET_NAME', 'TSW_TRAEFIK_TLS_KEY_SECRET_NAME', 'TSW_TRAEFIK_GUI_USERS_SECRET_NAME'
+    )
+    $forward = foreach ($key in $Config.environment.Keys) {
+        if ($key -cnotin $keys) { throw 'Unsupported WSL environment key' }
+        $value = $Start.Environment[$key] ?? $Config.environment[$key]
+        if ($null -eq $value) { continue }
+        if ($value -isnot [string] -or !$value.Trim() -or $value -match '[\x00-\x1f]' -or
+            $value.Length -gt 2048 -or $value -match '://[^/]*@') {
+            throw 'Invalid WSL environment value'
+        }
+        $Start.Environment[$key] = $value
+        "$key/u"
+    }
+    # Only this child gets the allowlist. Do not copy ambient WSLENV entries.
+    $Start.Environment['WSLENV'] = $forward -join ':'
+}
+
 function Invoke-TswLinuxStage($Target, $Revision) {
     # Inherit the console for Linux prompts. Never pipe credentials or capture installer output.
     $start = [Diagnostics.ProcessStartInfo]::new("$env:SystemRoot/System32/wsl.exe")
     $start.UseShellExecute = $false
+    if ($Target.Mode -cin 'PrepareLinux','PreviewLinux','Install','Repair','Resume','ValidateConfiguration','GuestPrerequisites') {
+        $config = Get-Content -LiteralPath "$PSScriptRoot/wsl.config.json" -Raw | ConvertFrom-Json -AsHashtable
+        Set-TswGuestEnvironment $start $config
+    }
     foreach ($arg in (Get-TswGuestArguments $Target $Revision $Target.Mode '-')) {
         $start.ArgumentList.Add($arg)
     }
+    $bounded = $Target.Mode -ceq 'GuestPrerequisites'
+    if ($bounded -and ($Target.TimeoutMs -isnot [int] -or ($Target.TimeoutMs -lt 1 -or $Target.TimeoutMs -gt 1200000))) { throw 'Invalid guest probe deadline' }
     $process = [Diagnostics.Process]::Start($start)
     try {
-        $process.WaitForExit()
+        if ($bounded) {
+            if (!$process.WaitForExit($Target.TimeoutMs)) {
+                $process.Kill($true)
+                throw 'Guest prerequisites timed out'
+            }
+        } else { $process.WaitForExit() }
         return $process.ExitCode
     } finally {
         $process.Dispose()
@@ -267,7 +312,8 @@ function Invoke-TswLinuxStage($Target, $Revision) {
 
 function New-TswSetupAdapters {
     return @{
-        Bridge = { Get-TswBridgeRoute }
+        Bridge = { param($target, $pin, $id) Get-TswBridgeRoute $target $pin $id }
+        StartBridge = { param($target, $pin) Start-TswStdioBridge -Plan $target -Revision $pin }
         GuestReport = { param($target, $pin, $id)
             $arguments = Get-TswGuestArguments $target $pin Diagnose $id
             if (!(Test-TswRunningGuest $target)) { throw 'Stopped' }
@@ -292,7 +338,7 @@ function New-TswSetupAdapters {
         Registration = { param($target) Get-TswRegistrationId $target.Distro }
         Revision = { Get-TswWindowsRevision }
         UpdateSnapshot = { param($target)
-            if ($target['SuccessorPreview']) {
+            if ($target['SuccessorPreview'] -or $target['SuccessorExecution']) {
                 & "$PSScriptRoot/windows_session.ps1" -Distro $target.Distro -UpdateSnapshot -SuccessorPlan $target
             } else {
                 & "$PSScriptRoot/windows_session.ps1" -Distro $target.Distro -UpdateSnapshot
@@ -303,7 +349,13 @@ function New-TswSetupAdapters {
             return $true
         }
         Running = { param($target) Test-TswRunningGuest $target }
-        Verify = { param($target, $pin) Test-TswGuestCheckout $target $pin }
+        Verify = { param($target, $pin)
+            $id = Get-TswRegistrationId $target.Distro
+            $target = $target.Clone()
+            $target.Registration = $id
+            return (Test-TswStdioBridge -Distro $target.Distro -Revision $pin -Registration $id) -and
+                (Test-TswGuestCheckout $target $pin) -and (Get-TswRegistrationId $target.Distro) -ceq $id
+        }
         Linux = { param($target, $pin) Invoke-TswLinuxStage $target $pin }
     }
 }

@@ -34,6 +34,14 @@ explicit task changes the product scope.
 
 ## Operating Assumptions
 
+- Apply the [disposable test system policy](documentation/handbook/05-development/process/verification-state-policy.md#disposable-test-systems)
+  across the project on designated native Linux, Windows and WSL test systems.
+  Keep the host OS installed. Do not require backups, host snapshots or
+  restore points. Restart an unresponsive system and repair, update or
+  reinstall only affected test services within the authorized scope.
+- Reuse existing approvals within their scope. Report missing prerequisites
+  directly and provision them when authorized. Missing registration or
+  approval alone does not warrant another RCA.
 - Keep native Linux as the reference runtime. Isolate experimental Windows
   bootstrap work in `modules/tsw_windows_wsl`. Windows qualification remains separate.
 - For authorized Linux tests and quality gates, use the designated native

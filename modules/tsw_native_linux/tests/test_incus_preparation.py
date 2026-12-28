@@ -16,6 +16,7 @@ from tiny_swarm_world.application.ports.incus_preparation import IncusPreparatio
 from tiny_swarm_world.application.services.incus_preparation import IncusPreparationService
 from tiny_swarm_world.domain.incus_preparation import IncusAction, IncusSnapshot
 from tiny_swarm_world.infrastructure.adapters.incus_preparation.adapter import LocalIncusPreparation
+from tiny_swarm_world.infrastructure.adapters.incus_preparation.preservation import _first_dir_activation
 from tiny_swarm_world.infrastructure.adapters.incus_preparation.resources import choose_subnet, ipv4_subnet
 from tiny_swarm_world.infrastructure.adapters.incus_preparation import runtime
 from tiny_swarm_world.infrastructure.adapters.native_preparation_evidence import NativePreparationEvidenceWriter
@@ -26,6 +27,60 @@ CONFIG = Path(__file__).resolve().parents[3] / "modules/tsw_core/infra/config/no
 RUNTIME = "tiny_swarm_world.infrastructure.adapters.incus_preparation.runtime"
 
 
+def initial_storage():
+    return {"storage": "", "storage_version": "", "storage_supported_drivers": [
+        {"name": "truenas", "version": "1", "remote": True},
+        {"name": "dir", "version": "1", "remote": False},
+    ]}
+
+
+def activate_storage(environment):
+    environment.update(storage="dir", storage_version="1")
+    environment["storage_supported_drivers"].reverse()
+
+
+class FirstPoolTests(unittest.TestCase):
+    def setUp(self):
+        self.before = {"inventory": {"storage-pools": []}, "server": {"environment": initial_storage()}}
+        self.action = IncusAction("create:storage-pools:default", "storage-pools", "default",
+                                  payload='{"driver":"dir","name":"default","config":{}}')
+        self.pool = {"name": "default", "status": "Created", "driver": "dir"}
+        self.server = copy.deepcopy(self.before["server"])
+        activate_storage(self.server["environment"])
+
+    def test_only_first_created_dir_pool_can_activate_storage(self):
+        for invalid in ({"driver": "zfs"}, {"name": "other"}, {"status": "Pending"}):
+            self.assertFalse(_first_dir_activation(self.before, self.action, [self.pool | invalid], self.server))
+        network = IncusAction("create:networks:default", "networks", "default")
+        self.assertFalse(_first_dir_activation(self.before, network, [self.pool], self.server))
+        self.before["inventory"]["storage-pools"].append({"name": "existing"})
+        self.assertFalse(_first_dir_activation(self.before, self.action, [self.pool], self.server))
+
+    def test_malformed_or_changed_capabilities_cannot_authorize_storage(self):
+        for invalid in ({"remote": True}, {"remote": 0}, {"version": ""}, {"name": "unknown"}):
+            before = copy.deepcopy(self.before)
+            before["server"]["environment"]["storage_supported_drivers"][1].update(invalid)
+            after = copy.deepcopy(before["server"])
+            activate_storage(after["environment"])
+            self.assertFalse(_first_dir_activation(before, self.action, [self.pool], after))
+        for invalid in ({"storage": "zfs"}, {"storage_version": "2"}, {"server_clustered": True}):
+            after = copy.deepcopy(self.server)
+            after["environment"].update(invalid)
+            self.assertFalse(_first_dir_activation(self.before, self.action, [self.pool], after))
+        self.server["environment"]["storage_supported_drivers"][0]["remote"] = 0
+        self.assertFalse(_first_dir_activation(self.before, self.action, [self.pool], self.server))
+
+    def test_driver_record_casing_and_duplicate_dir(self):
+        env = self.before["server"]["environment"]
+        drivers = [{k.title(): v for k, v in driver.items()} for driver in env["storage_supported_drivers"]]
+        env["storage_supported_drivers"] = drivers
+        for expected in (True, False):
+            after = copy.deepcopy(self.before["server"])
+            activate_storage(after["environment"])
+            self.assertEqual(_first_dir_activation(self.before, self.action, [self.pool], after), expected)
+            drivers.append(drivers[-1])
+
+
 class FakeHost:
     def __init__(self):
         self.daemon = True
@@ -34,7 +89,7 @@ class FakeHost:
         self.calls = []
         self.routes = [{"dst": "10.231.50.0/24", "dev": "vpn0"}]
         self.links = []
-        self.server = {"environment": {"server_clustered": False}, "config": {"user.keep": "unchanged"}}
+        self.server = {"environment": {"server_clustered": False, **initial_storage()}, "config": {"user.keep": "unchanged"}}
         self.inventory = {"storage-pools": [], "networks": [],
                           "profiles": [{"name": "default", "config": {}, "devices": {}}],
                           "instances": [{"name": "unrelated-node", "status": "Running", "config": {"user.keep": "unchanged"}}]}
@@ -64,6 +119,8 @@ class FakeHost:
             if any(item["name"] == data["name"] for item in self.inventory[kind]):
                 raise IncusPreparationFailure("name_claimed")
             data["status"] = "Created"
+            if kind == "storage-pools" and not self.inventory[kind]:
+                activate_storage(self.server["environment"])
             if kind == "networks":
                 data["managed"] = True
             self.inventory[kind].append(data)
@@ -130,6 +187,37 @@ class IncusAcceptanceTests(unittest.IsolatedAsyncioTestCase):
             handle = patch(f"{RUNTIME}.{name}", side_effect=replacement)
             handle.start()
             self.addCleanup(handle.stop)
+
+    async def test_driver_order_can_change_at_every_read_including_profile_verification(self):
+        async def alternating(path):
+            server = await self.host.query(path)
+            if path == "/1.0":
+                env = server["environment"]
+                env.update(driver="lxc | qemu", driver_version="7.0.0 | 11.2.0")
+                if self.host.calls.count(("query", path)) % 2:
+                    env.update(driver="qemu | lxc", driver_version="11.2.0 | 7.0.0")
+                    env["storage_supported_drivers"].reverse()
+            return server
+
+        with patch(f"{RUNTIME}.query", side_effect=alternating):
+            result = await self.service.apply(await self.service.plan(), approved=True)
+        self.assertEqual(result.status, "READY")
+        self.assertEqual(sum("POST" in call for call in self.host.calls), 4)
+
+    async def test_version_reassignment_changes_plan_and_stops_verification(self):
+        env = self.host.server["environment"]
+        env.update(driver="lxc | qemu", driver_version="7 | 11")
+        plan = await self.service.plan()
+        await self.adapter.execute(plan.actions[0])
+        self.host.server["environment"].update(driver="qemu | lxc", driver_version="7 | 11")
+        with self.assertRaisesRegex(IncusPreparationFailure, "server configuration changed"):
+            await self.adapter.action_verified(plan.actions[0])
+
+    async def test_ambiguous_driver_versions_block_before_post(self):
+        for names, versions in (("lxc | lxc", "7 | 11"), ("lxc | qemu", "7"), ("lxc", ""), ("lxc", None)):
+            self.host.server["environment"].update(driver=names, driver_version=versions)
+            self.assertTrue((await self.service.plan()).blockers)
+        self.assertFalse(any("POST" in call for call in self.host.calls))
 
     async def test_boot_w03_ac1_default_initialization_and_ac3_user_verification(self):
         original = copy.deepcopy(self.host.inventory["instances"])
@@ -220,6 +308,19 @@ class IncusAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.host.inventory["networks"], [])
         self.assertEqual(len(self.host.inventory["storage-pools"]), 1)
         self.assertEqual(result.uncertain, ("create:storage-pools:default",))
+
+    async def test_first_pool_with_concurrent_server_change_stops_before_network(self):
+        async def mutate(args, timeout=5):
+            output = await self.host.checked(args, timeout)
+            if "POST" in args:
+                self.host.server["config"]["user.keep"] = "changed"
+            return output
+        with patch(f"{RUNTIME}.checked_command", side_effect=mutate):
+            result = await self.service.apply(await self.service.plan(), approved=True)
+        self.assertEqual(result.status, "PARTIAL")
+        self.assertEqual(result.uncertain, ("create:storage-pools:default",))
+        self.assertEqual(len([c for c in self.host.calls if "POST" in c]), 1)
+        self.assertEqual(self.host.inventory["networks"], [])
 
     async def test_configuration_drift_during_mutation_stops_later_actions(self):
         with tempfile.TemporaryDirectory() as directory:

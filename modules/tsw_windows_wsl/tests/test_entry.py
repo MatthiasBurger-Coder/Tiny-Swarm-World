@@ -17,7 +17,7 @@ class BindingGuardTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"WSL_DISTRO_NAME": "private-guest"}, clear=True),
             patch.object(exp, "build_host_environment_detector", return_value=detector),
-            patch.object(exp, "WindowsNetworkPreparation") as windows,
+            patch.object(exp, "stdio_ready") as windows,
             patch.object(exp, "cli") as cli,
         ):
             for args in (["--check"], live, [*live, "--recover"]):
@@ -45,6 +45,7 @@ class EntryTests(unittest.TestCase):
         self.enterContext(patch.object(exp, "build_host_environment_detector", return_value=detector))
         self.inspect = self.enterContext(patch.object(exp, "inspect_bridge", return_value=True))
         self.cli = self.enterContext(patch.object(exp, "cli"))
+        self.enterContext(patch.object(exp, "setup_credentials"))
 
     def events(self):
         return [json.loads(line) for line in self.output.getvalue().splitlines()]

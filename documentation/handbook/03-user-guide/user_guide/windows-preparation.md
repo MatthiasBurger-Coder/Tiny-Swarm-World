@@ -6,7 +6,7 @@ This experimental path uses PowerShell 7.3+, a Windows Git checkout and a dedica
 
 ## Quickstart for RC11
 
-Use the [RC11 checkout](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/tree/2d61fc2fe489c65f95a70b5241166f3dd2572e8b) on both sides. The older bridge on main uses a different binding. Check the [qualified revisions and limits](../../07-evidence-release/results.md#windows-11-and-wsl2-rc11) first. On a new PC complete steps 1–3 through `-PrepareLinux`, including the [protected configuration and live bridge checks](../../04-operations/manuals/wsl2-service-access.md#staged-installation-draft).
+Use the [RC11 checkout](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/tree/2d61fc2fe489c65f95a70b5241166f3dd2572e8b) on both sides. The earlier Windows service bridge uses a different binding. Check the [qualified revisions and limits](../../07-evidence-release/results.md#windows-11-and-wsl2-rc11) first. On a new PC complete steps 1–3 through `-PrepareLinux`, including the [protected configuration and live bridge checks](../../04-operations/manuals/wsl2-service-access.md#staged-installation-draft).
 
 For a prepared guest, run this single command from the matching Windows checkout in the owner's interactive PowerShell session. Substitute the actual staged path.
 

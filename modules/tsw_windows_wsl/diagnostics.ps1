@@ -1,26 +1,17 @@
 # Admit only fixed findings and typed measurements to either output format.
-function Get-TswBridgeRoute {
-    $service = @(Get-CimInstance Win32_Service -Filter "Name='TinySwarmWorldWslBridge'" -OperationTimeoutSec 10)
-    $rules = & "$env:SystemRoot/System32/netsh.exe" interface portproxy show v4tov4 2>$null
-    if ($LASTEXITCODE) { throw 'Inventory' }
-    $https = @($rules | Where-Object { $_ -match '^\s*\S+\s+443\s+' })
+function Get-TswBridgeRoute($Plan, $Revision, $Registration) {
     $listeners = @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
         Where-Object Port -eq 443)
-    return Resolve-TswBridgeRoute $service $https $listeners
+    return Resolve-TswBridgeRoute $listeners $Plan $Revision $Registration
 }
 
-function Resolve-TswBridgeRoute($Service, $Https, $Listeners) {
-    if ($listeners.Count -gt 1 -or ($listeners.Count -and
-        ($listeners[0].Address.ToString() -ne '127.0.0.1' -or !$https.Count -or !$service.Count))) {
+function Resolve-TswBridgeRoute($Listeners, $Plan, $Revision, $Registration) {
+    if (!$listeners.Count) { return @{ Status = 'missing' } }
+    if ($listeners.Count -ne 1 -or $listeners[0].Address.ToString() -cne '127.0.0.1' -or
+        !$Plan -or !(Test-TswStdioBridge -Distro $Plan.Distro -Revision $Revision -Registration $Registration)) {
         return @{ Status = 'conflict' }
     }
-    if (!$service.Count) { return @{ Status = 'missing' } }
-    if ($service[0].State -ne 'Running') { return @{ Status = 'inactive' } }
-    if ($https.Count -ne 1 -or !$listeners.Count -or
-        $https[0] -notmatch '^\s*127\.0\.0\.1\s+443\s+([\d.]+)\s+443\s*$') {
-        return @{ Status = 'stale' }
-    }
-    return @{ Status = 'mapped'; Address = $Matches[1] }
+    return @{ Status = 'mapped' }
 }
 
 function Get-TswAccessStatus($Service) {
@@ -104,9 +95,9 @@ function Read-TswDiagnosticSnapshot($Plan, $Adapters, $Report) {
             }
         }
         $stage = 'Windows bridge'
-        $action = 'windows_access.ps1 - inspect bridge service, loopback listener and 443 portproxy ownership.'
-        $route = & $Adapters.Bridge
-        $status = @('missing','inactive','conflict','stale','mapped') | Where-Object { $_ -ceq $route.Status }
+        $action = 'stdio.ps1 - inspect the Node process, selected registration and all loopback listeners.'
+        $route = & $Adapters.Bridge $Plan $pin $registration
+        $status = @('missing','conflict','mapped') | Where-Object { $_ -ceq $route.Status }
         if (!$status) { throw 'Route' }
         if ($status -ne 'mapped') { Add-TswDiagnostic $Report Windows "bridge $status" $action }
         $stage = 'Windows session'
@@ -120,7 +111,7 @@ function Read-TswDiagnosticSnapshot($Plan, $Adapters, $Report) {
         $id = [guid]::NewGuid().ToString('N')
         $guest = ConvertFrom-Json -AsHashtable -NoEnumerate -InputObject (& $Adapters.GuestReport $Plan $pin $id)
         if ($guest -isnot [hashtable] -or $guest.check_id -isnot [string] -or $guest.check_id -cne $id -or
-            $guest.event -isnot [string] -or $guest.address -isnot [string]) { throw 'Challenge' }
+            $guest.event -isnot [string]) { throw 'Challenge' }
         $Report.Linux.Identity = 'selected WSL2 registration, user and ext4 checkout matched'
         foreach ($key in 'ubuntu','python') { $Report.Linux[$key] = Get-TswMeasurement $guest[$key] -Version }
         foreach ($key in 'threads','memory','free') { $Report.Linux[$key] = Get-TswMeasurement $guest[$key] }
@@ -144,17 +135,9 @@ function Read-TswDiagnosticSnapshot($Plan, $Adapters, $Report) {
         if ($nodes -notin 'unchecked','running') {
             Add-TswDiagnostic $Report Linux "nodes $nodes" 'session_nodes.py - inspect Incus socket access, node identities and startup status.'
         }
-        if (!$guest.address) {
-            Add-TswDiagnostic $Report Linux 'network unavailable' 'diagnostics.py - inspect eth0 and the guest IPv4 address.'
-            return
-        }
         if ($status -ne 'mapped') { return }
-        if ($route.Address -cne $guest.address) {
-            Add-TswDiagnostic $Report Windows 'stale mapping' 'windows_access.ps1 - compare portproxy destination with eth0.'
-            return
-        }
         if (!(Test-TswVerificationEvent $guest.event $id)) {
-            Add-TswDiagnostic $Report Linux 'preparation adapter unverified' 'experimental.py - inspect binding, bridge heartbeat and all ingress mappings.'
+            Add-TswDiagnostic $Report Linux 'preparation adapter unverified' 'experimental.py - inspect the stdio binding and live HTTP/2 session.'
             return
         }
         $Report.Windows.Bridge = 'verified'

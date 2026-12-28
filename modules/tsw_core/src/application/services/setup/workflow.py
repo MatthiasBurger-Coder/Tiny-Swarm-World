@@ -472,11 +472,7 @@ class SetupWorkflow:
                 status=phase_result.status,
                 result=phase_result.status,
                 safe_message=execution.completion_message,
-                recovery_hint=(
-                    "Inspect the failed phase evidence before retrying."
-                    if not _is_success_status(phase_result.status)
-                    else None
-                ),
+                recovery_hint=_phase_recovery_hint(execution),
             )
         failed_execution = next(
             (
@@ -777,6 +773,19 @@ def _not_run_phase_results(
 
 def _utc_timestamp() -> str:
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _phase_recovery_hint(execution: _SetupPhaseExecution) -> str | None:
+    if not _execution_failed(execution):
+        return None
+    result = execution.phase_result.operation_result
+    if not result or not result.failures:
+        return "Inspect the failed phase evidence before retrying."
+    failure = result.failures[0]
+    return (
+        f"operation={failure.operation} component={failure.component} "
+        f"cause={failure.cause} {failure.recommended_action}"
+    )
 
 
 def _execution_failed(execution: _SetupPhaseExecution) -> bool:
