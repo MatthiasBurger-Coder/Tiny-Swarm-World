@@ -17,13 +17,13 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
           repository: MatthiasBurger-Coder/ai-capabilities
-          ref: c01fc2823abf70a2cbb06378f57b0131f22a0e42
+          ref: c46cf6db26d802087a38c2897616ab489961369f
           path: assets
           persist-credentials: false
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
           repository: MatthiasBurger-Coder/Tiny-Swarm-World
-          ref: d550ae44ea0a020f7287dbba9635432e364ec3db
+          ref: 0a770f719e274127b427f75e095b479e355d00fc
           path: trusted
           persist-credentials: false
       - name: Evaluate untrusted request using the reviewed binding
