@@ -175,3 +175,5 @@ Run python3 -B .github/test_pcg_proof.py from the repository root for
 isolated metadata cases. Verify hosted enforcement separately on a disposable
 PR using a different approved workflow revision, a skipped job, then the
 original caller. Never merge those test revisions.
+
+Temporary execution check for the policy rotation in PR #666.
