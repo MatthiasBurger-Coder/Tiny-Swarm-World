@@ -2,7 +2,10 @@
 
 This directory contains reusable role, orchestration and repository-skill material for current-project development-team agent model.
 
-The repository root `AGENTS.md` remains the authoritative source for engineering rules, deployment safety, architecture boundaries, documentation language and stop conditions. `QUALITY.md` remains the authoritative source for local verification commands. If any file under `.agents/` conflicts with those root documents, the root document wins and the conflict must be reported before continuing.
+The repository root `AGENTS.md` remains the authoritative source for engineering rules, deployment safety, architecture boundaries, documentation language and stop conditions. `QUALITY.md` remains the authoritative source for local verification commands. If any file under `.agents/` conflicts with those root documents, apply the
+[root precedence rule](../AGENTS.md#pinned-shared-workflow-references).
+Follow verified ai-capabilities methods for shared procedures and the root
+documents for delegated project decisions. Report unresolved conflicts before continuing.
 
 ## Operating Model
 

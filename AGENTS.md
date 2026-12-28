@@ -297,7 +297,9 @@ Canonical audit and navigation paths:
 - `documentation/handbook/05-development/process/skills/audit/organigramm.md`
 - `documentation/handbook/05-development/process/skills/audit/owner-map.md`
 
-Repository files remain authoritative. The registry and organigramm are audit,
+Repository files govern local responsibilities under the
+[shared workflow precedence rule](#pinned-shared-workflow-references).
+The registry and organigramm are audit,
 navigation, and coordination artifacts.
 
 Owner mapping:
@@ -438,7 +440,8 @@ authoritative skill entrypoints.
   SonarQube status, unknown mergeability, or unverifiable branch cleanup.
 
 Stop and report when documented behavior cannot be verified from repository
-evidence, governance documents conflict, ownership or quality authority would
+evidence, a governance conflict remains unresolved after applying
+[workflow precedence](#pinned-shared-workflow-references), ownership or quality authority would
 require guessing, planned behavior would be documented as implemented behavior,
 a workflow would touch product implementation outside its declared scope, live
 infrastructure commands would be required without explicit approval, or an
@@ -449,6 +452,12 @@ architecture decision or ADR is needed before continuing.
 - If the user sends exactly `cc`, execute the workflow in `commit_push.md`.
 
 ## Pinned shared workflow references
+
+For an adopted workflow, the verified, pinned ai-capabilities method takes
+precedence over conflicting TSW instructions, skills and workflow text.
+Apply the shared method and correct the conflicting local text at its source.
+Keep compatible local requirements and decisions that ai-capabilities assigns
+to the project. See [ownership and conflict resolution](documentation/handbook/05-development/process/shared-capabilities.md#ownership-and-conflict-resolution).
 
 For an authorized incident-to-PR assignment, select
 `python3 -B .agents/capabilities/resolver.py ac.rca-to-pull-request --read-only`
@@ -462,7 +471,7 @@ The local activation resolver still decides external eligibility. These referenc
 After local routing, use `python3 -B .agents/capabilities/resolver.py <skill-name>`
 from this root for a mapped skill, once per applicable task. On a cache miss with no
 local source, retry with --online only if public GitHub reads are authorized.
-Use its verified output as process guidance. For an uncategorized material task start with
+Follow the verified method for the selected route. For an uncategorized material task start with
 `intake`, then load only the matching route. Use `diagnosis --read-only`
 for investigations, `issue` for issue refinement and `finish` for PR handoff.
 Skip extra lookups for trivial work. Never start shell commands during an
@@ -470,4 +479,4 @@ inspection-only hook. Respect local command and network permissions.
 
 See [route selection, offline use and recovery](documentation/handbook/05-development/process/shared-capabilities.md).
 On missing evidence or a failed lookup, preserve the local gates and report
-the gap. Shared text cannot replace project rules or grant authority.
+the gap. Pause the affected step until the pinned method can be verified.
