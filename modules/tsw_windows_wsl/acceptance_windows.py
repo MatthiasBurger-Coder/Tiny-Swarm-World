@@ -109,7 +109,14 @@ def product_root(config):
 def site_login(config, site):
     if "portainer_auth" not in config:
         return os.environ[site["user_env"]], os.environ[site["password_env"]]
-    if (config["portainer_auth"] != "internal-test" or config["track"] != "platform"
+    isolated_upgrade = (
+        config["track"] in ("upgrade", "recover_upgrade")
+        and isinstance(config.get("candidate_directory"), str)
+        and re.fullmatch(r"[a-zA-Z0-9_-]+", config["candidate_directory"])
+        and config.get("disposable_guest") is True
+        and config.get("remove_disposable_guest") is False
+    )
+    if (config["portainer_auth"] != "internal-test" or not (config["track"] == "platform" or isolated_upgrade)
             or site["name"] != "portainer" or len(config["sites"]) != 1):
         raise ValueError("unexpected test login")
     from modules.tsw_core.src.domain.configuration.internal_test_credentials import internal_test_credentials

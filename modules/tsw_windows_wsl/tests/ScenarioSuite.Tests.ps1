@@ -6,6 +6,21 @@ BeforeAll {
 }
 
 Describe 'Pinned acceptance controller' {
+    It 'limits fresh upgrade logins to an isolated disposable guest' {
+        foreach ($track in 'upgrade','recover_upgrade') {
+            $cfg = @{ track=$track; portainer_auth='internal-test'; candidate_directory='product'
+                      disposable_guest=$true; remove_disposable_guest=$false }
+            Test-TswAcceptanceLogin $cfg | Should -BeTrue
+            foreach ($key in 'candidate_directory','disposable_guest','remove_disposable_guest') {
+                $changed = $cfg.Clone()
+                $changed.Remove($key)
+                Test-TswAcceptanceLogin $changed | Should -BeFalse
+            }
+            $cfg.remove_disposable_guest = 'false'
+            Test-TswAcceptanceLogin $cfg | Should -BeFalse
+        }
+    }
+
     It 'requires two distinct clean checkouts and a direct sibling name' {
         $controller = (New-Item -ItemType Directory -Path "$TestDrive/controller").FullName
         $candidate = (New-Item -ItemType Directory -Path "$TestDrive/candidate").FullName

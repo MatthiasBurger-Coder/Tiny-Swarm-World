@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from modules.tsw_windows_wsl.acceptance_probes import api_data, cluster
-from modules.tsw_windows_wsl.acceptance_windows import ROOT, WindowsLab, product_root, require_reservation
+from modules.tsw_windows_wsl.acceptance_windows import ROOT, WindowsLab, product_root, require_reservation, site_login
 
 from modules.tsw_windows_wsl.acceptance_evidence import artifact, payload
 from modules.tsw_windows_wsl.acceptance_store import save
@@ -61,6 +61,27 @@ class PortainerAcceptanceTests(unittest.TestCase):
         client.getresponse.return_value.status = status
         client.getresponse.return_value.read.return_value = data
         return client
+
+    @patch("modules.tsw_windows_wsl.acceptance_probes.api_connection")
+    def test_isolated_upgrade_reauthenticates_without_changing_marker(self, connect):
+        for track in ("upgrade", "recover_upgrade"):
+            config = dict(self.config, track=track, disposable_guest=True, remove_disposable_guest=False)
+            for key in ("candidate_directory", "disposable_guest", "remove_disposable_guest"):
+                with self.assertRaises(ValueError):
+                    site_login({k: v for k, v in config.items() if k != key}, config["sites"][0])
+            with patch.dict(os.environ, {"TEST_API": "stale"}, clear=True):
+                for token, status, body, expected in (
+                    ("one.two.three", 200, b"marker", True), ("four.five.six", 200, b"marker", True),
+                    ("a.b.c", 401, b"marker", False), ("d.e.f", 200, b"changed", False),
+                ):
+                    marker = self.connection(status, body)
+                    connect.side_effect = [self.connection(403, b""),
+                                           self.connection(200, json.dumps({"jwt": token}).encode()), marker]
+                    self.assertIs(api_data(config), expected)
+                    marker.request.assert_called_once_with("GET", self.api["path"],
+                                                           headers={"Authorization": "Bearer " + token})
+                    self.assertNotIn(token, json.dumps(config))
+                    self.assertEqual(os.environ["TEST_API"], "stale")
 
     @patch("modules.tsw_windows_wsl.acceptance_probes.api_connection")
     def test_each_observation_uses_current_login_only_after_denial(self, connect):

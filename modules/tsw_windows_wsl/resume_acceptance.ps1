@@ -36,9 +36,8 @@ $isolated = $config.ContainsKey('portainer_auth') -or $upgradeController
 if ($isolated) {
     # Repeat both pins at sign-in before loading any candidate scripts.
     . "$PSScriptRoot/setup_adapters.ps1"
-    if ($config.ContainsKey('portainer_auth') -and
-        ($config.portainer_auth -cne 'internal-test' -or $config.track -cne 'platform')) { exit 2 }
     . "$PSScriptRoot/acceptance_preflight.ps1"
+    if (!(Test-TswAcceptanceLogin $config)) { exit 2 }
     try { $product = Get-TswAcceptanceProduct $config $root } catch { exit 2 }
     $module = Join-Path $product 'modules/tsw_windows_wsl'
     . "$module/setup_adapters.ps1"
