@@ -4,6 +4,7 @@ from hashlib import sha256
 import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -134,6 +135,7 @@ class SuiteTests(unittest.TestCase):
         with self.assertRaises(suite.Blocked):
             inspect()
 
+    @unittest.skipIf(sys.platform == "win32", "Execute the ext4 ownership probe in the Linux guest")
     @patch("subprocess.check_output")
     def test_source_checkout_requires_clean_official_ext4_origin_and_no_upgrade(self, run):
         (self.root / ".git").mkdir(mode=0o700)
@@ -155,6 +157,7 @@ class SuiteTests(unittest.TestCase):
                     exec(upgrade._SOURCE_CHECKOUT, {})
                 journal.unlink()
 
+    @unittest.skipIf(sys.platform == "win32", "Execute the private file and UUID probe in the Linux guest")
     @patch("subprocess.check_output")
     def test_private_source_probe_checks_commitment_and_live_node_ownership(self, incus):
         state = self.root / ".tiny-swarm-world/installation"
@@ -433,6 +436,7 @@ class SuiteTests(unittest.TestCase):
             with self.subTest(output=output):
                 self.assertFalse(upgrade.matches_result(output, target, "no_op"))
 
+    @unittest.skipIf(sys.platform == "win32", "Execute the private manifest probe in the Linux guest")
     def test_manifest_markers_separate_selection_and_preserve_non_product_state(self):
         import subprocess
         import sys

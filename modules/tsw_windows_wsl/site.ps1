@@ -12,7 +12,8 @@ function Invoke-Scenario([string]$Name) {
     # Keep interactive prompts on the console. Only read the structured result.
     $arguments = @('-B', '-m', 'modules.tsw_windows_wsl.scenario_suite', '--step', $Name,
         '--run', $RunId, '--plan', $Plan, '--result', $outcome)
-    $isolated = $config.ContainsKey('portainer_auth')
+    $isolated = $config.ContainsKey('portainer_auth') -or
+        ($config.ContainsKey('candidate_directory') -and $config['track'] -cin 'upgrade','recover_upgrade')
     if ($isolated) {
         . ./modules/tsw_windows_wsl/setup_adapters.ps1
         . ./modules/tsw_windows_wsl/acceptance_preflight.ps1

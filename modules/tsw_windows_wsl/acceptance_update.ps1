@@ -26,7 +26,13 @@ $guard = 'import sys; from modules.tsw_windows_wsl.scenario_suite import claim_m
 & python.exe -B -c $guard $Plan $Approval $RunId $Scenario $phase 2>$null
 if ($LASTEXITCODE) { exit 3 }
 try {
+    if ($config.ContainsKey('candidate_directory')) {
+        $product = Get-TswAcceptanceProduct $config (Get-Location).Path
+        . "$product/modules/tsw_windows_wsl/setup_adapters.ps1"
+        . "$product/modules/tsw_windows_wsl/acceptance_preflight.ps1"
+    }
     $management = Get-TswAcceptanceManagement $config
+    if ($config.ContainsKey('candidate_directory') -and $management -ne (Get-Location).Path) { exit 3 }
 } catch [NotSupportedException] {
     exit 3
 }

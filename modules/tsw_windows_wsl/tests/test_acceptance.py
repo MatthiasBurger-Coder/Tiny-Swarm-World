@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from modules.tsw_windows_wsl.acceptance_probes import api_data, cluster
-from modules.tsw_windows_wsl.acceptance_windows import ROOT, WindowsLab, product_root, require_reservation
+from modules.tsw_windows_wsl.acceptance_windows import ROOT, WindowsLab, product_root, require_reservation, site_login
 
 from modules.tsw_windows_wsl.acceptance_evidence import artifact, payload
 from modules.tsw_windows_wsl.acceptance_store import save
@@ -61,6 +61,27 @@ class PortainerAcceptanceTests(unittest.TestCase):
         client.getresponse.return_value.status = status
         client.getresponse.return_value.read.return_value = data
         return client
+
+    @patch("modules.tsw_windows_wsl.acceptance_probes.api_connection")
+    def test_isolated_upgrade_reauthenticates_without_changing_marker(self, connect):
+        for track in ("upgrade", "recover_upgrade"):
+            config = dict(self.config, track=track, disposable_guest=True, remove_disposable_guest=False)
+            for key in ("candidate_directory", "disposable_guest", "remove_disposable_guest"):
+                with self.assertRaises(ValueError):
+                    site_login({k: v for k, v in config.items() if k != key}, config["sites"][0])
+            with patch.dict(os.environ, {"TEST_API": "stale"}, clear=True):
+                for token, status, body, expected in (
+                    ("one.two.three", 200, b"marker", True), ("four.five.six", 200, b"marker", True),
+                    ("a.b.c", 401, b"marker", False), ("d.e.f", 200, b"changed", False),
+                ):
+                    marker = self.connection(status, body)
+                    connect.side_effect = [self.connection(403, b""),
+                                           self.connection(200, json.dumps({"jwt": token}).encode()), marker]
+                    self.assertIs(api_data(config), expected)
+                    marker.request.assert_called_once_with("GET", self.api["path"],
+                                                           headers={"Authorization": "Bearer " + token})
+                    self.assertNotIn(token, json.dumps(config))
+                    self.assertEqual(os.environ["TEST_API"], "stale")
 
     @patch("modules.tsw_windows_wsl.acceptance_probes.api_connection")
     def test_each_observation_uses_current_login_only_after_denial(self, connect):
@@ -117,6 +138,14 @@ class PortainerAcceptanceTests(unittest.TestCase):
             with patch("modules.tsw_windows_wsl.acceptance_windows.ROOT", root):
                 read.side_effect = pins
                 self.assertEqual(product_root(self.config), product)
+                for track in ("upgrade", "recover_upgrade"):
+                    upgrade = dict(self.config, track=track)
+                    del upgrade["portainer_auth"]
+                    read.side_effect = pins
+                    self.assertEqual(product_root(upgrade), product)
+                    read.side_effect = pins[:3]
+                    with self.assertRaises(ValueError):
+                        product_root(dict(upgrade, candidate_directory="../product"))
                 for index in (1, 2, 4, 5):
                     changed = pins.copy()
                     changed[index] = "changed"
@@ -380,6 +409,53 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(self.step(), 2)
         self.assertNotIn("sensitive-example", self.path.read_text())
         self.assertEqual(self.report["rows"][0]["status"], "BLOCKED")
+        self.assertRegex(self.path.with_suffix(".diagnostic").read_text(),
+                         r"^action RuntimeError controller operation=controller elapsed_ms=\d+\n$")
+
+    def test_existing_diagnostic_does_not_change_blocked_verdict(self):
+        diagnostic = self.path.with_suffix(".diagnostic")
+        diagnostic.write_text("original")
+        self.lab.observe.side_effect = TimeoutError("sensitive-example")
+        self.assertEqual(self.step(), 2)
+        self.assertEqual(diagnostic.read_text(), "original")
+        self.assertEqual(audit(self.report, self.key), "FAIL")
+
+    def test_observation_diagnostic_records_only_location_and_category(self):
+        self.lab.observe.side_effect = lambda *_: cluster({"user": "test"})
+        with patch("modules.tsw_windows_wsl.acceptance_probes.docker", side_effect=TimeoutError("secret")):
+            self.assertEqual(self.step(), 2)
+        self.assertRegex(self.path.with_suffix(".diagnostic").read_text(),
+                         r"^observation TimeoutError acceptance_probes [0-9]+ operation=cluster elapsed_ms=\d+\n$")
+
+    def test_failed_probe_retains_operation_and_exit_only(self):
+        self.lab.observe.side_effect = lambda *_: cluster({"user": "private"})
+        with patch("modules.tsw_windows_wsl.acceptance_windows.command",
+                   return_value=Mock(returncode=255, stderr=b"private")):
+            self.assertEqual(self.step(), 2)
+        self.assertRegex(self.path.with_suffix(".diagnostic").read_text(),
+                         r"^observation probe nodes 255 acceptance_windows [0-9]+ operation=cluster elapsed_ms=\d+\n$")
+
+    def test_upgrade_probe_exception_preserves_signed_failure_and_excludes_private_output(self):
+        from modules.tsw_windows_wsl.acceptance_probes import docker
+
+        self.report.update(track="upgrade", profile="existing",
+                           fixture={k: hashlib.sha256(k.encode()).hexdigest() for k in SOURCE_IDS})
+        _publish(self.path, self.report, self.signer)
+
+        def observe(name, run, keys):
+            if name == "source_baseline":
+                return 0, dict.fromkeys(keys, True), False
+            return docker("private-user", "inspect", "--type", "task", "private-task")
+
+        self.lab.observe.side_effect = observe
+        with patch("modules.tsw_windows_wsl.acceptance_windows.command",
+                   return_value=Mock(returncode=255, stderr=b"private-error")):
+            self.assertEqual(self.step(), 2)
+        self.assertEqual(audit(self.report, self.key), "FAIL")
+        self.assertEqual([row["status"] for row in self.report["rows"]], ["PASS", "BLOCKED"])
+        self.assertRegex(self.path.with_suffix(".diagnostic").read_text(),
+                         r"^observation probe task-details 255 acceptance_windows \d+ operation=controller elapsed_ms=\d+\n$")
+        self.assertNotIn("private-", self.path.read_text())
 
     def test_reboot_needs_new_session_same_host_and_different_boot(self):
         pending = dict(scenario="reboot", before=self.current)
@@ -388,8 +464,9 @@ class AcceptanceTests(unittest.TestCase):
 
     @patch("modules.tsw_windows_wsl.acceptance_probes.docker")
     def test_running_task_without_network_fails(self, docker):
-        docker.side_effect = ["Ready Active\n" * 3, "web 1/1", "task",
-                              '[{"Status":{"State":"running"},"NetworksAttachments":[]}]']
+        docker.side_effect = ["Ready Active\n" * 3, "web 1/1", "a"*25 + " web", "b"*25,
+                              json.dumps([dict(ID="b"*25, ServiceID="a"*25, Status=dict(State="running"),
+                                               NetworksAttachments=[])])]
         result = cluster(dict(user="test", replicas=1, services=["web"]))
         self.assertTrue(result["nodes"])
         self.assertTrue(result["replicas"])
@@ -400,13 +477,25 @@ class AcceptanceTests(unittest.TestCase):
         counts = [3] + [1] * 17
         rows = [f"{service} {n}/{n}" for service, n in zip(services, counts)]
         responses = ["Ready Active\n" * 3, "\n".join([*rows, f"{name} {ratio}"])]
-        for n in counts:
-            responses.extend(["\n".join(map(str, range(n))),
-                              json.dumps([{"Status": {"State": "running"},
-                                           "NetworksAttachments": [{}]}] * n)])
+        running = [dict(ID=f"{i:023d}{slot:02d}", ServiceID=f"{i:025d}",
+                        Status=dict(State="running"), NetworksAttachments=[{}])
+                   for i, n in enumerate(counts) for slot in range(n)]
         responses.extend(["\n".join(t["ID"] for t in tasks), json.dumps(tasks)])
-        with patch("modules.tsw_windows_wsl.acceptance_probes.docker", side_effect=responses):
-            return cluster(dict(user="test", replicas=20, services=[*services, name]))
+        responses.append("\n".join(f"{i:025d} {n}" for i, n in enumerate(services)))
+        responses.extend(["\n".join(t["ID"] for t in running), json.dumps(running)])
+        with patch("modules.tsw_windows_wsl.acceptance_probes.docker", side_effect=responses) as probe:
+            facts = cluster(dict(user="test", replicas=20, services=[*services, name]))
+            self.assertEqual(probe.call_count, 7)
+            return facts
+
+    def test_batch_checks_each_task_identity_and_service_count(self):
+        service, task = "a"*25, "b"*25
+        for bad_id, owner in (("c"*25, service), (task, "d"*25)):
+            responses = ["Ready Active\n"*3, "web 1/1", service + " web", task,
+                         json.dumps([dict(ID=bad_id, ServiceID=owner)])]
+            with patch("modules.tsw_windows_wsl.acceptance_probes.docker", side_effect=responses):
+                with self.assertRaisesRegex(ValueError, "ownership"):
+                    cluster(dict(user="test", replicas=1, services=["web"]))
 
     def test_ac08_completed_bootstrap_with_18_running_services(self):
         success = dict(ID="b", Slot=1, DesiredState="shutdown", CreatedAt="2026-01-01T00:00:00.1Z",

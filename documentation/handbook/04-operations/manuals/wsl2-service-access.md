@@ -882,6 +882,11 @@ Before a #579 campaign, provision the
 Keep each signed JSON report with its content-addressed observations.
 Unsigned earlier runs cannot qualify a new campaign.
 
+For an older product candidate, follow the
+[isolated upgrade diagnostics procedure](../../../../modules/tsw_windows_wsl/ACCEPTANCE.md#isolated-upgrade-diagnostics)
+to run observations from the pinned management checkout. Keep diagnostics
+separate from signed acceptance evidence.
+
 For each #579 source installation, follow the
 [source preparation and inspection contract](../../../../modules/tsw_windows_wsl/ACCEPTANCE.md#lab-contract).
 Use the original guest CLI at `17807468`. After explicit linked recovery

@@ -91,6 +91,25 @@ and sends the returned bearer token directly to the protected GET. The token
 never enters the plan, process environment or report. Omitting the mode
 retains the original candidate controller and mandatory credential variables.
 
+### Isolated upgrade diagnostics
+
+For `upgrade` and `recover_upgrade`, set `candidate_directory` to the clean
+product sibling name. For the disposable test guest with `disposable_guest: true`
+and `remove_disposable_guest: false`, use `portainer_auth: internal-test` to obtain
+a fresh Portainer login after anonymous denial on every observation, including
+after an interruption. Keep the approved marker and API definition unchanged.
+Omitting the option requires the approved process credentials throughout.
+Run inspection and execution from the pinned management checkout
+with its matching `site.ps1`. Approve the updated site hash and plan bytes.
+The controller, reservation and scenario runner use management. Product
+preflight and setup retain the approved candidate and source checks.
+Omitting both options keeps the original candidate controller.
+
+On an action or observation exception, inspect `plan.report.diagnostic`
+beside the signed report. It records a bounded error category, code location,
+operation and phase duration in milliseconds. It contains no exception text.
+It is optional and cannot change the signed verdict.
+
 ## Packaged suite and technical checks (#577)
 
 The reviewed checkout supplies scenario_suite.py. There is no external

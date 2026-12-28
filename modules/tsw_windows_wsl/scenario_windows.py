@@ -11,7 +11,7 @@ import time
 from uuid import UUID
 
 from .acceptance_probes import cluster, docker
-from .acceptance_windows import GUEST, PS, ROOT, command, digest, inventory, product_root, read
+from .acceptance_windows import GUEST, PS, ROOT, command, digest, inventory, product_root, read, uses_management
 from .scenario_suite import Blocked
 
 TASK = "TinySwarmWorld-Session-TSW-Ubuntu"
@@ -78,7 +78,7 @@ class ScenarioLab:
         self.checkpoint = self.state / "TSW-Ubuntu.install.json"
         self.target = ["-Distro", GUEST, "-LinuxUser", config["user"],
                        "-Repository", config["repository"]]
-        product = product_root(config) if "portainer_auth" in config else ROOT
+        product = product_root(config) if uses_management(config) else ROOT
         self.setup_script = str(product / "setup_wsl.ps1")
         self.setup = [*PS[:2], "-File", self.setup_script, *self.target]
         self.update = [*PS[:2], "-File", str(Path(__file__).with_name("acceptance_update.ps1")),

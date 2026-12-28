@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import json
 import os
 import re
 import socket
 import ssl
+from collections import Counter
 from http.client import HTTPSConnection
 
 from .acceptance_windows import GUEST, read, site_login
@@ -50,23 +50,42 @@ def cluster(config):
     total = 0
     attached = True
     seen = set()
+    expected = {}
     for line in services.splitlines():
         name, ratio = line.split()
+        if name in seen or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name):
+            raise ValueError("ambiguous service inventory")
+        seen.add(name)
         if name == "pulsar_pulsar-manager-bootstrap":
             check_bootstrap(user, name, ratio)
-            seen.add(name)
             continue
         ready, desired = map(int, ratio.split("/"))
         if ready != desired or desired < 1:
             raise ValueError("replicas unavailable")
-        seen.add(name)
+        expected[name] = desired
         total += ready
-        tasks = docker(user, "service", "ps", name, "--filter", "desired-state=running",
-                       "--no-trunc", "--quiet").splitlines()
-        if len(tasks) != desired:
-            raise ValueError("task count mismatch")
-        for task in json.loads(docker(user, "inspect", "--type", "task", *tasks)):
-            attached &= task["Status"]["State"] == "running" and bool(task.get("NetworksAttachments"))
+    if expected:
+        # Service ls truncates IDs. Resolve full IDs by name before batching task queries.
+        owners = {}
+        inventory = docker(user, "service", "inspect", "--format", "{{.ID}} {{.Spec.Name}}", *expected)
+        for line in inventory.splitlines():
+            service, name = line.split()
+            if service in owners or name in owners.values() or not re.fullmatch("[a-z0-9]{25}", service):
+                raise ValueError("ambiguous service identity")
+            owners[service] = name
+        if set(owners.values()) != set(expected):
+            raise ValueError("incomplete service inventory")
+        ids = docker(user, "service", "ps", "--filter", "desired-state=running",
+                     "--no-trunc", "--quiet", *owners).splitlines()
+        if (len(ids) != total or len(set(ids)) != total
+                or not all(re.fullmatch("[a-z0-9]{25}", item) for item in ids)):
+            raise ValueError("invalid task inventory")
+        tasks = json.loads(docker(user, "inspect", "--type", "task", *ids))
+        if ({task["ID"] for task in tasks} != set(ids)
+                or Counter(task["ServiceID"] for task in tasks) != {sid: expected[n] for sid, n in owners.items()}):
+            raise ValueError("task ownership mismatch")
+        attached = all(task["Status"]["State"] == "running" and task.get("NetworksAttachments")
+                       for task in tasks)
     return {"nodes": sorted(nodes) == ["Ready Active"] * 3,
             "replicas": total == config["replicas"] and seen == set(config["services"]),
             "networks": attached and total > 0}

@@ -26,10 +26,26 @@ def command(argv, timeout=90, interactive=False, capture_result=False, *, cwd=RO
                           stderr=None if interactive else subprocess.PIPE, timeout=timeout, check=False)
 
 
+class ProbeError(RuntimeError):
+    def __init__(self, argv, code):
+        super().__init__("probe unavailable")
+        self.code = code
+        self.operation = "other"
+        if argv[:2] == ["wsl.exe", "--list"]:
+            self.operation = "inventory"
+        elif argv[:3] == ["wsl.exe", "-d", GUEST] and argv[6:11] == [
+                "incus", "exec", "swarm-manager", "--", "docker"]:
+            self.operation = {
+                ("node", "ls"): "nodes", ("service", "ls"): "services",
+                ("service", "inspect"): "owners", ("service", "ps"): "tasks",
+                ("inspect", "--type"): "task-details",
+            }.get(tuple(argv[11:13]), "other")
+
+
 def read(argv):
     result = command(argv)
     if result.returncode:
-        raise RuntimeError("probe unavailable")
+        raise ProbeError(argv, result.returncode)
     return result.stdout.replace(b"\x00", b"").decode("utf-8").strip()
 
 
@@ -70,8 +86,13 @@ def validate_checkout(candidate, root=ROOT):
         raise ValueError("candidate mismatch")
 
 
+def uses_management(config):
+    return "portainer_auth" in config or (
+        "candidate_directory" in config and config.get("track") in ("upgrade", "recover_upgrade"))
+
+
 def product_root(config):
-    if "portainer_auth" not in config:
+    if not uses_management(config):
         validate_checkout(config["candidate"])
         return ROOT
     validate_checkout(config["management"], ROOT)
@@ -88,7 +109,14 @@ def product_root(config):
 def site_login(config, site):
     if "portainer_auth" not in config:
         return os.environ[site["user_env"]], os.environ[site["password_env"]]
-    if (config["portainer_auth"] != "internal-test" or config["track"] != "platform"
+    isolated_upgrade = (
+        config["track"] in ("upgrade", "recover_upgrade")
+        and isinstance(config.get("candidate_directory"), str)
+        and re.fullmatch(r"[a-zA-Z0-9_-]+", config["candidate_directory"])
+        and config.get("disposable_guest") is True
+        and config.get("remove_disposable_guest") is False
+    )
+    if (config["portainer_auth"] != "internal-test" or not (config["track"] == "platform" or isolated_upgrade)
             or site["name"] != "portainer" or len(config["sites"]) != 1):
         raise ValueError("unexpected test login")
     from modules.tsw_core.src.domain.configuration.internal_test_credentials import internal_test_credentials
