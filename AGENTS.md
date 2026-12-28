@@ -450,6 +450,13 @@ architecture decision or ADR is needed before continuing.
 
 ## Pinned shared workflow references
 
+For an authorized incident-to-PR assignment, select
+`python3 -B .agents/capabilities/resolver.py ac.rca-to-pull-request --read-only`
+after local routing. Use the local [Three Amigos resolution](.agents/skills/rca-three-amigos-resolution/SKILL.md)
+with all local gates.
+Keep diagnosis-only requests on the existing read-only path. The shared
+route ends at PR handoff and grants no publication or merge authority.
+
 The local activation resolver still decides external eligibility. These references add no executable skill and never authorize a host, write, live check or repair. Keep the four local review roles, conditional UI review and issue-completion audit.
 
 After local routing, use `python3 -B .agents/capabilities/resolver.py <skill-name>`
