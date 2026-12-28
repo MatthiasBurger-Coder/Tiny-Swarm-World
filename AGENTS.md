@@ -222,6 +222,11 @@ Selenium, or SonarQube success without executed evidence.
 
 ## Documentation
 
+- Record every TSW WSL problem in the Obsidian vault `vault` at
+  `Working/Projekte/TSW – Tiny Swarm World/TSW - WSL - Problems/TSW - WSL - Problems.md`.
+  Write in German. Include the date, symptoms, known cause, solution or
+  workaround, and verification result. Mark unresolved cases open and update
+  the same entry when resolved. Omit secrets and report any failed write.
 - Use `documentation/README.adoc` as the master documentation hierarchy.
   Assign each new source to exactly one of the seven handbook parts and add
   its link to that part's `README.adoc` source catalogue. Store the source
