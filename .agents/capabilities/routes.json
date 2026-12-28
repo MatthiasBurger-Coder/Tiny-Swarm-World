@@ -19,6 +19,7 @@
     "ac.rca-to-pull-request": {
       "files": [
         "workflows/rca-to-pull-request/WORKFLOW.md",
+        "workflows/requirements-to-evidence/WORKFLOW.md",
         "workflows/rca-to-pull-request/handoff.md",
         "workflows/ai-assisted-software-lifecycle/references/review-profiles.md",
         "workflows/ai-assisted-software-lifecycle/templates/work-record-template.md",
