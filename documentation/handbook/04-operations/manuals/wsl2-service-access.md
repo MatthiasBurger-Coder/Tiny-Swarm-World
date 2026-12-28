@@ -1,5 +1,7 @@
 # WSL2 service access on a Windows test PC
 
+**RC11 only.** Use the tagged checkout for all commands below. For the earlier Windows service bridge, use the [previous runbook](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/6134a15bb0eb784987be50b715c0612b64d33d5d/documentation/handbook/04-operations/manuals/wsl2-service-access.md). Never mix bridge implementations.
+
 Start with [the Windows mode guide](../../03-user-guide/user_guide/windows-preparation.md).
 Use this checklist for **each installation** and after a change of guest,
 network, TLS issuer or Windows account. The target is a dedicated Ubuntu
@@ -7,7 +9,7 @@ WSL2 distribution in NAT mode on Windows 11. Keep the existing Windows
 account that owns the distribution. Use the same ordinary Linux account
 throughout. No extra VM is needed.
 
-**Scope.** This procedure uses the [owner-session bridge](../../02-architecture/arc42/09_decisions/adr-windows-wsl-stdio-bridge.adoc).
+**Scope.** This procedure uses the [owner-session bridge](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/documentation/handbook/02-architecture/arc42/09_decisions/adr-windows-wsl-stdio-bridge.adoc).
 The Windows module automates binding creation, guest node startup, initial
 test CRL issuance, Windows trust and HTTPS checks. Provisioning Ubuntu,
 reviewing permissions, preparing the host, deploying services and testing
@@ -60,9 +62,16 @@ only. This snapshot cannot authorize recovery or qualify authenticated access.
 
 ## Staged installation draft
 
-Experimental [#573](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/573)
-procedure for #580. Windows qualification remains open. Choose this wrapper
+The [#573 draft](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/commit/f19e3506db5af36bb73a4b81a4b1cf9465c167da)
+preceded independent testing. See the [RC11 decision and tested guide](../../07-evidence-release/results.md#windows-11-and-wsl2-rc11)
+for the exact scope. Choose this wrapper
 or the equivalent manual steps below. Run each Linux stage only once.
+
+### Before deploying RC11
+
+- Check Ubuntu package access in the guest and GitHub release API quota before preparing the source. The `tiny-swarm-nexus-cache` mirror serves Docker Hub images only. If APT times out (exit 124), preserve the failed phase and resolve package access before resuming.
+- The historical upgrade source could request a Windows account password for service registration. Verify the approved source and service first. Enter it only at the protected Windows prompt. Never supply the Linux sudo password there. The RC11 owner-session bridge needs interactive sign-in and stores no Windows password.
+- Choose the [session policy](#keep-the-prepared-guest-active) explicitly. Keepalive alone leaves the bridge offline unless started separately. After reboot, sign in and observe the task, bridge and workloads before intervention. The deliberate mid-upgrade guest stop in #579 used an independent supervisor for one restart. A logon trigger cannot restart a guest during an existing session.
 
 In PowerShell 7.3+, select the operator and the exact checkout staged in
 step 1. Host preflight and resource planning can run before the distribution exists. The target dry run validates arguments only.
@@ -89,7 +98,7 @@ repeat Windows preflight and check the guest and session before continuing.
 Confirm the editable environment, image, bridge and protected configuration
 from step 2. A new WSL process cannot inherit exports from another Bash
 session. The Windows wrapper reads the reviewed
-[`wsl.config.json`](../../../../modules/tsw_windows_wsl/wsl.config.json).
+[`wsl.config.json`](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/modules/tsw_windows_wsl/wsl.config.json).
 Its `environment` object accepts only listed non-secret settings. Windows
 process values take precedence. Null defaults omit unset values. The wrapper
 sets `WSLENV` for that child only. Keep both checkouts on the same clean
@@ -137,17 +146,17 @@ verification events. A zero exit alone does not qualify service access.
 
 Before creating a guest, run `./setup_wsl.ps1 -Preflight` from the reviewed
 Windows checkout in PowerShell 7.3 or later. Review the
-[Windows readiness report](../../../../modules/tsw_windows_wsl/README.md#windows-host-preflight-568)
+[Windows readiness report](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/modules/tsw_windows_wsl/README.md#windows-host-preflight-568)
 and resolve blockers before continuing. The command displays suggestions
 without applying them. Repeat after any approved changes.
 
 Run `./setup_wsl.ps1 -PlanResources` and review the
-[Classic resource plan](../../../../modules/tsw_windows_wsl/README.md#resource-planning-570).
+[Classic resource plan](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/modules/tsw_windows_wsl/README.md#resource-planning-570).
 Resolve shortages and review global changes with other WSL2 users before
 approval. Confirm changed limits after a coordinated WSL restart.
 
 For a new dedicated guest follow the
-[feature approval, reboot and Ubuntu import procedure](../../../../modules/tsw_windows_wsl/README.md#dedicated-guest-569).
+[feature approval, reboot and Ubuntu import procedure](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/modules/tsw_windows_wsl/README.md#dedicated-guest-569).
 After an approved feature change, restart Windows manually if required,
 repeat preflight and review the plan again. Continue only after a successful
 `-Provision` report for `TSW-Ubuntu` and `tswoperator`. Keep session activation
@@ -170,7 +179,7 @@ Get-PSDrive -PSProvider FileSystem
 Run Windows scripts from a trusted local Windows checkout. Under
 `RemoteSigned`, Windows can reject unsigned scripts reached through the WSL
 network share. Keep the policy in place and use the same reviewed revision
-in both checkouts. See the [wrapper modes and exit codes](../../../../modules/tsw_windows_wsl/README.md#windows-wrapper).
+in both checkouts. See the [wrapper modes and exit codes](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/modules/tsw_windows_wsl/README.md#windows-wrapper).
 
 Check WSL version 2 and space on the Windows volume backing the guest.
 Record ownership of existing services and rules. Windows hosts entries
@@ -192,7 +201,7 @@ git rev-parse HEAD
 ./modules/tsw_windows_wsl/stage_workspace.ps1 -Distro TSW-Ubuntu -LinuxUser tswoperator -Repository /home/tswoperator/Tiny-Swarm-World
 ```
 
-The [staging command](../../../../modules/tsw_windows_wsl/stage_workspace.ps1)
+The [staging command](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/modules/tsw_windows_wsl/stage_workspace.ps1)
 uses the Windows wrapper's revision and Classic free-space minimum.
 Choose an existing parent directory under the operator's physical home.
 Windows Git exports committed HEAD and its history into a private temporary
@@ -248,7 +257,7 @@ the separate root-owned access environment. System Python launches the
 integrity check and runs the privileged unit installer.
 
 **Once per dedicated guest, after approval.** Review the four PyPI wheel
-pins in [access_runtime.py](../../../../modules/tsw_windows_wsl/access_runtime.py).
+pins in [access_runtime.py](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/modules/tsw_windows_wsl/access_runtime.py).
 Download as the owner into a new directory. Stage only those wheels in
 a new protected directory. The offline installer rechecks the hashes and
 uses the pip wheel only during provisioning. Keep project dependencies separate.
@@ -278,7 +287,7 @@ access=(/usr/bin/python3 -I -S -B modules/tsw_windows_wsl/access_runtime.py --di
 "${access[@]}" --prepare-binding
 ```
 
-The [stdio binding](../../../../modules/tsw_windows_wsl/README.md#wsl-06-bridge-decision)
+The [stdio binding](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/modules/tsw_windows_wsl/README.md#wsl-06-bridge-decision)
 identifies the selected distribution. Stage it only in the private guest checkout.
 Install a reviewed Node runtime in the guest at `~/.local/bin/node` or
 `/usr/bin/node`. Check that `node.exe` and `wslpath` are on the guest PATH.
@@ -322,7 +331,7 @@ Use the checkout's editable environment and hashed lockfiles as described
 in the installation guide. Check the actual client **and** server with
 `incus version`. The tested guest used Ubuntu 26.04, Incus 6.0.5/6.0.5
 and the approved local Ubuntu image. Check the
-[capability matrix](../../../../modules/tsw_core/infra/config/incus-profile-capabilities.json)
+[capability matrix](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/modules/tsw_core/infra/config/incus-profile-capabilities.json)
 on this revision. The matching 7.8 pair has a separate
 [Ubuntu 24.04 amd64 WSL2 listener qualification](../../07-evidence-release/evidence/incus-7.8-wsl-listener-qualification.md).
 Check both versions and the guest release. This qualification covers the
@@ -510,7 +519,7 @@ guest uptime, node UUIDs, replicas, authenticated service checks and retained
 asset counts and hashes before logout. Repeat after owner logon and again
 after a Windows reboot and logon. Check guest uptime again after an idle
 interval. Record manual starts or repairs separately and mark automatic
-startup unverified for that attempt. These checks remain open.
+startup unverified for that attempt. Compare with the [RC11 observations](../../07-evidence-release/results.md#windows-11-and-wsl2-rc11).
 
 Before switching bridge targets or terminating this guest, stop the managed
 nodes in the order in step 6, then run `& $session -Distro $Distro -Remove`.
@@ -518,7 +527,7 @@ This removes only the matching task. After restoring the original bridge
 target, repeat `-Apply` if desired.
 
 **New, approved deployment only.** Use a clean revision containing
-[the experimental entry](../../../../modules/tsw_windows_wsl/README.md#experimental-host-verification).
+[the experimental entry](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/modules/tsw_windows_wsl/README.md#experimental-host-verification).
 Confirm the selected service profile, prepared image, resource plan,
 protected credentials and privileged ingress permission first. Set
 `TSW_LXC_ALLOW_PRIVILEGED_SWARM_INGRESS=1` only if the reviewed plan
@@ -800,6 +809,13 @@ reboot or unattended operation after idle shutdown.
   Hand Windows bridge changes back to its owner. Verify unrelated Windows
   rules and the original distribution are unchanged.
 
+### Retire a disposable installation
+
+1. Compare the original registration, owner, installation receipt, guest path and task action with current inventory. Stop on drift. Confirm that permanent deletion of the guest and its data is authorized. Keep unrelated distributions and the default selection intact.
+2. Stop the nodes in section 6 order. Remove the matching task with `& $session -Distro $Distro -Remove`, close the verified bridge and retire installation-only trust as above. Remove only recorded TSW hosts entries that still match. Check that the owned listeners have closed.
+3. Only for the verified disposable registration, run `wsl.exe --unregister TSW-Ubuntu` in owner PowerShell. This destroys its filesystem. Compare `wsl.exe --list --verbose` and unrelated user data with the original inventory. Inspect residual test tasks and receipts individually before removing them.
+4. If global limits changed, compare the current Windows profile's `.wslconfig` with the approved post-change copy. If unchanged, restore the original from the planner's private `Backup` or remove the unchanged TSW-created file if originally absent. On intervening edits coordinate a selective rollback with the other owners. Leave shared Windows features enabled unless separately approved. Coordinate any WSL-wide restart and verify the original limits and unrelated workloads afterwards.
+
 ## Product upgrade on WSL2
 
 ### Identify the Beta-1 development revision
@@ -874,8 +890,11 @@ have committed. Repeat the original apply request to verify `no_op`.
 For [#575](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/575)
 and [#579](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/579),
 record the management commit, exact source and target commits, preparation
-path and reviewed release decision. A schema 2 successor with activation
-and recovery support is still required for live acceptance.
+path and reviewed release decision. The [RC11 campaign](../../07-evidence-release/results.md#windows-11-and-wsl2-rc11)
+used an isolated acceptance controller. Its approval does not populate the
+ordinary wrapper's empty pin lists. Do not edit them to force an upgrade.
+For isolated recovery observations, authenticate to Portainer afresh each
+time and compare the same marker. Keep tokens out of evidence.
 
 Before a #579 campaign, provision the
 [trusted controller key and independent audit pin](../../../../modules/tsw_windows_wsl/ACCEPTANCE.md#runner-trust-and-evidence).
@@ -1036,6 +1055,6 @@ with fixtures. Missing, empty, skipped or failed required suites fail the
 technical gate. Retain both JSON reports with the checked revision.
 Report native Linux regressions and skip reasons separately.
 
-Use the [packaged scenario guide](../../../../modules/tsw_windows_wsl/ACCEPTANCE.md)
+Use the [packaged scenario guide](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/modules/tsw_windows_wsl/ACCEPTANCE.md)
 for prerequisites, expected outcomes and cleanup. [#579](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/579)
 owns privileged execution and acceptance. PR jobs never run the host plan.

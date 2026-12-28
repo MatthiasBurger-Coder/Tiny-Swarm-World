@@ -51,11 +51,13 @@ covers preparation, browser trust and recovery.
 
 ## Install in WSL2
 
-Use Ubuntu 24.04 or 26.04 x86_64 with systemd and keep the Git checkout on the
+Use Ubuntu 24.04 x86_64 with systemd for the [RC11 profile](documentation/handbook/07-evidence-release/results.md#windows-11-and-wsl2-rc11).
+Ubuntu 26.04 falls outside that qualification. Keep the Git checkout on the
 WSL Linux filesystem, for example `~/Tiny-Swarm-World`. The WSL2
 `service-access` preflight checks for at least 16 GiB RAM, eight CPU threads
 and 150 GiB of free disk space.
 
+Start with the [Windows quickstart](documentation/handbook/03-user-guide/user_guide/windows-preparation.md#quickstart-for-rc11).
 Use the [WSL2 service-access checklist](documentation/handbook/04-operations/manuals/wsl2-service-access.md)
 for each test installation. The Windows module can stage a reviewed external
 binding, provision guest restart and HTTPS forwarding, and verify Windows
