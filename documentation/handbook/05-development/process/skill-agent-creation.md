@@ -33,7 +33,8 @@ definitions.
 - `documentation/handbook/05-development/process/skills/audit/organigramm.md`
 - `documentation/handbook/05-development/process/skills/audit/owner-map.md`
 
-Repository files remain authoritative. The registry and organigramm are audit,
+Apply [shared workflow precedence](shared-capabilities.md#ownership-and-conflict-resolution)
+when a local skill contradicts an adopted method. The registry and organigramm are audit,
 navigation, and coordination artifacts.
 
 ## Verification

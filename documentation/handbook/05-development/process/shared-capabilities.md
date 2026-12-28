@@ -1,5 +1,23 @@
 # Shared workflow references
 
+## Ownership and conflict resolution
+
+Follow the [ai-capabilities ownership map](https://github.com/MatthiasBurger-Coder/ai-capabilities/blob/c46cf6db26d802087a38c2897616ab489961369f/workflows/ai-assisted-software-lifecycle/references/capability-ownership.md#ownership-map)
+at the revision in the [consumer lock](../../../../.agents/capabilities/lock.json).
+
+1. Resolve the applicable route and verify its revision and file hashes.
+2. When TSW contradicts a shared method, follow ai-capabilities. Correct the
+   local rule and cite the shared step that resolves the conflict.
+3. Keep project decisions delegated by the ownership map, including access,
+   test environments, quality gates and release authority. Escalate only
+   unresolved conflicts to the responsible owner.
+
+For example, the [RCA workflow](https://github.com/MatthiasBurger-Coder/ai-capabilities/blob/c46cf6db26d802087a38c2897616ab489961369f/workflows/rca-to-pull-request/handoff.md)
+ends at PR handoff even if a local shortcut normally continues to merge.
+A separate delivery request must satisfy the applicable checks and approvals.
+
+## Activation
+
 The local activation resolver still decides external eligibility. These references add no executable skill and never authorize a host, write, live check or repair. Keep the four local review roles, conditional UI review and issue-completion audit.
 
 The reviewed consumer lock pins [ai-capabilities](https://github.com/MatthiasBurger-Coder/ai-capabilities)

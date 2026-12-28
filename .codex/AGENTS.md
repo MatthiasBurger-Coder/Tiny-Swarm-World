@@ -2,7 +2,10 @@
 
 This directory defines a Codex development-team structure for Tiny Swarm World.
 
-The repository root `AGENTS.md`, when present, is the authoritative source for project-specific engineering rules, safety rules, architecture boundaries, stop conditions, documentation language, and final reporting. `QUALITY.md`, when present, is the authoritative source for verification commands. If this file conflicts with a root project document, the root document wins and the conflict must be reported before continuing.
+The repository root `AGENTS.md`, when present, is the authoritative source for project-specific engineering rules, safety rules, architecture boundaries, stop conditions, documentation language, and final reporting. `QUALITY.md`, when present, is the authoritative source for verification commands. If this file conflicts with a root project document, apply the
+[root precedence rule](../AGENTS.md#pinned-shared-workflow-references).
+Follow verified ai-capabilities methods for shared procedures and the root
+documents for delegated project decisions. Report unresolved conflicts before continuing.
 
 ## Directory Map
 
