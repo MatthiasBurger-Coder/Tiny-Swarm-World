@@ -34,6 +34,16 @@ TARGET = policy.ProductRelease(
     package_version='0.6.3', supported_manifest_schemas=(1, 2))
 
 
+class PublishedPolicyTests(unittest.TestCase):
+    def test_isolated_rc11_controller_does_not_authorize_a_product_upgrade(self):
+        tag = 'beta-1-wsl13-rc11'
+        self.assertIsNone(policy.wsl_successor(tag))
+        self.assertIsNone(policy.executable_wsl_successor(tag))
+        for flags in (['--preview'], ['--live'], ['--live', '--recover']):
+            with self.subTest(flags=flags), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                parse_args(['product', 'upgrade', '--to', tag, *flags])
+
+
 class SuccessorTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch.object(policy, 'WSL_SUCCESSORS', (TARGET,)))

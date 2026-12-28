@@ -317,6 +317,20 @@ Describe 'WSL setup contracts' {
         $calls.Count | Should -Be 0
     }
 
+    It 'rejects the isolated RC11 upgrade pair before host inspection' {
+        $options.Update = $true
+        $options.SourceRevision = '1780746861b9e09ed3abf4717ee63229a1819a15'
+        $options.TargetRevision = '2d61fc2fe489c65f95a70b5241166f3dd2572e8b'
+        $options.InstallationRepository = '/home/operator/installed'
+        $options.ApproveRelayInspection = $true
+        foreach ($mode in 'preview', 'apply', 'recover') {
+            $options.ApplyUpdate = $mode -ne 'preview'
+            $options.RecoverUpdate = $mode -eq 'recover'
+            (Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake).Code | Should -Be 3
+        }
+        $calls.Count | Should -Be 0
+    }
+
     It 'hands off only an initial preview for a reviewed successor SHA' {
         Mock Get-TswSuccessorPreviewPins { 'd' * 40 }
         $options.Update = $true

@@ -36,6 +36,12 @@ class StdioBridgeTests(unittest.TestCase):
         self.assertEqual(bridge.stdio_identity(self.root, (80,)), (self.proof["registration"], 42))
         self.client.sendall.assert_called_once_with(b"a" * 64 + b"\n")
 
+    def test_lab_peer_flag_cannot_redirect_the_product_socket(self):
+        os.environ["TSW_WSL_SESSION_PEER"] = "1"
+        self.client.recv.return_value = json.dumps(self.proof).encode() + b"\n"
+        self.assertTrue(bridge.stdio_ready(self.root, (80,)))
+        self.client.connect.assert_called_once_with(str(self.path))
+
     def test_rejects_replayed_or_incomplete_proof(self):
         for key, value in (("nonce", "old"), ("revision", "c" * 40), ("pid", True),
                            ("registration", "00000000-0000-0000-0000-000000000001"),
