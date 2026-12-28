@@ -91,6 +91,31 @@ and sends the returned bearer token directly to the protected GET. The token
 never enters the plan, process environment or report. Omitting the mode
 retains the original candidate controller and mandatory credential variables.
 
+### Reproduce the RC11 controller checks
+
+Use the [campaign matrix](../../documentation/handbook/07-evidence-release/results.md#windows-11-and-wsl2-rc11)
+to select the original management commit for each run. The controller for
+interrupted upgrades includes the lab-only RC11 release pins, sibling session
+binding and interactive test credential setup. Keep it separate from the
+product checkout. The regular installer rejects that transition.
+
+For the mocked recovery checks, start from a full clone on Linux with an
+unused sibling path. Use a separate virtual environment with the repository's
+development dependencies. Install the editable package from the detached
+checkout so the tests exercise the matching controller.
+
+```sh
+git worktree add --detach ../rc11-recovery 7e21db3d3c6aa638a130bd472cf13b4e19c9c2b3
+cd ../rc11-recovery
+python3 -m pip install --no-deps -e .
+python3 -B -m unittest modules.tsw_windows_wsl.tests.test_rc11_lab \
+  modules.tsw_core.tests.infrastructure.adapters.preflight.test_stdio_bridge
+```
+
+The tests mock authentication and listener inspection. They grant no live
+approval. After review, leave the environment and remove the clean worktree
+with `git worktree remove ../rc11-recovery` from the original checkout.
+
 ### Isolated upgrade diagnostics
 
 For `upgrade` and `recover_upgrade`, set `candidate_directory` to the clean
