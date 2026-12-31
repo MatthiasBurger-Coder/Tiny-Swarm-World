@@ -54,7 +54,7 @@ function Invoke-TswGuidedSetup($Adapters) {
         $summary += " $($plan.PlannedAllocation.CpuThreads) CPUs, $($plan.PlannedAllocation.MemoryBytes / 1GB) GiB RAM."
         if ($plan.Changes.Count) {
             $changes = ConvertTo-Json $plan.Changes -Compress
-            if (!(& $Adapters.Confirm "$summary $($plan.GlobalImpact) Apply $changes?")) { return $declined }
+            if (!(& $Adapters.Confirm "$summary $($plan.GlobalImpact) Apply ${changes}?")) { return $declined }
             $result = Invoke-TswResourcePlan @{ Approved = $true; Expected = $changes; Approval = $approval } $Adapters
             if ($result.Code) { return $result }
             return @{ Code = 1; Message = "Save work and restart WSL to apply the allocation. $again" }

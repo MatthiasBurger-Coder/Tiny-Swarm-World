@@ -1158,11 +1158,17 @@ Describe 'Read-only Windows preflight' {
             It 'withholds global configuration if the approved checkout changes at lock acquisition' {
                 $sample.Administrator = $false
                 [IO.File]::WriteAllText($configPath, '')
-                $inventory.Confirm = { $calls.Add('confirm'); $true }
+                $prompts = [System.Collections.Generic.List[string]]::new()
+                $inventory.Confirm = { param($text) $prompts.Add($text); $calls.Add('confirm'); $true }
                 $inventory.Revision = { if ($calls.Contains('lock')) { 'b' * 40 } else { 'a' * 40 } }
                 $inventory.StateRoot = { $calls.Add('lock'); $TestDrive }
                 $result = Invoke-TswGuidedSetup $inventory
                 $result.Code | Should -Be 1
+                $prompts.Count | Should -Be 1
+                $prompts[0] | Should -Match ' Apply \{.*\}\?$'
+                $proposal = ($prompts[0] -split ' Apply ')[-1].TrimEnd('?') | ConvertFrom-Json
+                $proposal.processors | Should -Be '8'
+                $proposal.memory | Should -Be '17GB'
                 $result.Report.Check | Should -Match 'checkout'
                 $calls | Should -Contain 'confirm'
                 $calls | Should -Contain 'lock'
