@@ -265,6 +265,14 @@ and the private product directory; neither is disposable cache. The published
 target launcher does **not** gain the newer controller: use the management
 checkout commands above for recovery and repeated upgrades.
 
+## Choose the next action after an interruption
+
+| Observation | Next action |
+| --- | --- |
+| The original management checkout and target are available | Preview recovery for the recorded target and compare the reported stage with the original plan. |
+| The tag moved or the installation identity changed | Stop and preserve the journal, inventory and configuration. Resolve the discrepancy before resuming. |
+| The intended revision is already active | Verify the manifest and runtime before deciding whether recovery is still required. Do not select a newer release to finish an earlier upgrade. |
+
 ## Interruption and recovery
 
 ```bash
