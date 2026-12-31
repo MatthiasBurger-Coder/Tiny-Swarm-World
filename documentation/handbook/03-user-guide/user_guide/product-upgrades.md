@@ -8,6 +8,19 @@ That result is specific to the prepared native installation and tested revisions
 The existing `0.6.0` and `0.6.1` targets remain available for their original operations.
 The historical **0.4.0 → 0.5.0 (RC-5)** path retains its pinned release policy.
 
+## Check release eligibility
+
+Compare the installed revision and dependency lock with the reviewed
+source for the current host. A matching package version alone cannot
+identify a release. Check the target tag and revision, supported manifest
+schemas, affected services, downtime, migrations and backup requirements
+before you approve an upgrade.
+
+If the release source is unavailable, keep the current installation and
+retry the check when the source is available. An unavailable check does
+not establish that the installation is up to date. A preview for one
+platform does not grant permission to apply the release on another.
+
 ## WSL2 successor review on the Beta-1 line
 
 No successor is currently approved. The controller recognizes the prepared
