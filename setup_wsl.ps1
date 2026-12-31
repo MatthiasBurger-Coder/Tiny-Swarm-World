@@ -1,4 +1,14 @@
 #requires -Version 7.3
+<#
+.SYNOPSIS
+Review and continue the experimental Classic setup for TSW-Ubuntu.
+.DESCRIPTION
+Run without arguments from a clean Windows checkout. Approve only the
+displayed revision and changes. After a restart or interruption, wait for
+any active setup to finish. Rerun from the same checkout and Windows account.
+If access is unverified, use the displayed -Diagnose command.
+Use -Preflight for read-only host checks or one explicit advanced mode.
+#>
 [CmdletBinding(PositionalBinding=$false)]
 param(
     [string]$Distro,
@@ -38,11 +48,13 @@ $moduleRoot = Join-Path $PSScriptRoot 'modules/tsw_windows_wsl'
 . "$moduleRoot/checkpoint.ps1"
 . "$moduleRoot/session_registration.ps1"
 . "$moduleRoot/setup_plan.ps1"
+. "$moduleRoot/guided.ps1"
 . "$moduleRoot/host_preflight.ps1"
 . "$moduleRoot/resource_plan.ps1"
 . "$moduleRoot/resource_config.ps1"
 . "$moduleRoot/provision.ps1"
 $plan = New-TswSetupPlan @{
+    HasArguments = $PSBoundParameters.Count -gt 0
     Distro = $Distro; LinuxUser = $LinuxUser; Repository = $Repository
     Preflight = $Preflight; SanitizedReport = $SanitizedReport
     SourceRevision = $SourceRevision; TargetRevision = $TargetRevision

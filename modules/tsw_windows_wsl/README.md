@@ -7,7 +7,7 @@ Experimental operator tools for a dedicated Ubuntu WSL2 NAT distribution.
 Start with the [installation and restart checklist](../../documentation/handbook/04-operations/manuals/wsl2-service-access.md).
 The [Windows wrapper](../../setup_wsl.ps1) supports preview, host diagnosis
 and approved resource settings, feature changes and dedicated Ubuntu import.
-Linux preparation and experimental deployment use separate interactive stages.
+The experimental guided path sequences Linux preparation and deployment with separate approvals.
 The original Tiny-Swarm-World-WSL commit
 `c794e7fa335da0a54622efb270b4762bd0aa9039` contained only a README.
 For the current manual prerequisites and limits, see the
@@ -15,8 +15,9 @@ For the current manual prerequisites and limits, see the
 
 ## Windows wrapper
 
-Use PowerShell 7.3 or later from the monorepo root. Select one mode.
-Run `./setup_wsl.ps1 -Preflight` before provisioning. No guest is required.
+Use PowerShell 7.3 or later from the clean Windows checkout. Run
+`.\setup_wsl.ps1` for the [guided path](../../documentation/handbook/03-user-guide/user_guide/installation.adoc#wsl2-installation)
+or choose one advanced mode. Use `.\setup_wsl.ps1 -Preflight` for read-only host checks.
 For preview or diagnosis, supply an explicit distribution, a non-root
 Linux account and the absolute guest checkout path under `/home`.
 

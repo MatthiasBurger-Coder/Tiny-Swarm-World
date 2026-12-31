@@ -33,6 +33,9 @@ function New-TswSetupPlan {
     $modes = @('DryRun', 'PreviewLinux', 'PrepareLinux', 'Install', 'Preflight', 'PlanResources',
         'EnableFeatures', 'Provision', 'Diagnose', 'Resume', 'Update', 'Repair' |
         Where-Object { $Options[$_] })
+    if (!$modes.Count -and !($Options.Values | Where-Object { [bool]$_ })) {
+        return @{ Code = 0; Mode = 'Guided' }
+    }
     if ($modes.Count -ne 1) {
         return @{ Code = 2; Message = 'Select exactly one setup mode.' }
     }
@@ -208,6 +211,7 @@ function Invoke-TswSetupPlan {
     param([hashtable]$Plan, [hashtable]$Adapters)
 
     if ($Plan.Code -ne 0) { return $Plan }
+    if ($Plan.Mode -eq 'Guided') { return Invoke-TswGuidedSetup $Adapters }
     if ($Plan.Mode -in 'Provision', 'EnableFeatures') {
         return Invoke-TswProvision $Plan $Adapters
     }
@@ -242,6 +246,10 @@ function Invoke-TswSetupPlan {
         if ($revision -isnot [string] -or $revision -cnotmatch '^[0-9a-f]{40}\z') {
             throw 'revision'
         }
+        if ($Plan['Guided']) {
+            $stage = 'guest validation'
+            Assert-TswGuidedTarget $Plan $Adapters $revision
+        }
         $checks = @('Running')
         if ($Plan.Mode -eq 'Update') {
             $stage = 'Update session'
@@ -268,6 +276,7 @@ function Invoke-TswSetupPlan {
         if ($code -isnot [int]) { throw 'Missing exit status' }
         return @{ Code = $code; Message = "$stage at $revision exited with $code." }
     } catch {
+        if ($Plan['Guided']) { return @{ Code = 1; BlockedStage = $stage } }
         return @{ Code = 1; Message = "Blocked at $stage. No automatic repair." }
     }
 }

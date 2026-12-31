@@ -64,9 +64,23 @@ function Get-TswResourceReport($Facts, $Baseline, [hashtable]$Limits) {
     }
 }
 
+function Assert-TswApprovedAllocation($Approval, $Report) {
+    if ($Report.PlannedAllocation.CpuThreads -ne $Approval.CpuThreads -or
+        $Report.PlannedAllocation.MemoryBytes -ne $Approval.MemoryBytes) {
+        throw 'Allocation changed'
+    }
+}
+
 function Invoke-TswResourcePlan($Plan, $Adapters) {
+    $lock = $null
     $stage = 'Classic baseline'
     try {
+        $approval = $Plan['Approval']
+        if ($Plan.Approved -and $approval) {
+            $stage = 'Wait for the other setup to finish and review the plan again'
+            $lock = Open-TswSetupLock (& $Adapters.StateRoot)
+        }
+        $stage = 'Classic baseline'
         $baseline = & $Adapters.Baseline
         $stage = 'Windows inventory'
         $facts = & $Adapters.Facts
@@ -79,9 +93,18 @@ function Invoke-TswResourcePlan($Plan, $Adapters) {
         $stage = 'Calculate Classic resource capacity'
         $report = Get-TswResourceReport $facts $baseline $snapshot.Limits
         if ($report.Status -eq 'blocker') { return @{ Code = 1; Report = $report } }
+        if ($Plan.Approved -and $approval) {
+            $stage = 'Recheck the Windows checkout, TSW-Ubuntu ownership and approved allocation'
+            Assert-TswGuidedApproval $approval (& $Adapters.Revision) (& $Adapters.Inventory)
+            Assert-TswApprovedAllocation $approval $report
+            if (!$report.Changes.Count) { throw 'Allocation already changed' }
+        }
         if (!$report.Changes.Count) {
             $report.Action = 'unchanged'
         } elseif ($Plan.Approved) {
+            if ($Plan['Expected'] -and ($report.Changes | ConvertTo-Json -Compress) -cne $Plan.Expected) {
+                throw 'Allocation changed'
+            }
             $stage = 'Global configuration update failed. Inspect .wslconfig and any backup before retrying'
             $report.Backup = & $Adapters.SaveConfig $snapshot $report.Changes
             $report.Action = 'saved, pending WSL restart'
@@ -89,5 +112,7 @@ function Invoke-TswResourcePlan($Plan, $Adapters) {
         return @{ Code = 0; Report = $report }
     } catch {
         return @{ Code = 1; Report = @{ Status = 'blocker'; Check = $stage } }
+    } finally {
+        if ($lock) { $lock.Dispose() }
     }
 }

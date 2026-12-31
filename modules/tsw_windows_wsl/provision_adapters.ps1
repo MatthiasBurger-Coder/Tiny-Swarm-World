@@ -111,6 +111,7 @@ function Invoke-TswOperatorPrompt([string[]]$Arguments) {
     }
     $start = [Diagnostics.ProcessStartInfo]::new("$env:SystemRoot/System32/wsl.exe")
     $start.UseShellExecute = $false
+    $start.Environment.Remove('WSLENV') | Out-Null
     foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::Start($start)
     try {
@@ -163,4 +164,22 @@ df -B1 --output=avail /home/tswoperator | tail -1
         throw 'Unknown effective resources'
     }
     return @{ CpuThreads = [int]$values[0]; MemoryBytes = [long]$values[1] * 1KB; FreeDiskBytes = [long]$values[2] }
+}
+
+function Initialize-TswGuestTools($target) {
+    $script = @'
+set -eu
+test "$WSL_DISTRO_NAME" = TSW-Ubuntu
+test "$(/usr/bin/id -un)" = tswoperator
+command -v node.exe >/dev/null && command -v wslpath >/dev/null || exit 1
+if ! test -x /usr/bin/git || ! test -x /usr/bin/python3; then
+    printf 'Install Git and Python 3 from Ubuntu in TSW-Ubuntu? Type yes: '
+    read -r answer
+    test "$answer" = yes || exit 130
+    /usr/bin/sudo /usr/bin/apt-get update
+    /usr/bin/sudo /usr/bin/apt-get install --no-remove git python3
+fi
+'@
+    Invoke-TswOperatorPrompt @('--distribution',$target.Distro,'--user',$target.LinuxUser,
+        '--cd','/','--exec','/bin/sh','-c',($script -replace "\r",''))
 }

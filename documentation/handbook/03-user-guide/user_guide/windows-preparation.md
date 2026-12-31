@@ -2,7 +2,7 @@
 
 [Installation overview](../installation-flow.md) · [Full WSL2 checklist](../../04-operations/manuals/wsl2-service-access.md) · [Wrapper source](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/blob/2d61fc2fe489c65f95a70b5241166f3dd2572e8b/setup_wsl.ps1)
 
-This experimental path uses PowerShell 7.3+, a Windows Git checkout and a dedicated Ubuntu WSL2 distribution in NAT mode. Use the Windows account that owns the distribution. No separate Hyper-V test VM is required. Each invocation needs exactly one mode. The proposed no-argument installer in #647 is pending.
+This experimental path uses PowerShell 7.3+, a Windows Git checkout and a dedicated Ubuntu WSL2 distribution in NAT mode. Use the Windows account that owns the distribution. See the [guided start](installation.adoc#wsl2-installation) for the development checkout. The explicit modes below remain available for staged operation.
 
 ## Quickstart for RC11
 

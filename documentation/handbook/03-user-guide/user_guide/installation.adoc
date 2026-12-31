@@ -196,13 +196,42 @@ for stage-specific recovery.
 
 Use the link:{user-guide-prefix}windows-preparation.md[Windows mode guide] and
 link:{user-reference-prefix}handbook/04-operations/manuals/wsl2-service-access.md[WSL2 operator checklist].
-The Windows wrapper requires an explicit mode. In PowerShell 7.3 or later
-from the repository root, start with the following read-only check.
+For the experimental guided path use PowerShell 7.3 or later in a clean,
+trusted Windows checkout. Install Windows Node.js with WSL interop first.
+Run as the distribution owner.
 
 [source,powershell]
 ----
-.\setup_wsl.ps1 -Preflight
+.\setup_wsl.ps1
 ----
+
+Review each proposed change. Decline the first prompt to leave the system
+unchanged. Use `-Preflight` for a read-only host check. Elevate only when
+requested for a missing Windows feature. After a restart run the same
+command from the same checkout. Global resource changes affect all WSL2
+distributions for this account.
+
+Check the Git revision in the prompt before you approve a change.
+If the revision, guest registration or proposed allocation changes, stop
+and review the new plan. Keep existing distributions and their data intact.
+After an interruption, wait for any active setup to finish and run
+`.\setup_wsl.ps1` again from the original checkout. The guided path uses
+the recorded preparation and installation checkpoints to decide where to
+continue. The Linux installation journal determines whether deployment
+has already committed.
+
+The guided path targets only `TSW-Ubuntu` and `tswoperator`. It checks the
+Ubuntu 24.04.5 download against the pinned publisher digest and stages the Git
+revision under `/home/tswoperator/Tiny-Swarm-World`. Review the guest tool
+and Linux preparation prompts. Keep the Windows session active. Supply
+private Infisical inputs at the hidden guest prompts. The file
+`.tiny-swarm-world/local/live-installation.env` stays in the guest.
+Type `recover` only after reviewing a pending installation action.
+
+An installation commit and verified Windows HTTPS access are separate
+results. If access verification fails, use the displayed `-Diagnose`
+command. DNS, certificate trust and the local Incus image can require
+separate preparation. Windows release qualification remains open.
 
 [[windows-wsl-prework]]
 === Windows prerequisites
@@ -215,7 +244,7 @@ outside the installation target.
 [[wsl2-installation-details]]
 === Linux handoff
 
-Stage a clean checkout of the same revision under the selected user's Linux home.
+For advanced manual modes, stage a clean checkout of the same revision under the selected user's Linux home.
 Keep the guest running. Prepare its reviewed bridge binding using the
 link:{user-reference-prefix}handbook/04-operations/manuals/wsl2-service-access.md#2-prepare[binding procedure].
 Run the target-specific preview, Linux preparation and installation separately.

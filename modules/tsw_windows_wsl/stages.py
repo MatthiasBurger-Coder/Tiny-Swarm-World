@@ -80,10 +80,10 @@ def reconcile(mode: str, revision: str) -> bool:
         print("Linux installation already committed. No setup executed.")
         return True
     if state == "absent":
-        if mode == "Install":
+        if mode in ("Install", "GuidedInstall"):
             return False
         raise SystemExit("No Linux intent. Review preparation and explicitly select -Install.")
-    if mode != "Repair":
+    if mode not in ("Repair", "GuidedInstall"):
         raise SystemExit("Incomplete Linux intent. Review -Repair on the original revision.")
     action = ("verify the existing deployment and finish its commit marker" if state == "complete-marker"
               else "resume the original service-access setup, including pending node and deployment changes")
@@ -133,6 +133,19 @@ def pending_guest_asset() -> str | None:
 
 
 def main(mode: str, revision: str) -> None:
+    if mode == "Bind":
+        from .guest_node import ensure_node
+
+        root = Path.cwd()
+        workspace.require("wsl2" in Path("/proc/sys/kernel/osrelease").read_text().lower(), "Expected WSL2")
+        workspace.verify_checkout(root, revision)
+        workspace.check_state(root)
+        if not sys.stdin.isatty():
+            raise SystemExit("Use an interactive console for guest setup.")
+        ensure_node()
+        binding.prepare(root, os.environ["WSL_DISTRO_NAME"], apply=True)
+        qualify(revision)
+        return
     if mode == "GuestPrerequisites":
         qualify(revision)
         pending = pending_guest_asset()
@@ -147,13 +160,18 @@ def main(mode: str, revision: str) -> None:
 
         installer_exports()
         return
-    if mode not in ("PreviewLinux", "PrepareLinux", "Install", "Resume", "Repair") or not sys.stdin.isatty():
+    deployments = ("Install", "GuidedInstall", "Resume", "Repair")
+    if mode not in ("PreviewLinux", "PrepareLinux", *deployments) or not sys.stdin.isatty():
         raise SystemExit("Select a Linux stage from an interactive terminal.")
     qualify(revision)
-    if mode in ("Install", "Resume", "Repair"):
+    if mode in deployments:
         workspace.verify_packages()
         if reconcile(mode, revision):
             return
+        if mode == "GuidedInstall":
+            from .setup_credentials import prepare_guided_credentials
+
+            prepare_guided_credentials()
     run("/usr/bin/sudo", "-v")
     if mode == "PreviewLinux":
         run(PREPARE, "--dry-run", *PROFILE, guided_preview=True)

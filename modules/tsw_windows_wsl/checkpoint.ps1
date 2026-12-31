@@ -40,7 +40,15 @@ function Invoke-TswHandoff($Plan, $Adapters, $Revision) {
     try {
         $id = & $Adapters.Registration $Plan
         if (!$id) { throw 'Unknown registration' }
+        if ($Plan['Guided']) {
+            Assert-TswGuidedTarget $Plan $Adapters (& $Adapters.Revision)
+            if ($id -cne $Plan.Registration -or $Revision -cne $Plan.Approval.Revision) { throw 'Target changed' }
+        }
         $stage = if ($Plan.Mode -eq 'PrepareLinux') { 'prepare' } else { 'install' }
+        if ($Plan['Guided'] -and $stage -eq 'install' -and
+            (Get-TswCheckpointStatus $Plan $Adapters $Revision $id prepare) -ne 'returned') {
+            throw 'Preparation changed'
+        }
         $path = Join-Path $root "$($Plan.Distro).$stage.json"
         $record = Get-TswCheckpointRecord $Plan $Revision $id $stage
         $started = ConvertTo-Json $record -Compress
@@ -58,6 +66,9 @@ function Invoke-TswHandoff($Plan, $Adapters, $Revision) {
         } elseif ($Plan.Mode -in 'Resume','Repair') {
             throw 'Missing installation handoff'
         }
+        if ($Plan['Guided'] -and $stage -eq 'prepare' -and $exists -and $returned.Equals($raw)) {
+            return @{ Code = 0; Message = 'Linux preparation already completed.' }
+        }
         if ($exists -and $Plan.Mode -eq 'Install' -and $returned.Equals($raw)) {
             $Plan = $Plan.Clone()
             $Plan.Mode = 'Resume'
@@ -70,10 +81,14 @@ function Invoke-TswHandoff($Plan, $Adapters, $Revision) {
                 throw 'Stdio bridge or checkout unverified'
             }
         }
+        if ($Plan['Guided']) { Assert-TswGuidedTarget $Plan $Adapters (& $Adapters.Revision) }
         if (!$exists -or $stage -eq 'prepare') { Write-TswCheckpoint $path $started $exists }
         $code = & $Adapters.Linux $Plan $Revision
         if ($code -isnot [int] -or (& $Adapters.Registration $Plan) -cne $id) { throw 'Invalid handoff' }
-        if ($code -eq 0) { Write-TswCheckpoint $path $returned $true }
+        if ($code -eq 0) {
+            if ($Plan['Guided']) { Assert-TswGuidedTarget $Plan $Adapters (& $Adapters.Revision) }
+            Write-TswCheckpoint $path $returned $true
+        }
         return @{ Code = $code; Message = "$($Plan.Mode) at $Revision exited with $code." }
     } finally { $lock.Dispose() }
 }

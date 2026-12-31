@@ -172,7 +172,7 @@ export PYTHONPATH=. PYTHONNOUSERSITE=1
 export TSW_HOST_BINDINGS_PATH="$PWD/.tiny-swarm-world/wsl-host-binding/host-bindings.json"
 export TSW_REPOSITORY_ROOT="$PWD"
 export TSW_LXC_PROXY_LISTEN_ADDRESS=127.0.0.1
-if [ "$5" = PreviewLinux ] || [ "$5" = PrepareLinux ] || [ "$5" = GuestPrerequisites ]; then
+if [ "$5" = PreviewLinux ] || [ "$5" = PrepareLinux ] || [ "$5" = GuestPrerequisites ] || [ "$5" = Bind ]; then
     exec /usr/bin/python3 -B -S -m modules.tsw_windows_wsl.stages "$5" "$4"
 fi
 python=.tiny-swarm-world/install-venv/bin/python
@@ -287,11 +287,13 @@ function Invoke-TswLinuxStage($Target, $Revision) {
     # Inherit the console for Linux prompts. Never pipe credentials or capture installer output.
     $start = [Diagnostics.ProcessStartInfo]::new("$env:SystemRoot/System32/wsl.exe")
     $start.UseShellExecute = $false
-    if ($Target.Mode -cin 'PrepareLinux','PreviewLinux','Install','Repair','Resume','ValidateConfiguration','GuestPrerequisites') {
+    if ($Target.Mode -cin 'Bind','PrepareLinux','PreviewLinux','Install','Repair','Resume','ValidateConfiguration','GuestPrerequisites') {
         $config = Get-Content -LiteralPath "$PSScriptRoot/wsl.config.json" -Raw | ConvertFrom-Json -AsHashtable
         Set-TswGuestEnvironment $start $config
     }
-    foreach ($arg in (Get-TswGuestArguments $Target $Revision $Target.Mode '-')) {
+    $action = $Target.Mode
+    if ($Target['Guided'] -and $action -eq 'Install') { $action = 'GuidedInstall' }
+    foreach ($arg in (Get-TswGuestArguments $Target $Revision $action '-')) {
         $start.ArgumentList.Add($arg)
     }
     $bounded = $Target.Mode -ceq 'GuestPrerequisites'
@@ -312,6 +314,26 @@ function Invoke-TswLinuxStage($Target, $Revision) {
 
 function New-TswSetupAdapters {
     return @{
+        Stage = { param($target, $pin)
+            & "$PSScriptRoot/stage_workspace.ps1" -Distro $target.Distro -LinuxUser $target.LinuxUser -Repository $target.Repository -ExpectedRevision $pin
+        }
+        GuestTools = { param($target) Initialize-TswGuestTools $target }
+        Wake = { param($target)
+            Invoke-TswOperatorPrompt @('--distribution',$target.Distro,'--user',$target.LinuxUser,
+                '--cd','/','--exec','/usr/bin/true')
+        }
+        BusyPorts = {
+            $ports = (Get-Content -Raw -LiteralPath "$PSScriptRoot/wsl.config.json" | ConvertFrom-Json).platformPorts
+            [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
+                Where-Object { $_.Port -in $ports } | ForEach-Object Port
+        }
+        Confirm = { param($message)
+            Write-Host $message
+            return ![Console]::IsInputRedirected -and (Read-Host 'Type yes to approve') -ceq 'yes'
+        }
+        Download = { param($uri, $file)
+            Invoke-WebRequest -Uri $uri -OutFile $file -MaximumRedirection 0 -TimeoutSec 1200
+        }
         Bridge = { param($target, $pin, $id) Get-TswBridgeRoute $target $pin $id }
         StartBridge = { param($target, $pin) Start-TswStdioBridge -Plan $target -Revision $pin }
         GuestReport = { param($target, $pin, $id)
