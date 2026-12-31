@@ -1,4 +1,5 @@
 """Local composition regressions; all credentials below are synthetic fixtures."""
+from modules.tsw_core.tests.support.checkout_manifest import isolate_checkout_manifest
 from modules.tsw_core.tests.infrastructure.adapters.lifecycle.test_installation_operation_lock import FakeInstallationLock, use_fake_composition_locks
 
 import os
@@ -64,6 +65,7 @@ class SetupObservationCompositionTests(unittest.IsolatedAsyncioTestCase):
 
 class MinimalApplyExecutionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        isolate_checkout_manifest(self)
         use_fake_composition_locks(self)
 
     def build_minimal(self, events):

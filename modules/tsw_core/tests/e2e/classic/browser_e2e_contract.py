@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import shutil
+import subprocess
 import time
 import unittest
 from collections.abc import Callable, Mapping, Sequence
@@ -19,6 +21,8 @@ from tiny_swarm_world.application.ports.repositories.port_effective_access_model
 from tiny_swarm_world.infrastructure.adapters.repositories.compose_file_repository_yaml import (
     ComposeFileRepositoryYaml,
 )
+from tiny_swarm_world.infrastructure.adapters.ingress.local_tls_contract_resolver import read_selected_public_ca
+from tiny_swarm_world.infrastructure.adapters.installation.guided_report import _ca_context
 from modules.tsw_core.tests.support.effective_access_model_fixture import effective_access_model_fixture
 from modules.tsw_native_linux.tools.live.secure_runtime_paths import ensure_secure_directory
 
@@ -154,6 +158,32 @@ def selenium_driver():
     return webdriver, By
 
 
+def _strict_firefox_options(testcase: unittest.TestCase, selenium_webdriver: Any) -> Any:
+    """Seed only a disposable template. Geckodriver unpacks a fresh copy for each login."""
+    _, pem = read_selected_public_ca(os.environ)
+    _, certificate = _ca_context(pem)
+    profile = selenium_webdriver.FirefoxProfile()
+    testcase.addCleanup(shutil.rmtree, profile.path)
+    command = ("/usr/bin/certutil", "-d", f"sql:{profile.path}")
+
+    def nss(*args: str, data: bytes = b"") -> bytes:
+        return subprocess.run(
+            (*command, *args), input=data, capture_output=True, check=True, timeout=15,
+        ).stdout
+
+    nickname = "tsw-live-ingress"
+    nss("-N", "--empty-password")
+    nss("-A", "-n", nickname, "-t", "C,,", data=certificate)
+    if (nss("-L", "-n", nickname, "-r") != certificate
+            or [nickname.encode(), b"C,,"] not in [line.split() for line in nss("-L").splitlines()]):
+        raise ValueError("Firefox test CA or trust flags do not match")
+    options = selenium_webdriver.FirefoxOptions()
+    options.profile = profile
+    options.accept_insecure_certs = False
+    options.add_argument("-headless")
+    return options
+
+
 class BrowserRouteE2EContract:
     route_name: str = ""
     expected_title_fragment: str = ""
@@ -190,12 +220,9 @@ class BrowserRouteE2EContract:
                 )
             )
             raise
-        options = selenium_webdriver.FirefoxOptions()
-        options.accept_insecure_certs = False
-        options.add_argument("-headless")
-
         driver = None
         try:
+            options = _strict_firefox_options(testcase, selenium_webdriver)
             driver = selenium_webdriver.Firefox(options=options)
             driver.set_page_load_timeout(
                 float(os.environ.get("TSW_BROWSER_E2E_TIMEOUT_SECONDS", "45"))
@@ -281,6 +308,37 @@ class BrowserRouteE2EContract:
 
 
 class BrowserRouteE2EContractStaticTest(unittest.TestCase):
+    def test_strict_firefox_template_checks_ca_and_cleans_up_on_failure(self) -> None:
+        for outcome in ("ok", "missing", "import", "certificate", "trust"):
+            with self.subTest(outcome=outcome), TemporaryDirectory() as root:
+                owner = unittest.TestCase()
+                profile = Path(root) / "profile"
+                profile.mkdir()
+                browser = Mock()
+                browser.FirefoxProfile.return_value.path = str(profile)
+                responses = [
+                    FileNotFoundError() if outcome == "missing" else Mock(),
+                    subprocess.CalledProcessError(1, "certutil") if outcome == "import" else Mock(),
+                    Mock(stdout=b"wrong" if outcome == "certificate" else b"der"),
+                    Mock(stdout=b"tsw-live-ingress ,," if outcome == "trust" else b"tsw-live-ingress C,,"),
+                ]
+                with (
+                    patch(__name__ + ".read_selected_public_ca", return_value=(Path("ca.crt"), "pem")),
+                    patch(__name__ + "._ca_context", return_value=(Mock(), b"der")),
+                    patch.object(subprocess, "run", side_effect=responses) as run,
+                ):
+                    if outcome == "ok":
+                        options = _strict_firefox_options(owner, browser)
+                        self.assertIs(options.accept_insecure_certs, False)
+                        self.assertIs(options.profile, browser.FirefoxProfile.return_value)
+                        self.assertEqual(run.call_args_list[1].kwargs["input"], b"der")
+                    else:
+                        with self.assertRaises((OSError, subprocess.CalledProcessError, ValueError)):
+                            _strict_firefox_options(owner, browser)
+                        browser.FirefoxOptions.assert_not_called()
+                    owner.doCleanups()
+                    self.assertFalse(profile.exists())
+
     def test_first_present_waits_for_delayed_spa_selector(self) -> None:
         expected_element = Mock()
         driver = Mock()

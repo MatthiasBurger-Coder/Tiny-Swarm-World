@@ -120,6 +120,13 @@ targets. It also checks published ingress URLs using only the selected CA and
 verifies the certificate and hostname. An HTTP redirect or authentication
 challenge confirms an HTTPS response, while login remains unverified.
 
+If a probe gets no HTTP response, check name resolution, the listening port
+and ingress from the installation host. If TLS succeeded, check the service's
+HTTP handler. For certificate errors, verify the hostname and issuing CA.
+After correcting access, repeat the read-only check with the original profile
+using `./install.sh --guided-status --service-profile service-access`.
+This leaves the completed installation in place.
+
 When the selected CA validates an ingress URL, setup can offer to import the
 public CA into the current user's Chrome/Chromium NSS database. Check the
 displayed SHA-256 fingerprint and confirm that the displayed path belongs to

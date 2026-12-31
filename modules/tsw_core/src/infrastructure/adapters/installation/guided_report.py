@@ -113,7 +113,22 @@ def _report_endpoint(endpoint: RoutingEvidenceRoute | DirectServiceEndpoint) -> 
           f"{_access_label(access.status)} {access_url} ({_observation(access.status)}); {observed}.", flush=True)
     print(f"  System TLS trust for service URL: {access.tls.value}. "
           f"System TLS trust for health URL: {health.tls.value}. Login: unverified.", flush=True)
+    _explain_missing_response("Service", access)
+    if health_url != access_url:
+        _explain_missing_response("Health check", health)
     return _TlsTrust.CERTIFICATE_FAILED in (access.tls, health.tls)
+
+
+def _explain_missing_response(label: str, probe: _ProbeResult) -> None:
+    if probe.status is not None:
+        return
+    if probe.tls is _TlsTrust.CERTIFICATE_FAILED:
+        advice = "Check the certificate hostname and issuing CA."
+    elif probe.tls is _TlsTrust.PASSED:
+        advice = "TLS succeeded. Check the HTTP handler and service readiness."
+    else:
+        advice = "Check name resolution, port connectivity and ingress readiness from this host."
+    print(f"  {label}: {advice}", flush=True)
 
 
 def _ca_context(pem: str) -> tuple[ssl.SSLContext, bytes]:
@@ -154,6 +169,7 @@ def _report_ca_https(
             continue
         probe = _probe(url, context=context)
         print(f"  {url}: TLS trust {probe.tls.value}, {_observation(probe.status)}.", flush=True)
+        _explain_missing_response("Selected CA probe", probe)
         verified |= probe.tls is _TlsTrust.PASSED and probe.status is not None
     return verified
 

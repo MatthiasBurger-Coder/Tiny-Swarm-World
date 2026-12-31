@@ -19,6 +19,38 @@ _TlsTrust = guided_report._TlsTrust
 
 
 class GuidedServiceReportTests(unittest.TestCase):
+    def test_missing_response_guidance_is_specific_to_each_probe(self) -> None:
+        route = Mock(service_name="demo", service_access_url="https://demo.tsw.local",
+                     health_check_url="https://demo.tsw.local/health")
+        with (
+            patch.object(guided_report, "_probe", side_effect=[
+                _ProbeResult(None, _TlsTrust.UNVERIFIED), _ProbeResult(None, _TlsTrust.PASSED),
+                _ProbeResult(None, _TlsTrust.CERTIFICATE_FAILED), _ProbeResult(403, _TlsTrust.PASSED),
+            ]) as probe,
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertFalse(guided_report._report_endpoint(route))
+            self.assertTrue(guided_report._report_ca_https((route, route), Path("ca.crt"), Mock()))
+        report = output.getvalue()
+        self.assertIn("Service: Check name resolution", report)
+        self.assertIn("Health check: TLS succeeded. Check the HTTP handler", report)
+        self.assertIn("Selected CA probe: Check the certificate hostname", report)
+        self.assertEqual(report.count("Check name resolution"), 1)
+        self.assertEqual(report.count("Selected CA probe:"), 1)
+        self.assertEqual(probe.call_count, 4)
+
+    def test_shared_url_gets_one_connection_hint_per_trust_context(self) -> None:
+        url = "https://demo.tsw.local"
+        route = Mock(service_name="demo", service_access_url=url, health_check_url=url)
+        with (
+            patch.object(guided_report, "_probe", return_value=_ProbeResult(None, _TlsTrust.UNVERIFIED)) as probe,
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertFalse(guided_report._report_endpoint(route))
+            self.assertFalse(guided_report._report_ca_https((route,), Path("ca.crt"), Mock()))
+        self.assertEqual(output.getvalue().count("Check name resolution"), 2)
+        self.assertEqual(probe.call_count, 2)
+
     def test_reports_observed_health_and_access_for_committed_selection_only(self) -> None:
         manifest = Mock(host="native-linux", service_preset="service-access",
                         resolved_services=("incus", "portainer", "jenkins", "pulsar"))

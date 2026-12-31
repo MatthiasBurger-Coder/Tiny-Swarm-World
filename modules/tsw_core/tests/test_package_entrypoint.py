@@ -1,3 +1,4 @@
+from modules.tsw_core.tests.support.checkout_manifest import isolate_checkout_manifest
 from modules.tsw_core.tests.infrastructure.adapters.lifecycle.test_installation_operation_lock import use_fake_composition_locks
 import asyncio
 import ast
@@ -79,6 +80,7 @@ ENTRYPOINT_PATH = REPOSITORY_ROOT / "modules/tsw_core/src" / "__main__.py"
 
 class TestPackageEntrypoint(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        isolate_checkout_manifest(self)
         use_fake_composition_locks(self)
 
     def _isolate_fresh_setup_repository(self):

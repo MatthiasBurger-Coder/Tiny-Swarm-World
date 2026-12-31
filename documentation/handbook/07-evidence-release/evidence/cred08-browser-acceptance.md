@@ -32,7 +32,14 @@ identities. Bootstrap source labels are not proof of post-bootstrap Vault usage;
 that separate provenance remains bounded to #296's recorded transition evidence.
 
 Run inside Linux/WSL, from a clean candidate checkout with installed test/browser
-dependencies and the existing TLS trust bundle:
+dependencies and the existing TLS trust bundle.
+
+The current Firefox fixture requires `/usr/bin/certutil` (Ubuntu package
+`libnss3-tools`). It imports the selected public ingress CA into a temporary
+profile template and verifies the certificate and website trust flags.
+Each browser session starts from a fresh copy. Certificate and hostname
+checks stay enabled. This verifies application access with the selected CA.
+System and personal browser trust require separate checks.
 
 ```bash
 PYTHONPATH=. python3 -m modules.tsw_core.tests.e2e.classic.run_authenticated_acceptance_live \
