@@ -1,3 +1,4 @@
+from modules.tsw_core.tests.support.checkout_manifest import isolate_checkout_manifest
 from modules.tsw_core.tests.infrastructure.adapters.lifecycle.test_installation_operation_lock import use_fake_composition_locks
 import asyncio
 import os
@@ -178,6 +179,7 @@ class TestComposition(unittest.TestCase):
         self.assertEqual("jenkins", step.service_stack.stack_name)
 
     def setUp(self):
+        isolate_checkout_manifest(self)
         use_fake_composition_locks(self)
         self._infisical_env_patcher = patch.dict(
             os.environ,

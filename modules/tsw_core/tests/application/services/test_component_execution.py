@@ -1,4 +1,5 @@
 """Synthetic transition policies exercise real Classic convergence and persistence."""
+from modules.tsw_core.tests.support.checkout_manifest import isolate_checkout_manifest
 from modules.tsw_core.tests.infrastructure.adapters.lifecycle.test_installation_operation_lock import FakeInstallationLock
 import asyncio
 from pathlib import Path
@@ -27,6 +28,7 @@ CONSENT = LiveConsent(True, confirmed=True)
 
 class ComponentExecutionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        isolate_checkout_manifest(self)
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
