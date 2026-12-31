@@ -13,6 +13,40 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  release-contracts:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        check:
+          - Product release policy
+          - Hexagonal architecture
+    steps:
+      - name: Checkout candidate
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: "3.12"
+      - name: Install locked runtime
+        run: |
+          python3 -m pip install --require-hashes -r requirements.lock
+          python3 -m pip install --no-deps -e .
+          python3 -m pip check
+      - name: Verify the product release support policy
+        if: matrix.check == 'Product release policy'
+        run: >-
+          python3 -m unittest
+          modules.tsw_core.tests.infrastructure.adapters.lifecycle.test_product_upgrade.OfficialReleaseTests.test_support_asset_matches_machine_policy
+      - name: Check hexagonal import boundaries
+        if: matrix.check == 'Hexagonal architecture'
+        run: python3 -m unittest modules.tsw_core.tests.architecture.test_hexagonal_imports
+
   wsl-contracts:
     name: WSL planner contracts (no live guest)
     runs-on: windows-latest
