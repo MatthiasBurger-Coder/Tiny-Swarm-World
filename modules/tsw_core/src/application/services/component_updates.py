@@ -1,7 +1,29 @@
 """Read-only component use cases; all state and metadata arrive through ports."""
+from dataclasses import dataclass
+
 from tiny_swarm_world.application.ports.lifecycle import CatalogRepository, LifecycleStateError, ManifestRepository
 from tiny_swarm_world.domain.lifecycle.models import ComponentCatalog, ComponentUpdateTarget, InstallationManifest, ServiceDefinition
-from tiny_swarm_world.domain.lifecycle.update_planning import ComponentUpdatePlan, plan_component_updates, selected_services
+from tiny_swarm_world.domain.lifecycle.update_planning import (
+    ComponentUpdatePlan, ServiceUpdatePlan, UninstalledServiceError, plan_component_updates, selected_services,
+)
+
+
+@dataclass(frozen=True)
+class ApplicationSelection:
+    plan: ComponentUpdatePlan
+    exclusions: tuple[ServiceUpdatePlan, ...]
+
+
+def _exclusion(item: ServiceUpdatePlan, unsafe: set[str]) -> str | None:
+    if item.lifecycle_owner != "stack-update":
+        return item.reason
+    if item.backup_required or item.migrations:
+        return "A verified backup and migration path is required. This update cannot preserve data without it."
+    if item.status not in {"planned", "no_op"}:
+        return item.reason
+    if unsafe.intersection(item.dependencies):
+        return "A required dependency is blocked by drift or missing observations."
+    return None
 
 
 class ComponentUpdateService:
@@ -65,3 +87,36 @@ class ComponentUpdateService:
         if diagnostics:
             return plan.model_copy(update={"status": "blocked", "manifest_token": token, "diagnostics": diagnostics})
         return plan.model_copy(update={"manifest_token": token})
+
+    def select_applications(self, name: str | None, target_id: str | None = None) -> ApplicationSelection:
+        """Filter installed applications without weakening explicit legacy batch admission."""
+        catalog, manifest, token, diagnostics = self._installation()
+        if name is None and target_id is not None:
+            raise ValueError("A target requires a single service.")
+        if name is not None and name not in manifest.resolved_services and any(
+                item.service_id == name and item.backup_policy == "required-before-stateful-transition"
+                for item in catalog.services):
+            raise UninstalledServiceError(
+                f"{name} is not installed. A stateful update also requires a verified backup and migration path.")
+        requested = manifest.resolved_services if name is None else (name,)
+        inventory = plan_component_updates(catalog, manifest, requested, target_id)
+        included = []
+        exclusions = []
+        unsafe: set[str] = set()
+        for item in inventory.services:
+            reason = _exclusion(item, unsafe)
+            if reason is None:
+                included.append(item)
+            else:
+                if item.status == "blocked" or unsafe.intersection(item.dependencies):
+                    unsafe.add(item.service_id)
+                exclusions.append(item.model_copy(update={"reason": reason}))
+        if not included or diagnostics:
+            blocked = inventory.model_copy(update={
+                "status": "blocked", "diagnostics": diagnostics, "manifest_token": token,
+                "services": (), "dependency_order": (), "requested_services": (),
+            })
+            return ApplicationSelection(blocked, tuple(exclusions))
+        names = tuple(item.service_id for item in included)
+        eligible = plan_component_updates(catalog, manifest, names, target_id)
+        return ApplicationSelection(eligible.model_copy(update={"manifest_token": token}), tuple(exclusions))

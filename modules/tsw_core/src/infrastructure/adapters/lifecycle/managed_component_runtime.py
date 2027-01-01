@@ -1,4 +1,5 @@
 """Route selected image transitions through their persisted management writer."""
+import asyncio
 from copy import copy
 from collections.abc import Callable
 from pathlib import Path
@@ -61,7 +62,7 @@ class ManagedComponentRuntime:
 
         try:
             return await self._transition(stage, consent, recovery=recovery)
-        except (OperationError, OSError, RuntimeError, TimeoutError, ValueError):
+        except (OperationError, OSError, RuntimeError, TimeoutError, ValueError, yaml.YAMLError):
             return False
 
     async def _transition(self, stage, consent, *, recovery):
@@ -86,16 +87,27 @@ class ManagedComponentRuntime:
         current = await settled_blocking(self.api.inspect, stage.service_id, owner.endpoint_id, owner.stack_id)
         pending = JsonManagedStackJournal(self.root / '.tiny-swarm-world/installation' / f'managed-stack-{stage.service_id}.json', self.lease)
         previous = pending.load()
+        if previous is not None and (previous.installation_id != manifest.installation_id
+                                     or previous.stack_name != stage.service_id or previous.endpoint_id != owner.endpoint_id):
+            raise LifecycleStateError('Managed checkpoint belongs to a different installation, stack or endpoint.')
+        if current.ownership.model_copy(update={'definition_fingerprint': owner.definition_fingerprint}) != owner:
+            raise LifecycleStateError('Managed stack ownership changed.')
         if current.ownership != owner and (previous is None or previous.source is None
                 or previous.source.model_copy(update={'definition_fingerprint': owner.definition_fingerprint}) != owner
                 or current.ownership.definition_fingerprint not in {previous.source.definition_fingerprint, previous.target_fingerprint}):
             raise LifecycleStateError('Saved component definition drifted outside this transition.')
         payload = yaml.safe_load(current.definition.compose_content)
         member = compose_service(stage)
-        if not isinstance(payload, dict) or member not in payload.get('services', {}):
+        services = payload.get('services') if isinstance(payload, dict) else None
+        if not isinstance(services, dict) or member not in services or any(
+                not isinstance(item, dict) or not isinstance(item.get('image'), str) for item in services.values()):
             raise LifecycleStateError('Recorded component is absent from managed definition.')
-        expected = image_reference(stage.source if recovery else stage.target)
-        payload['services'][member]['image'] = expected
+        source, target_image = image_reference(stage.source), image_reference(stage.target)
+        if services[member]['image'] not in {source, target_image}:
+            raise LifecycleStateError('Managed image differs from the original pinned transition.')
+        if source == target_image:
+            return await self._verify_retained(stage.service_id, member, source, current.ownership, operation, recovery)
+        services[member]['image'] = source if recovery else target_image
         target = StackDefinition(name=stage.service_id, compose_content=yaml.safe_dump(payload, sort_keys=True))
         images = {name: item['image'] for name, item in payload['services'].items()}
         if any(not isinstance(value, str) or '${' in value for value in images.values()):
@@ -109,3 +121,13 @@ class ManagedComponentRuntime:
         await runtime.apply(target, current.environment, images, definition_fingerprint(target, current.environment),
                             owner, verified, recovery=recovery)
         return True
+
+    async def _verify_retained(self, stack, member, image, owner, operation, recovery):
+        """Observe unchanged members without serializing or submitting the saved Compose definition."""
+        observed = await asyncio.wait_for(self.observer.observe(stack, member), timeout=15)
+        if (observed.stack_name != stack or observed.service_name != member or not observed.service_id
+                or not observed.converged(image, allow_completed_rollback=recovery)):
+            return False
+        await operation.verify_effective_routes()
+        after = await settled_blocking(self.api.inspect, stack, owner.endpoint_id, owner.stack_id)
+        return after.ownership == owner

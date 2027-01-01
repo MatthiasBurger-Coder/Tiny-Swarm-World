@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from modules.tsw_core.tests.domain.lifecycle.test_update_planning import update_fixture
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
-from tiny_swarm_world.application.services.component_execution import ComponentUpdateExecution
+from tiny_swarm_world.application.services.component_execution import ComponentUpdateExecution, review_component_update
 from tiny_swarm_world.application.services.component_updates import ComponentUpdateService
 from tiny_swarm_world.application.services.deployment.workflows import DeploymentWorkflowStatus
 from tiny_swarm_world.application.services.platform.workflow.update import ClassicUpdateWorkflow
@@ -97,6 +97,57 @@ class ComponentExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(self.observer.observe.await_count, observed)
         self.assertEqual(self.store.load('nexus', 'nexus'), metadata)
         self.assertEqual(self.journal.load().original, journal.original)
+
+    def review(self, *, recovery=False):
+        return review_component_update(self.planning, self.journal, None, None, recovery=recovery)
+
+    async def reviewed_apply(self, review):
+        return await self.executor.run(review.selection.plan.requested_services, consent=CONSENT,
+                                       recovery=review.recovery, review=review)
+
+    async def test_reviewed_repeat_verifies_without_replacing_recovery_history(self):
+        self.assertEqual((await self.reviewed_apply(self.review()))["status"], "completed")
+        observed = self.observer.observe.await_count
+        with patch.object(self.journal, "save") as save, patch.object(self.manifests, "save") as persist:
+            self.assertEqual((await self.reviewed_apply(self.review()))["status"], "no_op")
+            save.assert_not_called()
+            persist.assert_not_called()
+        self.assertEqual(len(self.calls), 2)
+        self.assertGreater(self.observer.observe.await_count, observed)
+        self.assertEqual((await self.reviewed_apply(self.review(recovery=True)))["status"], "recovered")
+
+    async def test_review_rejects_stale_checkpoint_and_inventory(self):
+        review = self.review()
+        changed = self.original.model_copy(update={"host": "wsl2"})
+        self.manifests.save(changed, expected_token=review.token)
+        with self.assertRaisesRegex(LifecycleStateError, "changed after preview"):
+            await self.reviewed_apply(review)
+        self.assertEqual(self.calls, [])
+        self.assertIsNone(self.journal.load())
+
+    async def test_partial_review_retains_exact_original_pins_and_rejects_relabelled_target(self):
+        review = self.review()
+        self.fail.add("jenkins")
+        partial = await self.reviewed_apply(review)
+        self.assertEqual(partial["status"], "partial")
+        self.assertEqual([stage["outcome"] for stage in partial["stages"]], ["committed", "failed"])
+        with self.assertRaisesRegex(LifecycleStateError, "changed after preview"):
+            await self.reviewed_apply(review)
+        resumed = self.review()
+        self.assertEqual(resumed.selection.plan, review.selection.plan)
+        services = []
+        for service in self.catalog.services:
+            if service.service_id == "jenkins":
+                target = service.update_targets[0]
+                versions = {name: image.model_copy(update={"image_digest": "sha256:" + "c" * 64})
+                            for name, image in target.versions.items()}
+                service = service.model_copy(update={"update_targets": (target.model_copy(update={"versions": versions}),)})
+            services.append(service)
+        self.catalogs.load.return_value = self.catalog.model_copy(update={"services": tuple(services)})
+        with self.assertRaisesRegex(LifecycleStateError, "current catalog no longer qualifies"):
+            await self.reviewed_apply(resumed)
+        self.fail.clear()
+        self.assertEqual((await self.reviewed_apply(self.review(recovery=True)))["status"], "recovered")
 
     async def test_single_service_updates_only_selected_service(self):
         self.assertEqual((await self.apply(('nexus',)))['status'], 'completed')

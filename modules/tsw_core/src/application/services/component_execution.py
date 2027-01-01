@@ -1,11 +1,60 @@
 """Sequential selected-batch coordination around the existing Classic executor."""
+from dataclasses import dataclass
+
 from tiny_swarm_world.application.ports.lifecycle.installation_profile import InstallationLease, InstallationOperationLock, installation_operation, require_legacy_runtime_policy
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError, ManifestRepository
 from tiny_swarm_world.application.ports.lifecycle.component_execution import ComponentRuntime, UpdateJournal
-from tiny_swarm_world.application.services.component_updates import ComponentUpdateService
+from tiny_swarm_world.application.services.component_updates import ApplicationSelection, ComponentUpdateService
 from tiny_swarm_world.domain.lifecycle.models import ConfigurationReference, comparable_manifest, migrate_manifest_v1
 from tiny_swarm_world.domain.lifecycle.update_execution import UpdateBatch, UpdateStage
+from tiny_swarm_world.domain.lifecycle.update_planning import plan_component_updates
 from tiny_swarm_world.domain.preflight import LiveConsent
+
+
+@dataclass(frozen=True)
+class ComponentReview:
+    selection: ApplicationSelection
+    previous: UpdateBatch | None
+    token: str | None
+    recovery: bool
+
+
+def _check_forward_policy(planning: ComponentUpdateService, batch: UpdateBatch) -> None:
+    target_id = None
+    if len(batch.plan.services) == 1 and batch.plan.services[0].target is not None:
+        target_id = batch.plan.services[0].target.target_id
+    plan = plan_component_updates(planning.catalog.load(), batch.original, batch.plan.requested_services, target_id)
+    if plan.model_copy(update={"manifest_token": batch.plan.manifest_token}) != batch.plan:
+        raise LifecycleStateError("Forward resume is blocked because the current catalog no longer qualifies this target.")
+
+
+def review_component_update(planning: ComponentUpdateService, journal: UpdateJournal,
+                            name: str | None, target_id: str | None, *, recovery: bool) -> ComponentReview:
+    """Bind consent to one inventory and the original journal, including partial --all batches."""
+    previous = journal.load()
+    if not recovery and (previous is None or previous.settled):
+        selection = planning.select_applications(name, target_id)
+        return ComponentReview(selection, previous, selection.plan.manifest_token, False)
+    if previous is None or (name is not None and previous.plan.requested_services != (name,)):
+        raise LifecycleStateError("Resume or recovery requires the original component selection and checkpoint.")
+    if previous.direction == "recover" and (not recovery or previous.settled):
+        raise LifecycleStateError("Inspect the existing recovery checkpoint before requesting a new transition.")
+    if target_id and (recovery or any(not item.target or item.target.target_id != target_id
+                                     for item in previous.plan.services)):
+        raise LifecycleStateError("The target differs from the original component checkpoint.")
+    snapshot = planning.manifests.load()
+    if snapshot.manifest is None or snapshot.diagnostics:
+        raise LifecycleStateError("Valid installation state required before resuming.")
+    _validate_manifest(previous, snapshot.manifest)
+    if any(item.backup_required or item.migrations or item.lifecycle_owner != "stack-update"
+           for item in previous.plan.services):
+        raise LifecycleStateError("The checkpoint requires dedicated backup or migration support.")
+    if any(not version.image_digest or not version.image_repository for stage in previous.stages
+           for version in (stage.source, stage.target)):
+        raise LifecycleStateError("Recovery requires verified original image pins.")
+    if not recovery:
+        _check_forward_policy(planning, previous)
+    return ComponentReview(ApplicationSelection(previous.plan, ()), previous, snapshot.token, recovery)
 
 
 class ComponentUpdateExecution:
@@ -17,7 +66,8 @@ class ComponentUpdateExecution:
         self.operation_lock, self.operation_lease = operation_lock, operation_lease
 
     async def run(self, requested: tuple[str, ...], target_id: str | None = None, *,
-                  consent: LiveConsent | None, recovery: bool = False) -> dict[str, object]:
+                  consent: LiveConsent | None, recovery: bool = False,
+                  review: ComponentReview | None = None) -> dict[str, object]:
         if consent is None or not consent.accepted:
             return {'status': 'refused', 'diagnostics': ['Explicit live consent required.']}
         with installation_operation(self.operation_lock, 'component-update', self.operation_lease) as lease, lease.journal('component'), self.journal.exclusive():
@@ -28,13 +78,19 @@ class ComponentUpdateExecution:
             admission = getattr(execution.runtime, 'admit_runtime', None)
             if callable(admission):
                 await admission(consent, recovery=recovery)
-            batch = execution._admit(requested, target_id, recovery)
+            batch = execution._admit(requested, target_id, recovery, review)
             execution.runtime.validate(batch.stages)
             batch = batch.model_copy(update={'direction': 'recover' if recovery else 'apply'})
+            if review is not None and not recovery and batch.plan.status == "no_op":
+                for stage in batch.stages:
+                    if not await execution.runtime.transition(stage, consent, recovery=False):
+                        raise LifecycleStateError("Live verification failed. Inspect runtime drift before updating.")
+                return {"status": "no_op", "stages": []}
             self.journal.save(batch)
             return await _execute(execution, batch, consent, recovery)
 
-    def _admit(self, requested: tuple[str, ...], target_id: str | None, recovery: bool) -> UpdateBatch:
+    def _admit(self, requested: tuple[str, ...], target_id: str | None, recovery: bool,
+               review: ComponentReview | None = None) -> UpdateBatch:
         snapshot = self.manifests.load()
         previous = self.journal.load()
         if snapshot.manifest is None or snapshot.diagnostics:
@@ -44,6 +100,12 @@ class ComponentUpdateExecution:
             admit_policy(snapshot.manifest)
         else:
             require_legacy_runtime_policy(snapshot.manifest)
+        if review is not None:
+            if (previous != review.previous or review.recovery != recovery or snapshot.token != review.token
+                    or tuple(sorted(requested)) != review.selection.plan.requested_services):
+                raise LifecycleStateError("Component inventory or checkpoint changed after preview. Preview again.")
+            if previous is not None and previous.settled and not recovery:
+                previous = None
         if previous is not None:
             matching = (tuple(sorted(requested)) == previous.plan.requested_services
                         and (target_id is None or all(item.target and item.target.target_id == target_id
@@ -56,25 +118,15 @@ class ComponentUpdateExecution:
                     raise LifecycleStateError('This transition was recovered; inspect and preview a new transition explicitly.')
                 _validate_manifest(previous, snapshot.manifest)
                 if not recovery:
-                    current_catalog = self.planning.catalog.load()
-                    current_targets = {
-                        service.service_id: {target.target_id: target for target in service.update_targets}
-                        for service in current_catalog.services
-                    }
-                    for planned in previous.plan.services:
-                        target = current_targets.get(planned.service_id, {}).get(
-                            planned.target.target_id if planned.target else ""
-                        )
-                        if target is None or target.qualification != "qualified-transition":
-                            raise LifecycleStateError(
-                                'Forward resume is blocked because the current catalog no longer qualifies this target.'
-                            )
+                    _check_forward_policy(self.planning, previous)
                 return previous
             if not terminal or recovery:
                 raise LifecycleStateError('Another transition requires resume/recovery with its original service selection.')
         if recovery:
             raise LifecycleStateError('No original component transition is available for recovery.')
         plan = self.planning.preview(requested, target_id)
+        if review is not None and plan != review.selection.plan:
+            raise LifecycleStateError("Component policy changed after preview. Preview again.")
         if plan.status == 'blocked' or plan.manifest_token != snapshot.token:
             raise LifecycleStateError('Update plan blocked or stale; inspect supported targets and preview again.')
         if any((item.backup_required or item.migrations) and item.status != "no_op" for item in plan.services):

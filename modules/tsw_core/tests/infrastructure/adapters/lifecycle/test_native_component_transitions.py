@@ -172,7 +172,7 @@ class NativeTransitionExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.images = {c.component_id: image_reference(c.desired) for c in self.original.components
                        if c.service_id in {"swagger", "traefik"}}
         self.calls = []
-        self.fail = set()
+        self.failing_services = set()
         self.old_tasks = set()
         self.observer = Mock(observe=AsyncMock(side_effect=self.observe))
         compose = Mock(get_services_of=Mock(side_effect=lambda stack: tuple(
@@ -195,7 +195,7 @@ class NativeTransitionExecutionTests(unittest.IsolatedAsyncioTestCase):
     def deployment(self, plan, *, operation_lease=None):
         async def run():
             self.calls.append(plan)
-            status = DeploymentWorkflowStatus.FAILED_TO_APPLY if plan.service_name in self.fail else DeploymentWorkflowStatus.COMPLETED
+            status = DeploymentWorkflowStatus.FAILED_TO_APPLY if plan.service_name in self.failing_services else DeploymentWorkflowStatus.COMPLETED
             if status == DeploymentWorkflowStatus.COMPLETED:
                 self.images[plan.service_name] = plan.target_image
             return SimpleNamespace(status=status, verification_results=())
@@ -204,15 +204,18 @@ class NativeTransitionExecutionTests(unittest.IsolatedAsyncioTestCase):
     async def apply(self, services=("swagger", "traefik"), *, recovery=False):
         return await self.executor.run(services, consent=CONSENT, recovery=recovery)
 
-    async def test_shipped_candidates_refuse_apply_without_deployment_or_state_changes(self):
-        self.catalog.load.return_value = NativeComponentCatalog(ROOT).load()
-        before = self.manifests.path.read_bytes()
-        for services in (("swagger",), ("traefik",), ("swagger", "traefik")):
-            with self.subTest(services=services), self.assertRaises(LifecycleStateError):
-                await self.apply(services)
-            self.assertEqual(self.calls, [])
-            self.assertEqual(self.manifests.path.read_bytes(), before)
-            self.assertIsNone(self.journal.load())
+    async def test_fixed_candidates_refuse_apply_without_deployment_or_state_changes(self):
+        self.catalog.load.return_value, _ = native_installation()
+        for host in ("native-linux", "wsl2"):
+            self.manifests.save(self.original.model_copy(update={"host": host}),
+                                expected_token=self.manifests.load().token)
+            before = self.manifests.path.read_bytes()
+            for services in (("swagger",), ("traefik",), ("swagger", "traefik")):
+                with self.subTest(host=host, services=services), self.assertRaises(LifecycleStateError):
+                    await self.apply(services)
+                self.assertEqual(self.calls, [])
+                self.assertEqual(self.manifests.path.read_bytes(), before)
+                self.assertIsNone(self.journal.load())
 
     async def test_batch_persistence_real_compose_artifacts_noop_and_original_recovery(self):
         self.assertEqual((await self.apply())["status"], "completed")
@@ -245,22 +248,22 @@ class NativeTransitionExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.calls), 4)
 
     async def test_partial_batch_failure_and_resume_keep_original_intent(self):
-        self.fail.add("traefik")
+        self.failing_services.add("traefik")
         self.assertEqual((await self.apply())["status"], "partial")
         original = self.journal.load().original
-        self.fail.clear()
+        self.failing_services.clear()
         self.assertEqual((await self.apply())["status"], "completed")
         self.assertEqual(self.journal.load().original, original)
         self.assertEqual([p.service_name for p in self.calls], ["swagger-ui", "traefik", "traefik"])
 
     async def test_candidate_catalog_blocks_old_forward_resume_but_allows_recovery(self):
-        self.fail.add("traefik")
+        self.failing_services.add("traefik")
         self.assertEqual((await self.apply())["status"], "partial")
         journal = self.journal.load()
         calls = tuple(self.calls)
         candidate_catalog, _ = native_installation(promote_candidates=False)
         self.catalog.load.return_value = candidate_catalog
-        self.fail.clear()
+        self.failing_services.clear()
 
         with self.assertRaisesRegex(LifecycleStateError, "current catalog no longer qualifies"):
             await self.apply()
