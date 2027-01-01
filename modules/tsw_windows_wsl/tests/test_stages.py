@@ -1,12 +1,50 @@
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, call, patch
 
-from modules.tsw_windows_wsl import stages
+from modules.tsw_windows_wsl import guest_node, stages
 
 
 class QualificationTests(unittest.TestCase):
+    def test_guest_node_rejects_bad_download_and_preserves_existing_binary(self):
+        with (TemporaryDirectory() as temp, patch.object(guest_node.workspace, "operator_home", return_value=Path(temp)),
+              patch.object(guest_node.workspace, "directory"), patch.object(Path, "is_file", return_value=False),
+              patch("builtins.input", return_value="yes"), patch.object(guest_node, "urlopen") as download):
+            response = download.return_value.__enter__.return_value
+            response.geturl.return_value = guest_node.URL
+            response.read.return_value = b"wrong"
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                guest_node.ensure_node()
+            binary = Path(temp) / ".local/bin/node"
+            self.assertFalse(binary.exists())
+            binary.write_bytes(b"existing")
+            guest_node.ensure_node()
+            self.assertEqual(binary.read_bytes(), b"existing")
+            download.assert_called_once()
+
+    def test_private_inputs_are_created_once_and_never_echoed(self):
+        from modules.tsw_windows_wsl import setup_credentials as credentials
+
+        with (TemporaryDirectory() as temp, patch.object(Path, "cwd", return_value=Path(temp)),
+              patch.object(credentials.workspace, "directory"), patch("builtins.input", return_value="yes"),
+              patch.object(credentials.getpass, "getpass", return_value="fixture #1") as prompt,
+              patch.object(credentials, "installer_exports"), patch("builtins.print") as output):
+            root = Path(temp) / ".tiny-swarm-world"
+            root.mkdir()
+            credentials.prepare_guided_credentials()
+            path = root / "local/live-installation.env"
+            before = path.read_bytes()
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            credentials.prepare_guided_credentials()
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(prompt.call_count, 6)
+            output.assert_not_called()
+            path.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "permissions"):
+                credentials.prepare_guided_credentials()
+
     def test_revision_and_binding_must_match_before_sudo(self):
         root = Path.cwd()
         binding = root / ".tiny-swarm-world/wsl-host-binding"
@@ -129,10 +167,10 @@ class StageTests(unittest.TestCase):
             self.assertEqual(self.commands(), [
                 ("/usr/bin/sudo", "-v"), (stages.PREPARE, *flags, "--service-profile", "service-access"),
             ])
-            expected = {"check": False}
+            env = {**os.environ, "TSW_WSL_PREPARATION": "1"}
             if mode == "PreviewLinux":
-                expected["env"] = {**os.environ, "TSW_GUIDED_PREPARATION_PREVIEW": "1"}
-            self.assertEqual(self.execute.call_args.kwargs, expected)
+                env["TSW_GUIDED_PREPARATION_PREVIEW"] = "1"
+            self.assertEqual(self.execute.call_args.kwargs, {"check": False, "env": env})
         self.answer.assert_not_called()
         self.worker.assert_not_called()
 
@@ -163,6 +201,33 @@ class StageTests(unittest.TestCase):
         self.assertEqual(self.answer.call_count, 2)
         self.assertEqual(self.packages.call_count, 2)
         self.assertEqual(self.worker.return_value.join.call_count, 2)
+
+    def test_guided_commit_survives_interrupted_wrapper_without_redeployment(self):
+        self.state.side_effect = [("absent", None), ("absent", None), ("committed", None), ("committed", None)]
+        with (patch("modules.tsw_windows_wsl.guest_assets.ensure") as assets,
+              patch("modules.tsw_windows_wsl.setup_credentials.prepare_guided_credentials") as credentials):
+            stages.main("GuidedInstall", self.pin)
+            stages.main("GuidedInstall", self.pin)
+        assets.assert_called_once()
+        credentials.assert_called_once()
+        self.assertEqual(self.commands().count((*stages.ENTRY, "--live", "--approve-live")), 1)
+        self.answer.assert_called_once()
+
+    def test_guest_asset_drift_stops_before_credentials(self):
+        self.state.side_effect = [("absent", None), ("committed", None)]
+        with (patch("modules.tsw_windows_wsl.guest_assets.ensure", side_effect=lambda check: check()),
+              patch("modules.tsw_windows_wsl.setup_credentials.prepare_guided_credentials") as credentials,
+              self.assertRaisesRegex(SystemExit, "Installation changed")):
+            stages.main("GuidedInstall", self.pin)
+        credentials.assert_not_called()
+        self.execute.assert_not_called()
+
+    def test_guided_recovery_needs_separate_consent(self):
+        self.state.return_value = ("recover", Mock(stage="deploy", pending_action="resume"))
+        with self.assertRaises(SystemExit) as stopped:
+            stages.main("GuidedInstall", self.pin)
+        self.assertEqual(stopped.exception.code, 130)
+        self.execute.assert_not_called()
 
     def test_refusal_or_changed_checkout_blocks_live(self):
         self.answer.return_value = "no"

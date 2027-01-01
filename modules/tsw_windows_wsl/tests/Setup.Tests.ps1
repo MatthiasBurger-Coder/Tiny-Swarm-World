@@ -1,6 +1,7 @@
 BeforeAll {
     . "$PSScriptRoot/../checkpoint.ps1"
     . "$PSScriptRoot/../setup_plan.ps1"
+    . "$PSScriptRoot/../guided.ps1"
     . "$PSScriptRoot/../host_preflight.ps1"
     . "$PSScriptRoot/../host_facts.ps1"
     . "$PSScriptRoot/../resource_plan.ps1"
@@ -189,7 +190,9 @@ Describe 'WSL setup contracts' {
         }
     }
 
-    It 'rejects missing and conflicting modes before inspection' {
+    It 'guides only empty input and rejects target-only and conflicting modes before inspection' {
+        (New-TswSetupPlan @{}).Mode | Should -BeExactly 'Guided'
+        (New-TswSetupPlan @{ ApproveProvision = $true }).Code | Should -Be 2
         (New-TswSetupPlan $options).Code | Should -Be 2
         $modes = 'DryRun', 'PreviewLinux', 'PrepareLinux', 'Install', 'Preflight', 'PlanResources',
             'EnableFeatures', 'Provision', 'Diagnose', 'Resume', 'Update', 'Repair'
@@ -202,6 +205,248 @@ Describe 'WSL setup contracts' {
             }
         }
         $calls.Count | Should -Be 0
+    }
+
+    It 'reports only verified routes and recommends diagnosis after failed client access' {
+        $fake.Access = { param($service) if ($service -eq 'nexus') { 'dns' } else { 'ready' } }
+        $result = Get-TswGuidedCompletion $options $fake
+        $result.Code | Should -Be 1
+        $result.Message | Should -Match 'Installation committed'
+        $result.Message | Should -Match 'https://portainer.tsw.local/'
+        $result.Message | Should -Match 'Access incomplete for nexus: dns'
+        $result.Message | Should -Not -Match 'https://nexus|log-secret|-Install\b'
+        $result.Message | Should -Match '-Diagnose'
+        $calls | Should -Not -Contain 'StartBridge'
+    }
+
+    Context 'read-only guided completion' {
+        BeforeEach {
+            Mock Write-TswCheckpoint { throw 'unexpected write' }
+            $fake.Linux = { $calls.Add('Linux'); throw 'unexpected mutation' }
+        }
+
+        AfterEach {
+            Should -Invoke Write-TswCheckpoint -Exactly -Times 0
+            $calls | Should -Not -Contain 'Linux'
+            $calls | Should -Not -Contain 'StartBridge'
+        }
+
+        It 'reports all five verified services and the protected path without values' {
+            $result = Get-TswGuidedCompletion $options $fake
+            $result.Code | Should -Be 0
+            $result.Message | Should -Match 'Installation committed in Test-Guest'
+            $result.Message | Should -Match '/home/operator/tsw/\.tiny-swarm-world/local/live-installation\.env'
+            foreach ($service in 'portainer','nexus','infisical','service-access','traefik') {
+                $result.Message | Should -Match ([regex]::Escape("Reachable: https://$service.tsw.local/"))
+            }
+            $result.Message | Should -Not -Match 'log-secret|password=|-Diagnose'
+        }
+
+        It 'keeps a confirmed installation separate from missing and unknown access findings' {
+            Mock Invoke-TswDiagnosis {
+                @{ Report = @{
+                    Linux = @{ Recovery = 'committed' }; AccessStatus = 'probed'
+                    Access = @{ nexus = 'password=secret'; portainer = 'ready'; foreign = 'ready' }
+                } }
+            }
+            $result = Get-TswGuidedCompletion $options $fake
+            $result.Code | Should -Be 1
+            $result.Message | Should -Match 'Installation committed'
+            $result.Message | Should -Match 'Access incomplete for nexus: unverified'
+            $result.Message | Should -Match 'Access incomplete for traefik: unverified'
+            $result.Message | Should -Match '-Diagnose'
+            $result.Message | Should -Not -Match 'secret|foreign|https://nexus|-Install\b'
+        }
+
+        It 'withholds completion and URLs for <fault> recovery evidence' -ForEach @(
+            @{ fault = 'unavailable' }, @{ fault = 'unknown' }, @{ fault = 'exception' }
+        ) {
+            $fake.Fault = $fault
+            Mock Invoke-TswDiagnosis {
+                if ($Adapters.Fault -eq 'exception') { throw 'password=secret' }
+                $recovery = if ($Adapters.Fault -eq 'unknown') { 'password=secret' } else { $null }
+                @{ Report = @{
+                    Linux = @{ Recovery = $recovery }; AccessStatus = 'probed'
+                    Access = @{ portainer = 'ready' }
+                } }
+            }
+            $result = Get-TswGuidedCompletion $options $fake
+            $result.Code | Should -Be 1
+            $result.Message | Should -Match 'Installation status unverified'
+            $result.Message | Should -Match 'Access verification incomplete.*-Diagnose'
+            $result.Message | Should -Not -Match 'committed|https://|secret|-Install\b'
+        }
+    }
+
+    Context 'Guided handoff' {
+        BeforeEach {
+            $approved = @{
+                Status = 'verified'; Revision = 'a' * 40; Id = [guid]::NewGuid().ToString('B'); Digest = 'b' * 64
+            }
+            $guidText = ([guid]$approved.Id).ToString('D')
+            $owned = @{
+                ExpectedPath = 'dedicated'
+                Target = @{ Name = 'TSW-Ubuntu'; Version = 2; Id = $approved.Id; Path = 'dedicated' }
+                Record = @{
+                    Version = 1; Status = 'verified'; Revision = $approved.Revision; Id = $approved.Id
+                    UbuntuSha256 = $approved.Digest; Distro = 'TSW-Ubuntu'; LinuxUser = 'tswoperator'
+                }
+            }
+            $fake.Registration = { $guidText }
+            $fake.Inventory = { $owned }
+            $fake.BusyPorts = {}
+            $fake.GuestTools = { 0 }
+            $fake.Stage = { param($target,$pin) $calls.Add("stage/$pin") }
+            $fake.Linux = { param($target) $calls.Add($target.Mode); 0 }
+            $fake.Verify = { $true }
+            $fake.GuestReport = { throw 'Report unavailable' }
+        }
+
+        It 'binds guided completion to the approved target and both checkpoints (<scenario>)' -ForEach @(
+            @{ scenario = 'verified' }, @{ scenario = 'before' }, @{ scenario = 'after' },
+            @{ scenario = 'revision' }, @{ scenario = 'prepare' }, @{ scenario = 'install' }
+        ) {
+            $target = @{
+                Guided = $true; Approval = $approved; Registration = $guidText
+                Distro = 'TSW-Ubuntu'; LinuxUser = 'tswoperator'; Repository = '/home/tswoperator/Tiny-Swarm-World'
+            }
+            $fake.Completion = @{
+                Revision = $approved.Revision; Windows = @{ prepare = 'returned'; install = 'returned' }
+                Linux = @{ Recovery = 'committed' }; AccessStatus = 'probed'
+                Access = @{ portainer = 'ready'; nexus = 'ready'; infisical = 'ready'; 'service-access' = 'ready'; traefik = 'ready' }
+            }
+            $fake.Drift = $scenario
+            if ($scenario -eq 'before') { $fake.Registration = { 'changed' } }
+            if ($scenario -eq 'revision') { $fake.Completion.Revision = 'd' * 40 }
+            if ($scenario -in 'prepare','install') { $fake.Completion.Windows[$scenario] = 'started' }
+            Mock Invoke-TswDiagnosis {
+                if ($Adapters.Drift -eq 'after') { $Adapters.Registration = { 'changed' } }
+                @{ Report = $Adapters.Completion }
+            }
+            $result = Get-TswGuidedCompletion $target $fake
+            if ($scenario -eq 'verified') {
+                $result.Code | Should -Be 0
+                $result.Message | Should -Match 'Installation committed'
+                $result.Message | Should -Match 'Reachable: https://portainer'
+            } else {
+                $result.Code | Should -Be 1
+                $result.Message | Should -Not -Match 'committed|https://'
+                $result.Message | Should -Match 'Access verification incomplete.*-Diagnose'
+            }
+            Should -Invoke Invoke-TswDiagnosis -Exactly -Times ([int]($scenario -ne 'before'))
+        }
+
+        It 'stops on busy ports before staging a workspace' {
+            $fake.BusyPorts = { 443 }
+            $fake.Bridge = { @{ Status = 'conflict' } }
+            $result = Invoke-TswGuidedHandoff $fake $approved
+            $result.Code | Should -Be 1
+            $result.Message | Should -Match 'LocalPort 443'
+            $calls | Should -Not -Contain "stage/$($approved.Revision)"
+        }
+
+        It 'holds the setup lock through staging and blocks a changed owner before binding' {
+            $fake.Stage = {
+                try {
+                    $second = Open-TswSetupLock $stateRoot
+                    $second.Dispose()
+                } catch [IO.IOException] { $calls.Add('locked') }
+                $owned.Target.Path = 'private-other-path'
+            }
+            $result = Invoke-TswGuidedHandoff $fake $approved
+            $result.Code | Should -Be 1
+            $result.Message | Should -Not -Match 'private-other-path'
+            $calls | Should -Contain 'locked'
+            $calls | Should -Not -Contain 'Bind'
+        }
+
+        It 'rejects a checkout change between binding and preview' {
+            $fake.Revision = { if ($calls.Contains('Bind')) { 'c' * 40 } else { 'a' * 40 } }
+            $result = Invoke-TswGuidedHandoff $fake $approved
+            $result.Code | Should -Be 1
+            $result.Message | Should -Match 'approved checkout'
+            $calls | Should -Contain 'Bind'
+            $calls | Should -Not -Contain 'PreviewLinux'
+        }
+
+        It 'rechecks the guest under the preparation lock before starting the bridge' {
+            $fake.Running = {
+                if ($calls.Contains('PreviewLinux')) { $owned.Record.LinuxUser = 'other' }
+                $true
+            }
+            (Invoke-TswGuidedHandoff $fake $approved).Code | Should -Be 1
+            $calls | Should -Contain 'PreviewLinux'
+            $calls | Should -Not -Contain 'StartBridge'
+            $calls | Should -Not -Contain 'PrepareLinux'
+        }
+
+        It 'skips a preparation completed by another wrapper after preview' {
+            $fake.Linux = {
+                param($target, $pin)
+                $calls.Add($target.Mode)
+                if ($target.Mode -eq 'PreviewLinux') {
+                    $record = Get-TswCheckpointRecord $target $pin $guidText prepare
+                    $record.Phase = 'returned'
+                    Write-TswCheckpoint (Join-Path $stateRoot 'TSW-Ubuntu.prepare.json') (ConvertTo-Json $record -Compress) $false
+                }
+                0
+            }
+            $result = Invoke-TswGuidedHandoff $fake $approved
+            $calls | Should -Not -Contain 'PrepareLinux'
+            $calls | Should -Contain 'Install'
+            @($calls | Where-Object { $_ -eq 'StartBridge' }).Count | Should -Be 1
+        }
+
+        It 'offers a fresh session only for preparation exit 3 at <pauseAt>' -ForEach @(
+            @{ pauseAt = 'PreviewLinux' }, @{ pauseAt = 'PrepareLinux' }, @{ pauseAt = 'Install' }
+        ) {
+            $fake.Linux = {
+                param($target)
+                $calls.Add($target.Mode)
+                if ($target.Mode -eq $pauseAt) { return 3 }
+                0
+            }
+            $result = Invoke-TswGuidedHandoff $fake $approved
+            $result.Code | Should -Be 3
+            if ($pauseAt -eq 'Install') {
+                $result.Message | Should -Match 'Blocked during Install'
+            } else {
+                $result.Message | Should -Match 'fresh WSL session.*setup_wsl'
+                $calls | Should -Not -Contain 'Install'
+                if ($pauseAt -eq 'PrepareLinux') {
+                    (Get-Content "$stateRoot/TSW-Ubuntu.prepare.json" -Raw | ConvertFrom-Json).Phase | Should -Be 'started'
+                }
+            }
+        }
+
+        It 'leaves an interrupted install to Linux reconciliation on the next guided run' {
+            $fake.Linux = {
+                param($target)
+                $calls.Add($target.Mode)
+                if ($target.Mode -eq 'Install' -and !$calls.Contains('interrupted')) {
+                    $calls.Add('interrupted')
+                    return 130
+                }
+                0
+            }
+            (Invoke-TswGuidedHandoff $fake $approved).Code | Should -Be 130
+            $result = Invoke-TswGuidedHandoff $fake $approved
+            $result.Message | Should -Match 'Access verification incomplete'
+            @($calls | Where-Object { $_ -eq 'Install' }).Count | Should -Be 2
+            @($calls | Where-Object { $_ -eq 'PrepareLinux' }).Count | Should -Be 1
+            $calls | Should -Not -Contain 'Resume'
+        }
+
+        It 'stages once and resumes a returned install without repeating preparation' {
+            foreach ($attempt in 1,2) {
+                $result = Invoke-TswGuidedHandoff $fake $approved
+                $result.Message | Should -Match 'Access verification incomplete'
+            }
+            @($calls | Where-Object { $_ -eq "stage/$($approved.Revision)" }).Count | Should -Be 1
+            foreach ($mode in 'Bind','PreviewLinux','PrepareLinux','Install','Resume') {
+                @($calls | Where-Object { $_ -eq $mode }).Count | Should -Be 1
+            }
+        }
     }
 
     It 'previews without touching Windows, Git or Linux' {
@@ -895,6 +1140,92 @@ Describe 'Read-only Windows preflight' {
                     $calls.Add('operator')
                     @{ CpuThreads = 8; MemoryBytes = 16GB; FreeDiskBytes = 200GB }
                 }
+            }
+
+            It 'keeps the host unchanged on refusal and rechecks after reboot' {
+                $sample.Administrator = $false
+                $sample.PendingRestart = $true
+                $inventory.Confirm = { $calls.Add('confirm'); $false }
+                $inventory.Download = { $calls.Add('download') }
+                $guided = New-TswSetupPlan @{}
+                (Invoke-TswSetupPlan $guided $inventory).Message | Should -Match 'restart Windows.*setup_wsl'
+                $calls | Should -Not -Contain 'confirm'
+                $sample.PendingRestart = $false
+                (Invoke-TswSetupPlan $guided $inventory).Code | Should -Be 130
+                $calls | Should -Contain 'confirm'
+                foreach ($op in 'save','download','import','operator') { $calls | Should -Not -Contain $op }
+            }
+
+            It 'rejects a foreign registration before asking to enable Windows features' {
+                $sample.Features.VirtualMachinePlatform = $false
+                $state.Target = @{ Name = 'TSW-Ubuntu' }
+                $inventory.Confirm = { $calls.Add('confirm'); $true }
+                $result = Invoke-TswGuidedSetup $inventory
+                $result.Code | Should -Be 1
+                $result.Message | Should -Match 'ownership'
+                $calls | Should -Not -Contain 'confirm'
+                $calls | Should -Not -Contain 'VirtualMachinePlatform'
+            }
+
+            It 'rechecks guest ownership under the lock before enabling a feature' {
+                $sample.Features.VirtualMachinePlatform = $false
+                $inventory.Confirm = { param($message) $calls.Add($message); $true }
+                $inventory.StateRoot = { $state.Target = @{ Name = 'TSW-Ubuntu' }; $TestDrive }
+                $result = Invoke-TswGuidedSetup $inventory
+                $result.Message | Should -Match 'Blocked.*ownership'
+                ($calls -join '/') | Should -Match 'Revision a{40}.*Enable VirtualMachinePlatform'
+                $calls | Should -Not -Contain 'VirtualMachinePlatform'
+            }
+
+            It 'withholds global configuration if the approved checkout changes at lock acquisition' {
+                $sample.Administrator = $false
+                [IO.File]::WriteAllText($configPath, '')
+                $prompts = [System.Collections.Generic.List[string]]::new()
+                $inventory.Confirm = { param($text) $prompts.Add($text); $calls.Add('confirm'); $true }
+                $inventory.Revision = { if ($calls.Contains('lock')) { 'b' * 40 } else { 'a' * 40 } }
+                $inventory.StateRoot = { $calls.Add('lock'); $TestDrive }
+                $result = Invoke-TswGuidedSetup $inventory
+                $result.Code | Should -Be 1
+                $prompts.Count | Should -Be 1
+                $prompts[0] | Should -Match ' Apply \{.*\}\?$'
+                $proposal = ($prompts[0] -split ' Apply ')[-1].TrimEnd('?') | ConvertFrom-Json
+                $proposal.processors | Should -Be '8'
+                $proposal.memory | Should -Be '17GB'
+                $result.Report.Check | Should -Match 'checkout'
+                $calls | Should -Contain 'confirm'
+                $calls | Should -Contain 'lock'
+                $calls | Should -Not -Contain 'save'
+            }
+
+            It 'preserves the approved revision through download and provisioning lock acquisition' {
+                $sample.Administrator = $false
+                $inventory.Confirm = { $true }
+                $inventory.Download = { $calls.Add('download') }
+                $inventory.Revision = { if ($calls.Contains('lock')) { 'b' * 40 } else { 'a' * 40 } }
+                $inventory.StateRoot = { $calls.Add('lock'); $TestDrive }
+                $result = Invoke-TswGuidedSetup $inventory
+                $result.Message | Should -Match 'Blocked.*checkout'
+                $calls | Should -Contain 'download'
+                $calls | Should -Contain 'lock'
+                $calls | Should -Not -Contain 'import'
+                $calls | Should -Not -Contain 'operator'
+            }
+
+            It 'leaves the guest registered when the revision changes during <operation>' -ForEach @(
+                @{ operation = 'import' }
+                @{ operation = 'operator' }
+            ) {
+                $sample.Administrator = $false
+                $inventory.Confirm = { $true }
+                $inventory.Download = { $calls.Add('download') }
+                $inventory.Revision = { if ($calls.Contains($operation)) { 'b' * 40 } else { 'a' * 40 } }
+                $result = Invoke-TswGuidedSetup $inventory
+                $result.Code | Should -Be 1
+                $result.Message | Should -Match 'Blocked.*approved Windows checkout'
+                $calls | Should -Contain $operation
+                if ($operation -eq 'import') { $calls | Should -Not -Contain 'operator' }
+                $state.Record.Status | Should -BeExactly 'registered'
+                $state.Record.Revision | Should -BeExactly ('a' * 40)
             }
 
             It 'scopes consent and refuses arbitrary target selection' {

@@ -1,4 +1,21 @@
-function Invoke-TswFeatureStep($Adapters) {
+function Assert-TswApprovedRevision($Approval, $Revision) {
+    if ($Revision -isnot [string] -or $Revision -cne $Approval.Revision) { throw 'Checkout changed' }
+}
+
+function Assert-TswGuidedApproval($Approval, $Revision, $Inventory) {
+    Assert-TswApprovedRevision $Approval $Revision
+    $record = $Inventory.Record
+    if (!$Inventory.Target -and !$record -and !$Approval.Id) { return }
+    Assert-TswOwnedGuest $Inventory $record
+    if (($record.Version -isnot [int] -and $record.Version -isnot [long]) -or $record.Version -ne 1 -or
+        $record.Status -cnotin 'registered','verified' -or
+        $record.Id -cne $Approval.Id -or $record.Status -cne $Approval.Status -or
+        $record.Revision -cne $Revision -or $record.UbuntuSha256 -ne $Approval.Digest) {
+        throw 'Guest identity changed'
+    }
+}
+
+function Invoke-TswFeatureStep($Adapters, $Approval) {
     $hostReport = Get-TswHostReport (& $Adapters.Facts) (& $Adapters.Baseline)
     $missing = @($hostReport.Checks | Where-Object Status -eq blocker)
     if (!$missing.Count) { return @{ Code = 0; Message = 'Required WSL features already present.' } }
@@ -7,6 +24,12 @@ function Invoke-TswFeatureStep($Adapters) {
     }
     # Re-inventory between host mutations, even when Windows reports no restart.
     $feature = $missing[0].Check
+    if ($Adapters['ApprovedFeature'] -and $Adapters.ApprovedFeature -cne $feature) {
+        throw 'Feature plan changed'
+    }
+    if ($Approval) {
+        Assert-TswGuidedApproval $Approval (& $Adapters.Revision) (& $Adapters.Inventory)
+    }
     $restart = & $Adapters.Enable $feature
     $next = if ($restart -eq $true) { 'Restart required. Save work and reboot manually.' }
             else { 'Review Windows restart requirements before continuing.' }
@@ -27,7 +50,11 @@ function Invoke-TswProvision($Plan, $Adapters) {
     $stage = 'Inspect Windows features and repeat -Preflight'
     try {
         $lock = Open-TswSetupLock (& $Adapters.StateRoot)
-        if ($Plan.Mode -eq 'EnableFeatures') { return Invoke-TswFeatureStep $Adapters }
+        $approval = $Plan['Approval']
+        if ($Plan.Mode -eq 'EnableFeatures') {
+            if ($approval) { $stage = 'Recheck the Windows checkout, TSW-Ubuntu ownership and requested feature' }
+            return Invoke-TswFeatureStep $Adapters $approval
+        }
         $stage = 'Review -PlanResources and apply pending changes separately'
         $resources = Invoke-TswResourcePlan @{ Approved = $false } $Adapters
         if ($resources.Code) { return $resources }
@@ -38,6 +65,11 @@ function Invoke-TswProvision($Plan, $Adapters) {
         if ($revision -isnot [string] -or $revision -cnotmatch '^[0-9a-f]{40}\z') { throw 'Unknown revision' }
         $stage = 'Inspect TSW-Ubuntu ownership, registration and previous provisioning state'
         $inventory = & $Adapters.Inventory
+        if ($approval) {
+            $stage = 'Recheck the Windows checkout, TSW-Ubuntu ownership and approved allocation'
+            Assert-TswGuidedApproval $approval $revision $inventory
+            Assert-TswApprovedAllocation $approval $allocation
+        }
         $record = $inventory.Record
         if (!$inventory.Target -and !$record) {
             $stage = 'Check -UbuntuImage, approved SHA-256 and empty destination before import'
@@ -69,6 +101,10 @@ function Invoke-TswProvision($Plan, $Adapters) {
             }
         }
 
+        if ($approval) {
+            $stage = 'Restore the approved Windows checkout before preparing the registered guest'
+            Assert-TswApprovedRevision $approval (& $Adapters.Revision)
+        }
         $stage = 'Verify Ubuntu 24.04, systemd, tswoperator password and sudo in an interactive console'
         $effective = & $Adapters.Guest
         $stage = 'Compare effective CPU, memory and ext4 space with -PlanResources after WSL restart'
@@ -86,6 +122,10 @@ function Invoke-TswProvision($Plan, $Adapters) {
             Version = 1; Revision = $revision
             UbuntuSha256 = $Plan.Digest; Status = 'verified'; Ubuntu = '24.04'; WslVersion = 2
             EffectiveResources = $effective
+        }
+        if ($approval) {
+            $stage = 'Recheck the approved Windows checkout before saving the verified guest handoff'
+            Assert-TswApprovedRevision $approval (& $Adapters.Revision)
         }
         & $Adapters.SaveGuest $handoff $true
         return @{ Code = 0; Report = $handoff }

@@ -22,7 +22,7 @@ def report_pending(message: str) -> int:
 
 
 def report_standalone_next(*args: str, checkout: Path | None = None) -> None:
-    if guided_preview():
+    if guided_preview() or os.environ.get("TSW_WSL_PREPARATION") == "1":
         return
     command = shlex.join(args)
     if checkout is not None:

@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$Distro,
     [Parameter(Mandatory)][string]$LinuxUser,
-    [Parameter(Mandatory)][string]$Repository
+    [Parameter(Mandatory)][string]$Repository,
+    [ValidatePattern('^[a-f0-9]{40}\z')][string]$ExpectedRevision
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,6 +19,7 @@ $target = New-TswSetupPlan @{
 }
 if ($target.Code) { throw $target.Message }
 $revision = Get-TswWindowsRevision
+if ($ExpectedRevision -and $revision -cne $ExpectedRevision) { throw 'Approved checkout changed' }
 $minimum = (Get-TswClassicBaseline).FreeDiskBytes
 $directory = New-TswBundleDirectory
 $bundle = Join-Path $directory.FullName 'HEAD.bundle'

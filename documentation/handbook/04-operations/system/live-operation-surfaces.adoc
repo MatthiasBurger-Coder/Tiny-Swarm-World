@@ -22,7 +22,7 @@ executing live infrastructure commands.
 |===
 | Entry point | Scope | First inspection
 | `./setup_linux.sh` | Guided preparation and non-destructive installation on native Ubuntu | `./setup_linux.sh --dry-run`
-| `setup_wsl.ps1` | Experimental staged Windows and WSL2 operations | `.\setup_wsl.ps1 -Preflight`
+| `setup_wsl.ps1` | Experimental guided setup without arguments or one explicit Windows and WSL2 mode. Approvals can change host features, global resources, the dedicated guest and deployment. | `.\setup_wsl.ps1 -Preflight`
 | `./tsw` | Linux shell launcher that forwards the selected CLI arguments | `./tsw --list-workflows`
 |===
 

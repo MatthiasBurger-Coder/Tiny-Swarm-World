@@ -377,6 +377,16 @@ class NativePreparationCliTests(unittest.TestCase):
         self.assertIn("Linux preparation ready", output.getvalue())
         self.assertNotIn("Next:", output.getvalue())
 
+    def test_managed_wsl_apply_leaves_next_step_to_windows(self) -> None:
+        with (
+            patch.dict(os.environ, {"TSW_WSL_PREPARATION": "1", "TSW_GUIDED_PREPARATION_PREVIEW": "0"}),
+            patch("tiny_swarm_world.prepare_linux._prepare_python_dependencies", return_value=0),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(_prepare_remaining(read_only=False, service_profile="service-access"), 0)
+        self.assertIn("Linux preparation ready", output.getvalue())
+        self.assertNotIn("Next:", output.getvalue())
+
     def test_python_dependencies_are_prepared_only_after_separate_consent(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             paths = installer.InstallerPaths(

@@ -19,13 +19,13 @@ class AptHostPackageManagerTests(unittest.TestCase):
             subprocess.CompletedProcess((), 0, "", ""),
         )
         manager = AptHostPackageManager(runner)
-        missing = manager.missing(("curl", "incus"))
-        self.assertEqual(missing, ("incus",))
+        missing = manager.missing(("curl", "jq"))
+        self.assertEqual(missing, ("jq",))
         with patch("os.geteuid", return_value=1000):
             manager.install(missing)
         commands = [call.args[0] for call in runner.run_text.call_args_list]
         self.assertEqual(commands[2][:4], ("sudo", "-n", "apt-get", "update"))
-        self.assertEqual(commands[3][-1], "incus")
+        self.assertEqual(commands[3][-1], "jq")
         self.assertNotIn("curl", commands[3])
         self.assertTrue(runner.run_text.call_args_list[2].kwargs["capture_output"])
         self.assertTrue(runner.run_text.call_args_list[3].kwargs["capture_output"])
@@ -34,7 +34,7 @@ class AptHostPackageManagerTests(unittest.TestCase):
         runner = Mock()
         runner.run_text.return_value = subprocess.CompletedProcess((), 1, "", "")
         with self.assertRaisesRegex(RuntimeError, "index update failed"):
-            AptHostPackageManager(runner).install(("incus",))
+            AptHostPackageManager(runner).install(("jq",))
         self.assertEqual(runner.run_text.call_count, 1)
 
 
