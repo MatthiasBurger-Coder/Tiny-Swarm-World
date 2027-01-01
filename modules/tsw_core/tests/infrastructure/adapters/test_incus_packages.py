@@ -58,11 +58,18 @@ class IncusPackagesTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(RuntimeError):
                 packages.transaction(bad)
 
+    def test_rejects_staging_outside_system_cache_before_copy(self):
+        with (patch.object(packages, "run_process"),
+              patch.object(packages, "privileged", return_value="/var/tmp/tsw-incus.0123456789") as privileged):
+            with self.assertRaisesRegex(RuntimeError, "private package storage"):
+                packages.install(Path("/unused"), Mock())
+            privileged.assert_called_once_with("/usr/bin/mktemp", "-d", "/var/cache/tsw-incus.XXXXXXXXXX")
+
     def test_changed_transaction_does_not_install(self):
         with (patch.object(packages, "run_process"), patch("builtins.input", return_value="yes"),
               patch.object(packages, "transaction", side_effect=[("a=1",), ("a=2",)]),
               patch.object(packages, "privileged") as privileged):
-            privileged.side_effect = ["/var/tmp/tsw-incus.0123456789",
+            privileged.side_effect = ["/var/cache/tsw-incus.0123456789",
                                       *[value for digest in packages.PACKAGES.values() for value in ("", digest)],
                                       "first", "second", "", ""]
             with self.assertRaisesRegex(RuntimeError, "plan changed"):
@@ -73,7 +80,7 @@ class IncusPackagesTests(unittest.TestCase):
         with (patch.object(packages, "run_process"), patch("builtins.input", return_value="yes"),
               patch.object(packages, "transaction", return_value=("a=1",)),
               patch.object(packages, "privileged") as privileged):
-            root = "/var/tmp/tsw-incus.0123456789"
+            root = "/var/cache/tsw-incus.0123456789"
             privileged.side_effect = [root, "", "wrong", "", ""]
             with self.assertRaisesRegex(RuntimeError, "checksum"):
                 packages.install(Path("/unused"), Mock())
@@ -81,6 +88,6 @@ class IncusPackagesTests(unittest.TestCase):
                                       "first", "second", "", "", ""]
             packages.install(Path("/unused"), Mock())
             calls = [c.args for c in privileged.call_args_list if c.args[0] == "/usr/bin/apt-get"]
-            self.assertEqual(len(calls), 3)
+            self.assertEqual(3, len(calls))
             self.assertEqual((*calls[0], "a=1"), calls[1])
             self.assertEqual(tuple("--yes" if arg == "--simulate" else arg for arg in calls[1]), calls[2])

@@ -68,8 +68,8 @@ def privileged(*args: str, timeout: int = 60) -> str:
 def install(folder: Path, check: Callable[[], None], release: str = "24.04") -> None:
     run_process(("/usr/bin/sudo", "-v"), check=True)
     # Copy into a root-only directory and authenticate those exact files before APT opens them.
-    root = privileged("/usr/bin/mktemp", "-d", "/var/tmp/tsw-incus.XXXXXXXXXX").strip()
-    if not re.fullmatch(r"/var/tmp/tsw-incus\.[a-zA-Z0-9]{10}", root):
+    root = privileged("/usr/bin/mktemp", "-d", "/var/cache/tsw-incus.XXXXXXXXXX").strip()
+    if not re.fullmatch(r"/var/cache/tsw-incus\.[a-zA-Z0-9]{10}", root):
         raise RuntimeError("Cannot qualify private package storage.")
     version, packages = RELEASES[release]
     paths = []
