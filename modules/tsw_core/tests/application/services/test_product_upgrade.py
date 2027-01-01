@@ -11,7 +11,7 @@ from modules.tsw_core.tests.domain.lifecycle.test_models import manifest_fixture
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
 from tiny_swarm_world.application.services.product_upgrade import ProductUpgradeService
 from tiny_swarm_world.domain.lifecycle.models import ProductIdentity
-from tiny_swarm_world.domain.lifecycle.product_upgrade import ProductCheckpoint, ProductPlan, ProductRelease, SOURCE_REVISION, TARGET_REVISION, admit_release_pair
+from tiny_swarm_world.domain.lifecycle.product_upgrade import ProductCheckpoint, ProductPlan, ProductRelease, Successors, admit_release_pair
 from tiny_swarm_world.domain.preflight import LiveConsent
 from tiny_swarm_world.infrastructure.adapters.lifecycle.manifest import JsonManifestRepository
 from tiny_swarm_world.infrastructure.adapters.lifecycle.product_journal import JsonProductJournal
@@ -48,6 +48,9 @@ class LegacyProductCheckpoint(Contract):
     service_identities: dict[str, str]
 
 
+SOURCE_REVISION = '346f4a43dbdc43380e7bc703ab185bc06746965b'
+TARGET_REVISION = 'b3de7fa16e24c5702d61f855851c6c3255871489'
+POLICY = Successors(source_revision=SOURCE_REVISION, target_revision=TARGET_REVISION)
 CONSENT = LiveConsent(True, confirmed=True)
 
 
@@ -71,10 +74,46 @@ class ProductUpgradeTests(unittest.IsolatedAsyncioTestCase):
         token = self.manifests.save(original.manifest, expected_token=None).token
         self.plan = original.model_copy(update={'manifest_token': token})
         self.installation = Mock()
+        self.installation.successors.return_value = POLICY
         self.installation.plan.return_value = self.plan
         self.runtime = Mock(verify=AsyncMock(return_value={'portainer': 'stable-id'}))
         self.journal = JsonProductJournal(self.root / 'product-upgrade.json')
         self.service = ProductUpgradeService(self.manifests, self.installation, self.journal, self.runtime, operation_lock=FakeInstallationLock())
+
+    async def test_check_keeps_component_impact_when_product_verification_is_offline(self):
+        from modules.tsw_core.tests.domain.lifecycle.test_update_planning import update_fixture
+
+        catalog, inventory = update_fixture()
+        inventory = inventory.model_copy(update={'product': self.plan.source.product})
+        self.manifests.save(inventory, expected_token=self.plan.manifest_token)
+        catalogs = Mock()
+        catalogs.load.return_value = catalog
+        self.installation.plan.return_value = self.plan.model_copy(update={'manifest': inventory})
+        before = self.manifests.load()
+        result = await self.service.check(catalogs)
+        self.assertEqual(result['installed']['revision'], SOURCE_REVISION)
+        self.assertEqual(result['product']['targets'][0]['target'], '0.5.0')
+        self.assertEqual(result['product']['status'], 'preview')
+        self.installation.plan.side_effect = LifecycleStateError('Official release unavailable.')
+        offline = await self.service.check(catalogs)
+        self.assertEqual(offline['product']['status'], 'unverified')
+        self.assertEqual(offline['components'], result['components'])
+        self.assertTrue(all('backup_required' in item and 'availability_impact' in item
+                            for item in result['components']['services']))
+        self.assertEqual(self.manifests.load(), before)
+        self.assertIsNone(self.journal.load())
+        self.installation.stage.assert_not_called()
+
+    async def test_check_rejects_an_unrecognized_source_revision(self):
+        from modules.tsw_core.tests.domain.lifecycle.test_update_planning import update_fixture
+
+        catalog, inventory = update_fixture()
+        other = self.plan.source.product.model_copy(update={'revision': 'a' * 40})
+        self.manifests.save(inventory.model_copy(update={'product': other}), expected_token=self.plan.manifest_token)
+        catalogs = Mock()
+        catalogs.load.return_value = catalog
+        self.assertEqual((await self.service.check(catalogs))['product']['status'], 'unsupported')
+        self.installation.plan.assert_not_called()
 
     async def test_preview_writes_nothing_and_separates_change_families(self):
         before = {path.name: path.read_bytes() for path in self.root.iterdir()}
@@ -177,12 +216,47 @@ class ProductUpgradeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['status'], 'completed')
         self.installation.stage.assert_called_once()
         self.installation.migrate.assert_called_once()
+        self.installation.activate.assert_called_once_with(self.plan)
+        self.installation.verify_active.assert_called_once_with(self.plan)
+
+    async def test_resume_between_pointer_switch_and_journal_save_verifies_instead_of_reactivating(self):
+        save = self.journal.save
+
+        def interrupt(checkpoint):
+            if checkpoint.stage == 'switched':
+                raise LifecycleStateError('interrupted after activation')
+            save(checkpoint)
+
+        with patch.object(self.journal, 'save', side_effect=interrupt), self.assertRaises(LifecycleStateError):
+            await self.service.run('0.5.0', consent=CONSENT)
+        self.assertEqual(self.journal.load().stage, 'switching')
+        self.installation.activation_present.return_value = True
+        self.installation.verify_active.side_effect = LifecycleStateError('unrelated active pointer')
+        with self.assertRaisesRegex(LifecycleStateError, 'unrelated active pointer'):
+            await self.service.run('0.5.0', consent=CONSENT, recovery=True)
+        self.assertEqual(self.journal.load().stage, 'switching')
+        self.assertEqual(self.manifests.load().manifest, self.plan.manifest)
+        self.installation.verify_active.side_effect = None
+        result = await self.service.run('0.5.0', consent=CONSENT, recovery=True)
+        self.assertEqual(result['status'], 'completed')
+        self.installation.activate.assert_called_once_with(self.plan)
+
+    async def test_resume_before_pointer_switch_can_complete_activation(self):
+        self.journal.save(ProductCheckpoint(plan=self.plan, stage='switching', service_identities={'portainer': 'stable-id'}))
+        self.installation.activation_present.return_value = False
+        result = await self.service.run('0.5.0', consent=CONSENT, recovery=True)
+        self.assertEqual(result['status'], 'completed')
+        self.installation.activate.assert_called_once_with(self.plan)
+        self.installation.stage.assert_not_called()
+        self.installation.migrate.assert_not_called()
 
     async def test_crash_after_manifest_commit_before_checkpoint_is_recoverable(self):
         await self.service.run('0.5.0', consent=CONSENT)
         self.journal.save(self.journal.load().model_copy(update={'stage': 'committing'}))
         result = await self.service.run('0.5.0', consent=CONSENT, recovery=True)
         self.assertEqual(result['status'], 'completed')
+        self.installation.activate.assert_called_once_with(self.plan)
+        self.installation.verify_active.assert_called_once_with(self.plan)
 
     async def test_noop_must_reverify_runtime_and_active_product(self):
         await self.service.run('0.5.0', consent=CONSENT)
@@ -240,11 +314,11 @@ class ProductUpgradeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.journal.load().stage, 'staging')
 
     def test_release_admission_distinguishes_real_release_from_package_alias(self):
-        admit_release_pair(self.plan.source, self.plan.target)
+        admit_release_pair(self.plan.source, self.plan.target, POLICY)
         for target in (self.plan.target.model_copy(update={'package_version': '0.5.0'}),
                        self.plan.target.model_copy(update={'product': self.plan.source.product})):
             with self.assertRaises(ValueError):
-                admit_release_pair(self.plan.source, target)
+                admit_release_pair(self.plan.source, target, POLICY)
 
     async def test_legacy_target_keeps_v1_and_v2_source_cannot_reach_runtime(self):
         from tiny_swarm_world.domain.lifecycle.models import migrate_manifest_v1
@@ -317,6 +391,14 @@ class ProductUpgradeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.journal.path.read_bytes(), raw)
         self.assertEqual((await self.service.run('0.5.0', consent=CONSENT))['status'], 'no_op')
         self.assertEqual(self.journal.path.read_bytes(), raw)
+
+    def test_relabeling_a_historical_revision_cannot_add_a_schema_reader(self):
+        for release in (self.plan.source, self.plan.target):
+            payload = release.model_dump()
+            payload['product']['release'] = 'future'
+            payload['supported_manifest_schemas'] = (1, 2)
+            with self.subTest(revision=release.product.revision), self.assertRaisesRegex(ValueError, 'schema one'):
+                ProductRelease.model_validate(payload)
 
     def test_nondefault_reader_metadata_is_retained_and_legacy_reader_rejects_it(self):
         import json
