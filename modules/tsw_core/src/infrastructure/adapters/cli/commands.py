@@ -48,6 +48,7 @@ from tiny_swarm_world.infrastructure.composition import (
 
 
 def _print_workflow_list() -> None:
+    print("update [<service>|--all] [--to TARGET] [--recover] [--preview|--live [--approve-live]] [--json]")
     for workflow in CLI_WORKFLOWS:
         print(f"{workflow.name}\tmutating={workflow.mutating}\tdestructive={workflow.destructive}")
 

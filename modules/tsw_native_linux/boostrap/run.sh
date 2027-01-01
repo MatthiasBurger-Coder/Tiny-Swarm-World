@@ -7,6 +7,10 @@ fail() {
 }
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${1:-}" == update && -z "${TSW_REPOSITORY_ROOT:-}" && -f .tiny-swarm-world/installation/manifest.json ]]; then
+  TSW_REPOSITORY_ROOT="$(pwd -P)"
+  export TSW_REPOSITORY_ROOT
+fi
 cd "$SCRIPT_DIR/../../.."
 
 [[ "$(uname -s)" == "Linux" ]] || fail "Tiny Swarm World commands are supported only on Linux/WSL."

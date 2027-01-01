@@ -34,7 +34,7 @@ Use `./setup_linux.sh` on native Ubuntu. In PowerShell, start with `.\setup_wsl.
 | Proposed change | Current boundary |
 |---|---|
 | [#647 · Simple Installation](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/647) | Windows still requires explicit stages. The Linux installer already guides the operator. |
-| [#648 · Simple Updates](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/648) | Only admitted release and image transitions are available. There is no general update-all command. |
+| [#648 · Simple Updates](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/648) | Use [on-demand updates](../03-user-guide/commands.md#on-demand-updates) to inspect Classic or select installed applications. Preview is the default. Applying a change requires an eligible transition and live approval. |
 | [#649 · Simple Operations](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/issues/649) | Unified status, start, stop, restart, backup, restore, repair and uninstall shortcuts are proposed. Never substitute reset for stop. |
 
 For a local test system, use the existing Classic runtime. Ansible, Terraform, Kubernetes, additional physical hosts and an engineering test runner are outside this installation path.

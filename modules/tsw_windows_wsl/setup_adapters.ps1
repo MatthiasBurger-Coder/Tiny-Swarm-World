@@ -179,6 +179,11 @@ python=.tiny-swarm-world/install-venv/bin/python
 if [ "$5" = Diagnose ]; then
     exec "$python" -B -m modules.tsw_windows_wsl.diagnostics "$4" "$6"
 fi
+if [ "$5" = SimpleUpdate ]; then
+    export TSW_WSL_MANAGEMENT_REVISION="$4"
+    shift 6
+    exec "$python" -B -m modules.tsw_windows_wsl.simple_update "$@"
+fi
 if [ "$5" = Update ]; then
     export TSW_WSL_MANAGEMENT_REVISION="$4"
     shift 6
@@ -216,14 +221,21 @@ fi
 export TSW_WSL_CHECK_ID="$6"
 exec "$python" -B -m modules.tsw_windows_wsl --check
 '@
-    if ($Target.ContainsKey('Registration')) {
+    if ($Target.ContainsKey('Registration') -and $Action -cne 'SimpleUpdate') {
         $registration = ([guid]$Target.Registration).ToString('D')
         $probe = "export TSW_WSL_REGISTRATION=$registration`n" + $probe
     }
     $wslArgs = @('--distribution', $Target.Distro, '--user', $Target.LinuxUser,
         '--cd', $Target.Repository, '--exec', '/bin/sh', '-c', ($probe -replace "`r", ''),
         'tsw-check', $Target.Distro, $Target.LinuxUser, $Target.Repository, $Revision, $Action, $CheckId)
-    if ($Action -ceq 'Update') {
+    if ($Action -ceq 'SimpleUpdate') {
+        $inspection = if ($Target['ApproveRelayInspection'] -is [bool] -and $Target.ApproveRelayInspection) {
+            'approved'
+        } else { 'none' }
+        $wslArgs += @($Target.InstallationRepository, $Target.SourceRevision,
+            ($Target['TargetRevision'] ?? '-'), ($Target['SessionCorrelation'] ?? '-'), $inspection)
+        $wslArgs += $Target.SimpleArguments
+    } elseif ($Action -ceq 'Update') {
         if ($Target.ApproveRelayInspection -isnot [bool] -or !$Target.ApproveRelayInspection) {
             throw 'Relay inspection requires approval'
         }
@@ -292,6 +304,11 @@ function Invoke-TswLinuxStage($Target, $Revision) {
         Set-TswGuestEnvironment $start $config
     }
     $action = $Target.Mode
+    if ($action -ceq 'SimpleUpdate') {
+        $start.Environment['WSLENV'] = 'TSW_WSL_REGISTRATION/u'
+        $start.Environment['TSW_WSL_REGISTRATION'] = ([guid]$Target.Registration).ToString('D')
+        if (!(Test-TswRunningGuest $Target)) { throw 'Stopped' }
+    }
     if ($Target['Guided'] -and $action -eq 'Install') { $action = 'GuidedInstall' }
     foreach ($arg in (Get-TswGuestArguments $Target $Revision $action '-')) {
         $start.ArgumentList.Add($arg)

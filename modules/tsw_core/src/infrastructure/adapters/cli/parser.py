@@ -10,7 +10,7 @@ from tiny_swarm_world.domain.deployment import ServiceStackProfile
 from tiny_swarm_world.domain.node_provider import ManagedLxcBackend, NodeProviderKind
 from tiny_swarm_world.domain.update import ClassicUpdatePlan
 from tiny_swarm_world.infrastructure.adapters.cli.registry import (
-    CLI_WORKFLOWS_BY_KEY, prepare_migration_check_args, prepare_migration_preview_args,
+    CLI_WORKFLOWS_BY_KEY, parse_workflow_args, prepare_migration_check_args, prepare_migration_preview_args,
 )
 from tiny_swarm_world.infrastructure.composition import (
     DEFAULT_SETUP_SERVICE_PROFILE,
@@ -141,9 +141,13 @@ def parse_args(argv: Sequence[str] | None = None) -> Namespace:
     parser.add_argument("--stack-owner", choices=("swarm", "portainer"), help="Management writer for newly installed optional stacks; existing ownership is retained.")
     parser.add_argument("--minimal", action="store_true", help="Select mandatory Classic foundations only.")
     parser.add_argument("--selection-config", help="YAML/JSON selection file containing a services list.")
+    parser.add_argument("--check", action="store_true",
+                        help="Use update --check [--json] to inspect product and component updates without applying them.")
     parser.add_argument("workflow_namespace", nargs="?", help="Workflow namespace.")
     parser.add_argument("workflow_action", nargs="?", help="Workflow action.")
-    args = parser.parse_args(raw)
+    args = parse_workflow_args(parser, raw)
+    if args.workflow_namespace == "update":
+        return args
     args.migration_admission_request = migration_admission_request
 
     args.service_profile_explicit = args.service_profile is not None

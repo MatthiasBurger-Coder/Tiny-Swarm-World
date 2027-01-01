@@ -17,10 +17,11 @@ dependencies = [
 
 [project.scripts]
 tiny-swarm-world = "tiny_swarm_world.__main__:cli"
+tsw = "tiny_swarm_world.__main__:cli"
 
 [tool.setuptools.package-dir]
 tiny_swarm_world = "modules/tsw_core/src"
 tsw_core = "modules/tsw_core"
 
 [tool.setuptools.package-data]
-tsw_core = ["src/module.json"]
+tsw_core = ["src/module.json", "src/product-successors.json", "infra/config/product-releases.json"]
