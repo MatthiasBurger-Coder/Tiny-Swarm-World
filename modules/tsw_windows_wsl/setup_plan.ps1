@@ -1,5 +1,92 @@
 . "$PSScriptRoot/diagnostics.ps1"
 
+function Assert-TswPolicyFields($Object, [string[]]$Names) {
+    $remaining = [Collections.Generic.HashSet[string]]::new($Names, [StringComparer]::Ordinal)
+    foreach ($field in $Object.EnumerateObject()) {
+        if (!$remaining.Remove($field.Name)) { throw 'Duplicate or unknown policy field' }
+    }
+    if ($remaining.Count) { throw 'Missing policy field' }
+}
+
+function Read-TswPolicyText([string]$RelativePath) {
+    $file = [IO.FileInfo]::new((Join-Path $PSScriptRoot "../tsw_core/$RelativePath"))
+    $directory = $file.Directory
+    while ($directory -and $directory.FullName -ne (Split-Path $PSScriptRoot)) {
+        if (!$directory.Exists -or $directory.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'Unexpected policy directory'
+        }
+        $directory = $directory.Parent
+    }
+    if (!$directory -or !$file.Exists -or $file.Length -gt 16384 -or
+        $file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Missing release policy' }
+    $stream = $file.OpenRead()
+    try {
+        $buffer = [byte[]]::new(16385)
+        $size = 0
+        do {
+            $count = $stream.Read($buffer, $size, $buffer.Length - $size)
+            $size += $count
+        } while ($count -gt 0 -and $size -lt $buffer.Length)
+        if ($size -gt 16384) { throw 'Oversized release policy' }
+        return [Text.UTF8Encoding]::new($false, $true).GetString($buffer, 0, $size)
+    } finally { $stream.Dispose() }
+}
+
+function Read-TswReleasePolicy {
+    $text = (Read-TswPolicyText 'infra/config/product-releases.json').Replace("`r`n", "`n")
+    $digest = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text))
+    if ([Convert]::ToHexString($digest) -cne 'A28EEFD118CC00180D691918A27431176FD42D433017B810E3110A31CB631BB3') {
+        throw 'Unreviewed historical policy'
+    }
+    $legacy = $text | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+    $document = [Text.Json.JsonDocument]::Parse((Read-TswPolicyText 'src/product-successors.json'))
+    try {
+        $root = $document.RootElement
+        Assert-TswPolicyFields $root @('schema_version','wsl_successors')
+        if ($root.GetProperty('schema_version').GetRawText() -cne '2') { throw 'Unknown policy schema' }
+        $tags = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $pins = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $preview = @()
+        $releaseTags = @{}
+        $execute = @()
+        foreach ($entry in $root.GetProperty('wsl_successors').EnumerateArray()) {
+            $fields = @('tag','revision','dependency_lock','package_version','readers','wsl2','windows')
+            $native = 'none'
+            $nativeProperty = [Text.Json.JsonElement]::new()
+            if ($entry.TryGetProperty('native_linux', [ref]$nativeProperty)) {
+                $fields += 'native_linux'
+                $native = $nativeProperty.GetString()
+            }
+            Assert-TswPolicyFields $entry $fields
+            $package = $entry.GetProperty('package_version').GetString()
+            $tag = $entry.GetProperty('tag').GetString()
+            $revision = $entry.GetProperty('revision').GetString()
+            $guest = $entry.GetProperty('wsl2').GetString()
+            $hostGrant = $entry.GetProperty('windows').GetString()
+            if ($tag -cnotmatch '^[a-z0-9][a-z0-9_-]*(\.[a-z0-9_-]+)*\z' -or $tag.Length -gt 100 -or
+                $tag -cin @('latest',$legacy.source_release,$legacy.target_release,'0.6.0','0.6.1','0.6.2','0.6.3') -or
+                $revision -cnotmatch '^[0-9a-f]{40}\z' -or !$tags.Add($tag) -or !$pins.Add($revision) -or
+                $revision -cin @($legacy.source_revision,$legacy.target_revision,'1780746861b9e09ed3abf4717ee63229a1819a15','a0b89db716e96b088a1d7405df738a92c02384aa') -or
+                $entry.GetProperty('dependency_lock').GetString() -cnotmatch '^sha256:[0-9a-f]{64}\z' -or
+                $package -cnotmatch '^(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}\z' -or
+                [version]$package -lt [version]'0.6.3' -or
+                $entry.GetProperty('readers').GetRawText() -cnotmatch '^\[\s*(1\s*,\s*)?2\s*\]\z' -or
+                $native -cnotmatch '^(none|preview|execute)\z' -or $guest -cnotmatch '^(none|preview|execute)\z' -or
+                $hostGrant -cnotmatch '^(none|preview|execute)\z' -or
+                ($guest -ceq 'none' -and ($hostGrant -cne 'none' -or $native -ceq 'none')) -or
+                ($hostGrant -ceq 'execute' -and $guest -cne 'execute')) {
+                throw 'Invalid successor policy'
+            }
+            if ($hostGrant -cne 'none') {
+                $preview += $revision
+                $releaseTags[$revision] = $tag
+            }
+            if ($hostGrant -ceq 'execute') { $execute += $revision }
+        }
+        return @{ Historical = $legacy; Preview = $preview; Execute = $execute; Tags = $releaseTags }
+    } finally { $document.Dispose() }
+}
+
 # Labels describe requested commits only. Never echo arbitrary argument values.
 function Get-TswUpdateLabel([string]$Revision, [string]$Source, [string]$Target) {
     $ordinal = [StringComparer]::Ordinal
@@ -16,15 +103,9 @@ function Get-TswUpdateLabel([string]$Revision, [string]$Source, [string]$Target)
     return 'unknown revision'
 }
 
-# Release review may pin a subset of Linux WSL_SUCCESSORS here.
-function Get-TswSuccessorPreviewPins {
-    return @()
-}
+function Get-TswSuccessorPreviewPins($Policy) { return $Policy.Preview }
 
-# Execution also requires an exact preview pin.
-function Get-TswSuccessorExecutionPins {
-    return @()
-}
+function Get-TswSuccessorExecutionPins($Policy) { return $Policy.Execute }
 
 # Validate mode and consent before accessing the host.
 function New-TswSetupPlan {
@@ -73,20 +154,22 @@ function New-TswSetupPlan {
         return @{ Code = 0; Mode = $mode }
     }
     if ($mode -eq 'Update') {
-        $source = '346f4a43dbdc43380e7bc703ab185bc06746965b'
-        $target = 'b3de7fa16e24c5702d61f855851c6c3255871489'
+        try { $policy = Read-TswReleasePolicy }
+        catch { return @{ Code = 3; Message = 'Release policy unavailable or invalid. Preserve the installation and journal.' } }
+        $source = $policy.Historical.source_revision
+        $target = $policy.Historical.target_revision
         $ordinal = [StringComparer]::Ordinal
         $historical = $ordinal.Equals($Options['SourceRevision'], $source) -and
             $ordinal.Equals($Options['TargetRevision'], $target)
         $preview = $false
         if ($ordinal.Equals($Options['SourceRevision'], '1780746861b9e09ed3abf4717ee63229a1819a15')) {
-            $pins = @(Get-TswSuccessorPreviewPins | Where-Object {
+            $pins = @(Get-TswSuccessorPreviewPins $policy | Where-Object {
                 $_ -is [string] -and $_ -cmatch '^[0-9a-f]{40}\z' -and $ordinal.Equals($_, $Options['TargetRevision'])
             })
             $preview = $pins.Count -eq 1
         }
         if ($preview -and ($Options['ApplyUpdate'] -or $Options['RecoverUpdate'] -or $Options['AdoptionManifest'])) {
-            $executionPins = @(Get-TswSuccessorExecutionPins | Where-Object {
+            $executionPins = @(Get-TswSuccessorExecutionPins $policy | Where-Object {
                 $_ -is [string] -and $ordinal.Equals($_, $Options['TargetRevision'])
             })
             if ($executionPins.Count -ne 1 -or $Options['AdoptionManifest']) {

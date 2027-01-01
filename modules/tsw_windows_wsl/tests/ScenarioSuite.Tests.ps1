@@ -279,6 +279,12 @@ function Get-TswGuestInventory {
         $management = Join-Path $TestDrive ('tsw-management-' + ('e'*40))
         $policy = New-Item -ItemType Directory -Path "$management/modules/tsw_windows_wsl" -Force
         Copy-Item "$module/setup_plan.ps1","$module/diagnostics.ps1" $policy.FullName
+        $configDir = New-Item -ItemType Directory -Path "$management/modules/tsw_core/infra/config" -Force
+        $asset = Join-Path $configDir.FullName product-releases.json
+        Copy-Item "$module/../tsw_core/infra/config/product-releases.json" $asset
+        $codeDir = New-Item -ItemType Directory -Path "$management/modules/tsw_core/src" -Force
+        $grants = Join-Path $codeDir.FullName product-successors.json
+        Copy-Item "$module/../tsw_core/src/product-successors.json" $grants
         @'
 param($Distro,$LinuxUser,$Repository,$InstallationRepository,$SourceRevision,$TargetRevision,
       [switch]$Update,[switch]$ApproveRelayInspection,[switch]$ApplyUpdate,[switch]$RecoverUpdate)
@@ -311,10 +317,14 @@ function Register-ScheduledTask { throw 'Unexpected registration' }
             '-Plan',$plan,'-Approval',$hash,'-RunId',('f'*32),'-Scenario','recover_upgrade','-ApplyUpdate','-RecoverUpdate')
         & "$PSHOME/pwsh.exe" @arguments
         $LASTEXITCODE | Should -Be 3
-        @'
-function Get-TswSuccessorPreviewPins { 'd'*40 }
-function Get-TswSuccessorExecutionPins { 'd'*40 }
-'@ | Add-Content "$policy/setup_plan.ps1"
+        $entry = @{tag='beta-fixture'; revision=('d'*40); package_version='0.6.3'
+                   dependency_lock=('sha256:' + 'a'*64); readers=@(1,2); wsl2='execute'; windows='preview'}
+        $publication = @{schema_version=2; wsl_successors=@($entry)}
+        $publication | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $grants -Encoding utf8NoBOM
+        & "$PSHOME/pwsh.exe" @arguments
+        $LASTEXITCODE | Should -Be 3
+        $entry.windows = 'execute'
+        $publication | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $grants -Encoding utf8NoBOM
         @'
 function Test-TswRunningGuest { $true }
 function New-TswSetupAdapters {

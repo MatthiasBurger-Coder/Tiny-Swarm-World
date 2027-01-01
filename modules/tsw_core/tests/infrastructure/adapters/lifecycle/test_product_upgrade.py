@@ -11,13 +11,13 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from modules.tsw_core.tests.application.services.test_product_upgrade import product_plan
+from modules.tsw_core.tests.application.services.test_product_upgrade import SOURCE_REVISION, TARGET_REVISION, product_plan
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
 from tiny_swarm_world.infrastructure.adapters.lifecycle.product_installation import PreparedProductInstallation
 from tiny_swarm_world.infrastructure.adapters.lifecycle.product_migration import migrate_product_infra
 from tiny_swarm_world.infrastructure.adapters.lifecycle.product_runtime import ClassicProductRuntime, verify_service
-from tiny_swarm_world.infrastructure.adapters.lifecycle.product_source import OfficialProductSource, release_policy
-from tiny_swarm_world.domain.lifecycle.product_upgrade import SOURCE_REVISION, TARGET_REVISION
+from tiny_swarm_world.infrastructure.adapters.lifecycle.product_source import OfficialProductSource
+from tiny_swarm_world.infrastructure.adapters.lifecycle import release_policy as metadata
 
 
 def response(payload):
@@ -105,7 +105,81 @@ class OfficialReleaseTests(unittest.TestCase):
 
     def test_support_asset_matches_machine_policy(self):
         root = Path(__file__).resolve().parents[6]
-        self.assertEqual(json.loads((root / 'modules/tsw_core/infra/config/product-releases.json').read_text()), release_policy())
+        from tiny_swarm_world.domain.lifecycle.product_upgrade import SCHEMA_ONE_ONLY_REVISIONS
+
+        document = metadata.release_policy()
+        historical = document['historical']
+        self.assertEqual(SCHEMA_ONE_ONLY_REVISIONS, {historical['source_revision'], historical['target_revision']})
+        self.assertEqual(json.loads((root / 'modules/tsw_core/infra/config/product-releases.json').read_text()), document['historical'])
+        self.assertEqual(document['historical']['source_revision'], '346f4a43dbdc43380e7bc703ab185bc06746965b')
+        self.assertEqual(document['historical']['target_revision'], 'b3de7fa16e24c5702d61f855851c6c3255871489')
+
+    def test_invalid_policy_blocks_before_discovery_and_preserves_last_reviewed_file(self):
+        original = metadata._read_bytes()
+        historical = metadata.release_policy()['historical']
+        wrong = dict(historical, source_revision='a' * 40)
+        for raw in (b'{', b'\xef\xbb\xbf' + original, json.dumps(historical).encode(),
+                    b'{"schema_version":2,' + original[1:],
+                    json.dumps(dict(json.loads(original), historical=wrong)).encode(),
+                    json.dumps(dict(json.loads(original), schema_version=True)).encode()):
+            with self.subTest(length=len(raw)), patch.object(metadata, '_read_bytes', return_value=raw), \
+                    patch.object(self.source, '_get') as get:
+                with self.assertRaisesRegex(LifecycleStateError, 'policy unavailable'):
+                    self.source.resolve('0.5.0')
+                get.assert_not_called()
+        with TemporaryDirectory() as directory, patch.object(metadata, 'files', return_value=Path(directory)):
+            root = Path(directory)
+            (root / 'src').mkdir()
+            (root / 'src/product-successors.json').write_bytes(b' ' * 16385 + original)
+            with self.assertRaises(ValueError):
+                metadata._read_bytes()
+        with patch.object(metadata, '_read_bytes', side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(LifecycleStateError, 'policy unavailable'):
+                self.source.resolve('0.5.0')
+        self.assertEqual(metadata._read_bytes(), original)
+
+    def test_changed_historical_asset_blocks_before_network_access(self):
+        with patch.object(metadata, '_read_asset', return_value=b'{}'), patch.object(self.source, '_get') as get:
+            with self.assertRaisesRegex(LifecycleStateError, 'policy unavailable'):
+                self.source.resolve('0.5.0')
+            get.assert_not_called()
+
+    def test_offline_does_not_report_current_or_change_policy(self):
+        import requests
+
+        original = metadata._read_bytes()
+        with patch('requests.get', side_effect=requests.ConnectionError('PRIVATE_SENTINEL')):
+            with self.assertRaisesRegex(LifecycleStateError, 'release unavailable') as offline:
+                self.source.resolve('0.5.0')
+        with patch('requests.get', return_value=response({'invalid': 'PRIVATE_SENTINEL'})):
+            with self.assertRaisesRegex(LifecycleStateError, 'release metadata') as malformed:
+                self.source.resolve('0.5.0')
+        for error in (offline.exception, malformed.exception):
+            self.assertNotIn('PRIVATE_SENTINEL', str(error))
+            self.assertTrue(error.__suppress_context__)
+        self.assertEqual(metadata._read_bytes(), original)
+
+    def test_successor_grants_are_platform_specific(self):
+        document = json.loads(metadata._read_bytes())
+        row = dict(tag='beta-fixture', revision='d' * 40, dependency_lock='sha256:' + 'a' * 64,
+                   package_version='0.6.3', readers=[1, 2], wsl2='execute', windows='preview')
+        document['wsl_successors'] = [row]
+        with patch.object(metadata, '_read_bytes', return_value=json.dumps(document).encode()):
+            guest = metadata.reviewed_successors()
+            windows = metadata.reviewed_successors(windows=True)
+            self.assertEqual(guest.execution(row['tag']).product.revision, row['revision'])
+            self.assertEqual(windows.preview(row['tag']), guest.execution(row['tag']))
+            self.assertIsNone(windows.execution(row['tag']))
+        for change in (dict(wsl2='none'), dict(native_linux='invalid'), dict(package_version='0.6.2'),
+                       dict(package_version='0.06.3'), dict(package_version='0.6.3rc1'), dict(package_version='0.6'),
+                       dict(package_version='0.6.3.0'), dict(revision='a0b89db716e96b088a1d7405df738a92c02384aa'),
+                       dict(wsl2='preview', windows='execute'), dict(readers=[1]), dict(readers=[True, 2]),
+                       dict(tag='0.5.0'), dict(tag='latest'), dict(revision=SOURCE_REVISION), dict(dependency_lock='unverified'),
+                       dict(revision='D' * 40), dict(windows=True), dict(windows='exe\x00cute'), dict(unknown=1)):
+            document['wsl_successors'] = [dict(row, **change)]
+            with self.subTest(change=change), patch.object(metadata, '_read_bytes', return_value=json.dumps(document).encode()):
+                with self.assertRaises(LifecycleStateError):
+                    metadata.reviewed_successors()
 
 
 class ProductFilesystemTests(unittest.TestCase):
@@ -181,6 +255,12 @@ class ProductFilesystemTests(unittest.TestCase):
         with self.assertRaises(LifecycleStateError):
             migrate_product_infra(self.installation, self.plan)
         self.assertEqual(list(outside.iterdir()), [])
+
+    def test_dangling_activation_must_be_verified_before_retry(self):
+        self.assertFalse(self.installation.activation_present())
+        self.installation.state.mkdir(exist_ok=True, parents=True)
+        (self.installation.state / 'active').symlink_to(self.root / 'absent')
+        self.assertTrue(self.installation.activation_present())
 
     def test_unrelated_activation_is_preserved(self):
         migrate_product_infra(self.installation, self.plan)

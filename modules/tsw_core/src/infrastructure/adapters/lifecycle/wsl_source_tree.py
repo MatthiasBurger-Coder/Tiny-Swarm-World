@@ -7,13 +7,16 @@ import stat
 
 # git --no-replace-objects ls-tree -r -z --full-tree 1780746861b9e09ed3abf4717ee63229a1819a15
 LISTING_SHA256 = '6c83abd2c7a043c0d05a472e393349c51fe189e3870e49e69f79f5a5adc6d7e1'
-_ERROR = 'WSL source files differ from the reviewed checkout.'
+# git --no-replace-objects ls-tree -r -z --full-tree a0b89db716e96b088a1d7405df738a92c02384aa
+NATIVE_LISTING_SHA256 = '1c62a436e095596fb479c8bea4bb8a0122c44f986b09bcab5b783fe53968e56f'
+_ERROR = 'Source files differ from the reviewed checkout.'
 
 
-def verify_files(root: Path, listing: str) -> None:
+def verify_files(root: Path, listing: str, *, host: str = 'wsl2') -> None:
     # Authenticate the complete list before using any path. This revision
     # contains only regular blobs, all smaller than 300 KiB.
-    if sha256(listing.encode()).hexdigest() != LISTING_SHA256:
+    expected_listing = {'native-linux': NATIVE_LISTING_SHA256, 'wsl2': LISTING_SHA256}[host]
+    if sha256(listing.encode()).hexdigest() != expected_listing:
         raise ValueError(_ERROR)
     tracked = set()
     for row in listing.removesuffix('\0').split('\0'):

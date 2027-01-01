@@ -16,9 +16,9 @@ from types import SimpleNamespace
 
 from ruamel.yaml import YAML
 
-from modules.tsw_core.tests.application.services.test_product_upgrade import product_plan
+from modules.tsw_core.tests.application.services.test_product_upgrade import TARGET_REVISION, product_plan
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
-from tiny_swarm_world.domain.lifecycle.product_upgrade import ProductCheckpoint, TARGET_REVISION
+from tiny_swarm_world.domain.lifecycle.product_upgrade import ProductCheckpoint
 from tiny_swarm_world.domain.host_environment import HostEnvironmentKind
 from tiny_swarm_world.domain.project_filesystem import ProjectFilesystemKind
 from tiny_swarm_world.domain.preflight.resources import HostResources

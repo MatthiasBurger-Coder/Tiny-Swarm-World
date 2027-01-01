@@ -493,6 +493,59 @@ Describe 'WSL setup contracts' {
         }
     }
 
+    It 'rejects malformed or ambiguous grants before host inspection' {
+        $options.Update = $true
+        $original = Read-TswPolicyText 'infra/config/product-releases.json'
+        Mock Read-TswPolicyText { $original } -ParameterFilter { $RelativePath -eq 'infra/config/product-releases.json' }
+        Mock Read-TswPolicyText { $invalid } -ParameterFilter { $RelativePath -eq 'src/product-successors.json' }
+        foreach ($invalid in @(
+            '{"schema_version":2,"schema_version":2,"wsl_successors":[]}',
+            '{"schema_version":1,"wsl_successors":[]}',
+            '{"schema_version":2,"wsl_successors":[{}]}'
+        )) {
+            $result = Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake
+            $result.Code | Should -Be 3
+            $result.Message | Should -Match 'policy unavailable'
+        }
+        $calls.Count | Should -Be 0
+    }
+
+    It 'keeps native grants independent and rejects package downgrades for all platforms' {
+        $original = Read-TswPolicyText 'infra/config/product-releases.json'
+        $entry = @{tag='fixture'; revision=('e'*40); package_version='0.6.3'
+                   dependency_lock=('sha256:' + 'a'*64); readers=@(1,2)
+                   native_linux='execute'; wsl2='none'; windows='none'}
+        Mock Read-TswPolicyText { $original } -ParameterFilter { $RelativePath -eq 'infra/config/product-releases.json' }
+        Mock Read-TswPolicyText {
+            @{schema_version=2; wsl_successors=@($entry)} | ConvertTo-Json -Depth 5
+        } -ParameterFilter { $RelativePath -eq 'src/product-successors.json' }
+        $policy = Read-TswReleasePolicy
+        $policy.Preview.Count | Should -Be 0
+        $policy.Execute.Count | Should -Be 0
+        $entry.windows = 'preview'
+        { Read-TswReleasePolicy } | Should -Throw
+        $entry.wsl2 = 'preview'
+        $policy = Read-TswReleasePolicy
+        $policy.Tags[$entry.revision] | Should -Be 'fixture'
+        $policy.Execute.Count | Should -Be 0
+        foreach ($version in '0.6.2','0.06.3','0.6.3rc1','0.6','0.6.3.0') {
+            $entry.package_version = $version
+            { Read-TswReleasePolicy } | Should -Throw
+        }
+        $entry.package_version = '0.6.10'
+        (Read-TswReleasePolicy).Preview.Count | Should -Be 1
+        $calls.Count | Should -Be 0
+    }
+
+    It 'blocks unavailable policy before host inspection' {
+        Mock Read-TswReleasePolicy { throw 'unavailable' }
+        $options.Update = $true
+        $result = Invoke-TswSetupPlan (New-TswSetupPlan $options) $fake
+        $result.Code | Should -Be 3
+        $result.Message | Should -Match 'policy unavailable'
+        $calls.Count | Should -Be 0
+    }
+
     It 'rejects unknown, reversed and unapproved updates before host inspection' {
         $options.Update = $true
         $source = '346f4a43dbdc43380e7bc703ab185bc06746965b'

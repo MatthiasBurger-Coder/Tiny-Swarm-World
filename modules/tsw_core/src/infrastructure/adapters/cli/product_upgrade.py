@@ -3,7 +3,7 @@ from argparse import ArgumentParser, Namespace
 import json
 
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
-from tiny_swarm_world.domain.lifecycle.product_upgrade import PRODUCT_UPGRADE_TARGETS, executable_wsl_successor, wsl_successor
+from tiny_swarm_world.domain.lifecycle.product_upgrade import PRODUCT_UPGRADE_TARGETS
 from tiny_swarm_world.infrastructure import composition
 
 
@@ -13,11 +13,15 @@ def validate_product_args(parser: ArgumentParser, args: Namespace):
         if args.adoption_manifest is not None:
             parser.error('--adoption-manifest requires product upgrade')
         return
-    if wsl_successor(args.to) is not None:
+    try:
+        successors = composition.product_successors(args.to)
+    except LifecycleStateError as error:
+        parser.error(str(error))
+    if successors.preview(args.to) is not None:
         if args.adoption_manifest or args.preview == args.live:
-            parser.error('WSL successor requires exactly one of --preview or --live and no adoption.')
-        if (args.live or args.recover) and executable_wsl_successor(args.to) is None:
-            parser.error('Reviewed WSL successor permits initial preview only. Activation requires separate approval.')
+            parser.error('Product successor requires exactly one of --preview or --live and no adoption.')
+        if (args.live or args.recover) and successors.execution(args.to) is None:
+            parser.error('Reviewed successor permits initial preview only. Activation requires separate approval.')
     elif args.to not in PRODUCT_UPGRADE_TARGETS or args.preview == args.live:
         parser.error(f"product upgrade requires --to {' or '.join(PRODUCT_UPGRADE_TARGETS)} and exactly one of --preview or --live")
     if (args.preview and args.approve_live) or args.confirm or args.preflight or args.service_profile_explicit:
@@ -35,6 +39,11 @@ async def run_product_upgrade(args):
 
     service = None
     try:
+        successors = composition.product_successors(args.to)
+    except LifecycleStateError as error:
+        print(json.dumps({'status': 'blocked', 'diagnostics': [str(error)]}))
+        raise SystemExit(1) from None
+    try:
         consent = None if args.preview else _live_consent_from_args(args)
         if consent is not None and not consent.accepted:
             result = {'status': 'refused', 'diagnostics': list(consent.missing_reasons)}
@@ -42,13 +51,13 @@ async def run_product_upgrade(args):
             service = composition.build_product_upgrade(adoption_file=args.adoption_manifest)
             result = await _run_request(args, service, consent)
     except (ValueError, OSError) as error:
-        if executable_wsl_successor(args.to) is not None:
+        if successors.execution(args.to) is not None:
             result = {'status': 'failed' if isinstance(error, OSError) else 'blocked',
-                      'diagnostics': ['WSL upgrade unavailable. Preserve both checkouts and inspect the pinned checkpoint.']}
-        elif wsl_successor(args.to) is not None:
+                      'diagnostics': ['Product upgrade unavailable. Preserve both checkouts and inspect the pinned checkpoint.']}
+        elif successors.preview(args.to) is not None:
             result = {'status': 'failed' if isinstance(error, OSError) else 'blocked',
                       'activation_allowed': False,
-                      'diagnostics': ['WSL preview unavailable. Preserve the original installation and journal. '
+                      'diagnostics': ['Product preview unavailable. Preserve the original installation and journal. '
                                       'Check source, published target, profile, storage and host requirements.']}
         elif isinstance(error, LifecycleStateError):
             result = _failure_result(service, error, args.to)

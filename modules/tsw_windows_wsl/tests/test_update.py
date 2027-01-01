@@ -12,9 +12,18 @@ from unittest.mock import Mock, call, patch
 from modules.tsw_windows_wsl import update
 
 
+SOURCE_REVISION = '346f4a43dbdc43380e7bc703ab185bc06746965b'
+TARGET_REVISION = 'b3de7fa16e24c5702d61f855851c6c3255871489'
+
+
+def successor_policy(targets, executable=()):
+    return update.policy.Successors(source_revision=SOURCE_REVISION, target_revision=TARGET_REVISION,
+                                    targets=targets, executable=executable)
+
+
 class UpdateTests(unittest.TestCase):
     def setUp(self):
-        self.args = ["/home/operator/installed", update.SOURCE_REVISION, update.TARGET_REVISION, "--inspect-relay"]
+        self.args = ["/home/operator/installed", SOURCE_REVISION, TARGET_REVISION, "--inspect-relay"]
         self.command = ["product", "upgrade", "--to", "0.5.0"]
         self.enterContext(patch.dict(os.environ, WSL_DISTRO_NAME="Guest", TSW_INFRA_ROOT="/wrong"))
         self.output = self.enterContext(redirect_stderr(StringIO()))
@@ -38,11 +47,11 @@ class UpdateTests(unittest.TestCase):
 
     def test_preview_anchors_existing_checkout_and_preserves_consent(self):
         update.main(self.args)
-        self.checkout.assert_called_once_with(Path(self.args[0]), update.SOURCE_REVISION, upgrade_source=True)
+        self.checkout.assert_called_once_with(Path(self.args[0]), SOURCE_REVISION, upgrade_source=True)
         self.assertEqual(os.environ["TSW_REPOSITORY_ROOT"], self.args[0])
         self.assertNotIn("TSW_INFRA_ROOT", os.environ)
         self.cli.assert_called_once_with([*self.command, "--preview", "--json"])
-        for value in (update.SOURCE_REVISION, update.TARGET_REVISION, "Windows", "Linux", "journal"):
+        for value in (SOURCE_REVISION, TARGET_REVISION, "Windows", "Linux", "journal"):
             self.assertIn(value, self.output.getvalue())
 
     def successor_fixture(self):
@@ -55,7 +64,7 @@ class UpdateTests(unittest.TestCase):
         source = update.WSL_BETA_SOURCE.product
         target = source.model_copy(update={"release": "beta-fixture", "revision": "d" * 40})
         pin = update.WSL_BETA_SOURCE.model_copy(update={"product": target})
-        self.enterContext(patch.object(update.policy, "WSL_SUCCESSORS", (pin,)))
+        self.enterContext(patch.object(update.policy, "reviewed_successors", return_value=successor_policy((pin,))))
         self.record.return_value.load.return_value.manifest = Mock(
             host="wsl2", schema_version=2, product=source, installation_profile=Mock())
         return [self.args[0], source.revision, target.revision, "--inspect-relay",
@@ -86,7 +95,7 @@ class UpdateTests(unittest.TestCase):
                 update.main([*args[:2], revision, *args[3:]])
         for field, value in (("revision", "b" * 40), ("release", "beta-other")):
             other = pin.model_copy(update={"product": pin.product.model_copy(update={field: value})})
-            with patch.object(update.policy, "WSL_SUCCESSORS", (pin, other)), self.assertRaises(SystemExit):
+            with patch.object(update.policy, "reviewed_successors", return_value=successor_policy((pin, other))), self.assertRaises(SystemExit):
                 update.main(args)
         self.checkout.assert_not_called()
         self.relay.assert_not_called()
@@ -94,7 +103,7 @@ class UpdateTests(unittest.TestCase):
 
     def executable_fixture(self):
         args, pin = self.successor_fixture()
-        self.enterContext(patch.object(update.policy, "WSL_EXECUTABLE_REVISIONS", (pin.product.revision,)))
+        self.enterContext(patch.object(update.policy, "reviewed_successors", return_value=successor_policy((pin,), executable=(pin.product.revision,))))
         return args, pin
 
     def test_executable_successor_previews_before_apply_recovery_and_repeat_without_auto_consent(self):
@@ -229,7 +238,7 @@ class UpdateTests(unittest.TestCase):
     def test_mismatch_reports_only_known_checkout_labels_before_reading_state(self):
         for observed, label in (
             ("1780746861b9e09ed3abf4717ee63229a1819a15", "package 0.6.3"),
-            (update.TARGET_REVISION, "release 0.5.0 (target checkout)"),
+            (TARGET_REVISION, "release 0.5.0 (target checkout)"),
             ("a" * 40, "unknown revision"),
             ("private\ninput", "unknown revision"),
         ):
@@ -240,8 +249,8 @@ class UpdateTests(unittest.TestCase):
                 message = str(stopped.exception.code)
                 self.assertIn(f"Observed checkout HEAD: {label}", message)
                 self.assertIn("Manifest not checked", message)
-                self.assertIn(update.SOURCE_REVISION, message)
-                self.assertIn(update.TARGET_REVISION, message)
+                self.assertIn(SOURCE_REVISION, message)
+                self.assertIn(TARGET_REVISION, message)
                 if label == "unknown revision":
                     self.assertNotIn(observed, message)
         self.record.assert_not_called()
@@ -334,7 +343,7 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(stopped.exception.code, 130)
         update.main([*self.args, "--apply", "--resume"])
         self.record.return_value.load.return_value.manifest = Mock(
-            host="wsl2", product=Mock(release="0.5.0", revision=update.TARGET_REVISION))
+            host="wsl2", product=Mock(release="0.5.0", revision=TARGET_REVISION))
         update.main([*self.args, "--apply"])
         self.assertIn("Current manifest: 0.5.0", self.output.getvalue())
         self.assertEqual(self.relay.call_args_list, [call("Guest")] * 9)

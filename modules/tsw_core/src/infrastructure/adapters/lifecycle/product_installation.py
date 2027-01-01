@@ -24,6 +24,12 @@ class PreparedProductInstallation:
         except (ProcessRunnerError, OSError, ValueError):
             raise LifecycleStateError('Product operation failed; preserve checkpoint and staged files, then inspect --recover --preview.') from None
 
+    def successors(self):
+        from tiny_swarm_world.infrastructure.adapters.lifecycle.release_policy import installation_successors
+
+        manifest = self.manifests.load().manifest
+        return installation_successors(manifest.host if manifest is not None else 'wsl2')
+
     def preview_wsl_successor(self, target):
         from tiny_swarm_world.infrastructure.adapters.lifecycle.product_admission import preview_wsl_successor
 
@@ -81,6 +87,13 @@ class PreparedProductInstallation:
         from tiny_swarm_world.infrastructure.adapters.lifecycle.product_environment import verify_product
 
         verify_product(self, plan)
+
+    def activation_present(self):
+        try:
+            (self.state / 'active').lstat()
+        except FileNotFoundError:
+            return False
+        return True
 
     def activate(self, plan):
         from tiny_swarm_world.infrastructure.adapters.lifecycle.product_environment import activate

@@ -61,12 +61,14 @@ def _verify(path, stream, expected):
 
 
 @contextmanager
-def preview_origin(installation):
+def preview_origin(installation, *, allow_bundle=True):
     origin = _origin(installation)
     if origin == OFFICIAL_REPOSITORY:
         yield 'official'
         require_official_origin(installation)
         return
+    if not allow_bundle:
+        raise LifecycleStateError('Native successor preview requires the official source repository.')
     path = Path(origin)
     try:
         if not _BUNDLE_PATH.fullmatch(origin) or str(path) != origin or path.resolve(strict=True) != path:
