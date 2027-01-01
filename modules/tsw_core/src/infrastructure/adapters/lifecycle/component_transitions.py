@@ -22,7 +22,7 @@ def _identity(repository: str, digest: str) -> VersionIdentity:
 
 
 def with_stack_transition(service: ServiceDefinition) -> ServiceDefinition:
-    """Expose pinned candidates until the current runner is live-qualified."""
+    """Limit the two immutable bundles to the verified Classic configuration."""
     if service.service_id == "traefik":
         target_id = "traefik-3-7-5"
         sources = {"traefik": _identity("traefik", _TRAEFIK_SOURCE)}
@@ -35,13 +35,13 @@ def with_stack_transition(service: ServiceDefinition) -> ServiceDefinition:
     else:
         return service
     target = ComponentUpdateTarget(
-        target_id=target_id, versions=targets, qualification="candidate-transition",
-        metadata_source="w09-pinned-release-policy", presets=service.presets,
+        target_id=target_id, versions=targets, qualification="qualified-transition",
+        metadata_source="w09-native-swarm-published", hosts=("native-linux",), presets=("service-access",),
     )
     transition = ComponentUpdateTransition(
         target_id=target_id, source_versions=sources, migrations=(), backup_required=False,
         availability_impact="Selected stateless service restarts; routing/UI requests may be unavailable during bounded convergence.",
-        recovery_limit="Original pinned images only; retain mounted configuration and protected host baseline. Image rollback is not data restore. Historical bounded W09 live results cover these pinned transitions; this publication includes no new live verification. Overall W09 acceptance remains open.",
+        recovery_limit="Original pinned images only; retain mounted configuration and protected host baseline. Image rollback is not data restore. Limited to the native service-access Swarm pair with published Swagger.",
     )
     return ServiceDefinition.model_validate({
         **service.model_dump(), "migration_policy": "explicit-transitions",

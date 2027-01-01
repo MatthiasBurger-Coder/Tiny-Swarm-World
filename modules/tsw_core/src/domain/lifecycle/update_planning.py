@@ -88,6 +88,19 @@ def _resolve_target(service: ServiceDefinition, components: tuple[ComponentState
     return candidates[0] if len(candidates) == 1 else None
 
 
+def compatible_target(target: ComponentUpdateTarget, manifest: InstallationManifest) -> bool:
+    """Apply the same reviewed installation scope in discovery and execution."""
+    if manifest.host not in target.hosts or manifest.service_preset not in target.presets:
+        return False
+    if target.metadata_source != "w09-native-swarm-published":
+        return True
+    owners = manifest.effective_stack_ownership()
+    return (manifest.schema_version == 2 and manifest.installation_profile is not None
+            and manifest.effective_exposure().get("swagger") == "published"
+            and set(manifest.resolved_services) == {"incus", "portainer", "swagger", "traefik"}
+            and all(name in owners and owners[name].owner == "swarm" for name in ("swagger", "traefik")))
+
+
 def _admission(service: ServiceDefinition, components: tuple[ComponentState, ...],
                target: ComponentUpdateTarget | None, manifest: InstallationManifest):
     if service.lifecycle_owner == "host-operator":
@@ -96,8 +109,8 @@ def _admission(service: ServiceDefinition, components: tuple[ComponentState, ...
         return "dedicated_upgrade", "Portainer requires the dedicated qualified upgrade/backup/recovery adapter (W07).", None
     if target is None:
         return "unsupported", "Unknown or ambiguous catalog target; select one explicit supported target with --to.", None
-    if manifest.host not in target.hosts or manifest.service_preset not in target.presets:
-        return "unsupported", "Target is incompatible with the installation host or service preset.", None
+    if not compatible_target(target, manifest):
+        return "unsupported", "Target is incompatible with the host, preset, service selection, ownership or exposure.", None
     if target.qualification != "qualified-transition":
         return "unsupported", "Catalog target is a candidate and remains unavailable until exact-source qualification is complete.", None
     immutable = all(item.image_digest and item.image_repository for item in target.versions.values())

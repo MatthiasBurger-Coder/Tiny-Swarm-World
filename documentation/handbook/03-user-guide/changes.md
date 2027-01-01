@@ -59,7 +59,7 @@ The first two previews concern a new installation. Only the last one extends an 
 |---|---|---|
 | Upgrade TSW on native Linux | Prepared Git transitions include the historical 0.4.0 → 0.5.0 pair and the official 0.5.0 source to reviewed RC-6 targets. A 0.6.2 installation cannot simply use that source rule to reach 0.6.3. | [Management checkout and recovery](user_guide/product-upgrades.md) |
 | Upgrade TSW under WSL2 | The Windows wrapper accepts the pinned historical 0.4.0 → 0.5.0 pair. The successor list is empty. A matching package version alone is insufficient. | [WSL handoff](../04-operations/manuals/wsl2-service-access.md#product-upgrade-on-wsl2) |
-| Update a catalog service | Traefik 3.7.4 → 3.7.5 and Swagger UI 5.32.6 → 5.32.7 are candidates awaiting current-runner qualification. A blocked preview is a valid result. | [Component policy](user_guide/component-updates.md) |
+| Update a catalog service | Traefik 3.7.4 → 3.7.5 and Swagger UI 5.32.6 → 5.32.7 require the native service-access Swarm pair with a bound profile and published Swagger. | [Component policy](user_guide/component-updates.md) |
 | Replace one stack image | An explicit source/target pair can be verified and applied under the platform contract. Preserve desired configuration and a separate data backup. | [Image transition](user_guide/usage.adoc#image-transition) |
 
 For a component preview use `tiny-swarm-world services update --services swagger,traefik --preview --json`. A Jenkins update cannot be inferred from that example. Check [Jenkins home migration](user_guide/jenkins-home-migration.md) before changing its image.
