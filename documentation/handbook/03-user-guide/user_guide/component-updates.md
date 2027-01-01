@@ -24,12 +24,22 @@ service; batches resolve their catalog targets individually. Unknown IDs,
 duplicates, wildcards, empty entries and conflicting options fail. An uninstalled
 service must first be added explicitly through the selective setup workflow.
 
-The catalog records two proposed stateless source-to-target policies as
-non-executable candidates pending current-source live qualification:
-Traefik 3.7.4 → 3.7.5 (`traefik-3-7-5`) and Swagger UI 5.32.6 → 5.32.7
-(`swagger-ui-5-32-7`). They pin Linux/amd64 child manifests for Classic on native
-Linux/WSL2. Historical bounded live results for these transitions used an earlier
-runner source; they do not qualify the current runner source. See the
+Two stateless upgrades are available on native Linux/amd64 for a specific
+Classic installation. The schema 2 manifest must bind the installation profile
+and record the `service-access` preset with exactly Incus, Portainer, Swagger
+and Traefik. Swarm must own both application stacks and Swagger must be
+published. WSL2, internal exposure and Portainer-managed stacks remain excluded.
+
+- Traefik 3.7.4 to 3.7.5 (`traefik-3-7-5`)
+- Swagger UI 5.32.6 to 5.32.7 (`swagger-ui-5-32-7`)
+
+Use `tsw update swagger --preview` or `tsw update --all --preview` to check
+eligibility. Review the pinned images and downtime before replacing
+`--preview` with `--live`. After interruption, inspect the recorded plan with
+`tsw update --all --recover --preview` for a batch, or use the original service
+name in place of `--all` for a single update. Recovery restores images only.
+
+See the historical
 [W09 qualification](../../07-evidence-release/evidence/lcm-w09-qualification.md) and
 [source-hash applicability](../../07-evidence-release/evidence/lcm-w09-transition-proposal.md).
 Broader W09 acceptance remains open. Swagger's editor/API/NGINX members retain exact immutable identities. All members must match
@@ -100,11 +110,9 @@ See the [lifecycle contract](../../01-product/contracts/lifecycle.md),
 
 The component executor supports explicit live apply and recovery through the
 existing Classic image-update adapters. Jenkins/Nexus examples below still fail
-admission. The pinned Swagger and Traefik transitions above also remain candidates
-until current-source live qualification is complete; no generic component target
-is currently admitted. Discovery lists them as catalog references, while
-`available_supported_targets` remains empty and update previews return blocked
-(exit 1), including explicit target IDs and selected batches. Recovery of an
+admission. Discovery filters `available_supported_targets` by installation
+scope. Preview also requires exact source or target identities and checks drift.
+Recovery of an
 existing interrupted update retains its checked original-image path; revoking
 forward admission does not remove that recovery. Synthetic qualified test
 policies exercise the executor and are not live qualification.

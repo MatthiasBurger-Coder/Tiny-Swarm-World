@@ -219,12 +219,10 @@ for schema ownership, drift diagnostics and current support limits.
 Discover admitted targets with `tiny-swarm-world services updates --json` and
 plan an explicit batch with
 `tiny-swarm-world services update --services swagger,traefik --preview`.
-The catalog records two fixed stateless image-transition candidates, which
-remain non-executable pending current-source live qualification:
-Traefik 3.7.4→3.7.5 and Swagger UI 5.32.6→5.32.7. Historical bounded live
-results used an earlier transition-runner source and do not qualify the current
-runner. See [LCM-W09 evidence](documentation/handbook/07-evidence-release/evidence/lcm-w09-qualification.md)
-and its [source-hash applicability](documentation/handbook/07-evidence-release/evidence/lcm-w09-transition-proposal.md).
+Classic on native Linux supports the pinned Swagger UI 5.32.6 to 5.32.7
+and Traefik 3.7.4 to 3.7.5 transitions for the scoped Swarm installation
+described in the [component guide](documentation/handbook/03-user-guide/user_guide/component-updates.md).
+Preview with `tsw update swagger --preview` or `tsw update --all --preview`.
 This does not close the broader W09 acceptance. Other generic services have no admitted
 upgrade targets and unsupported previews return exit 1. See
 [component planning](documentation/handbook/03-user-guide/user_guide/component-updates.md) for the

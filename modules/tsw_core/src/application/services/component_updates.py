@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from tiny_swarm_world.application.ports.lifecycle import CatalogRepository, LifecycleStateError, ManifestRepository
 from tiny_swarm_world.domain.lifecycle.models import ComponentCatalog, ComponentUpdateTarget, InstallationManifest, ServiceDefinition
 from tiny_swarm_world.domain.lifecycle.update_planning import (
-    ComponentUpdatePlan, ServiceUpdatePlan, UninstalledServiceError, plan_component_updates, selected_services,
+    ComponentUpdatePlan, ServiceUpdatePlan, UninstalledServiceError, compatible_target, plan_component_updates, selected_services,
 )
 
 
@@ -60,7 +60,7 @@ class ComponentUpdateService:
                             key=lambda item: item.component_id)
         supported = {item.target_id for item in service.update_transitions}
         def compatible(target: ComponentUpdateTarget) -> bool:
-            return manifest.host in target.hosts and manifest.service_preset in target.presets
+            return compatible_target(target, manifest)
         return {
             "service_id": service.service_id, "lifecycle_owner": service.lifecycle_owner,
             "migration_policy": service.migration_policy, "backup_policy": service.backup_policy,

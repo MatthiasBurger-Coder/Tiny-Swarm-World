@@ -1,4 +1,4 @@
-"""Shipped candidate admission and test-only qualified execution; runtime is mocked."""
+"""Shipped native admission and test-only qualified execution; runtime is mocked."""
 from modules.tsw_core.tests.infrastructure.adapters.lifecycle.test_installation_operation_lock import FakeInstallationLock
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,6 +14,9 @@ from tiny_swarm_world.application.services.deployment.workflows import Deploymen
 from tiny_swarm_world.application.services.platform.workflow.update import ClassicUpdateWorkflow
 from tiny_swarm_world.domain.artifacts import DEFAULT_CONTAINER_IMAGE_CONTRACTS
 from tiny_swarm_world.domain.deployment import ComposeServiceDefinition
+from tiny_swarm_world.domain.lifecycle.models import (
+    InstallationProfileBinding, PortainerOwnership, installation_profile_name, migrate_manifest_v1,
+)
 from tiny_swarm_world.domain.lifecycle.selection import plan_selection
 from tiny_swarm_world.domain.lifecycle.update_planning import plan_component_updates
 from tiny_swarm_world.domain.preflight import LiveConsent
@@ -39,7 +42,11 @@ def native_installation(*, promote_candidates=False):
     # a separately reviewed private candidate changes the shipped expectations.
     catalog = catalog.model_copy(update={"services": tuple(
             service.model_copy(update={"update_targets": tuple(
-                target.model_copy(update={"qualification": "qualified-transition" if promote_candidates else "candidate-transition"})
+                target.model_copy(update={
+                    "qualification": "qualified-transition" if promote_candidates else "candidate-transition",
+                    "hosts": ("native-linux", "wsl2"), "presets": ("default", "service-access"),
+                    "metadata_source": "test-policy",
+                })
                 if target.target_id in {"traefik-3-7-5", "swagger-ui-5-32-7"} else target
                 for target in service.update_targets
             )}) for service in catalog.services
@@ -66,7 +73,45 @@ class NativeTransitionPlanningTests(unittest.TestCase):
         catalog = NativeComponentCatalog(ROOT).load()
         targets = {target.target_id: target.qualification for service in catalog.services
                    for target in service.update_targets if target.target_id in {'traefik-3-7-5', 'swagger-ui-5-32-7'}}
-        self.assertEqual(targets, {'traefik-3-7-5': 'candidate-transition', 'swagger-ui-5-32-7': 'candidate-transition'})
+        self.assertEqual(targets, {'traefik-3-7-5': 'qualified-transition', 'swagger-ui-5-32-7': 'qualified-transition'})
+
+    def test_shipping_scope_applies_to_discovery_planning_and_repeat(self):
+        catalog = NativeComponentCatalog(ROOT).load()
+        _, legacy = native_installation()
+        unbound = migrate_manifest_v1(legacy)
+        binding = InstallationProfileBinding(profile_name=installation_profile_name(legacy.installation_id), routes=())
+        source = unbound.model_copy(update={"installation_profile": binding})
+        managed = PortainerOwnership(owner="portainer", endpoint_id=1, stack_id=2, resource_control_id=3,
+                                     ownership_fingerprint="sha256:" + "c" * 64, definition_fingerprint="sha256:" + "d" * 64)
+        names = ("swagger", "traefik")
+        pins = {k: v for service in catalog.services if service.service_id in names
+                for target in service.update_targets if target.qualification == "qualified-transition"
+                for k, v in target.versions.items()}
+        updated = tuple(item.model_copy(update={"desired": pins[item.component_id], "observed": pins[item.component_id]})
+                        if item.component_id in pins else item for item in source.components)
+        for manifest, status in ((source, "preview"), (source.model_copy(update={"components": updated}), "no_op")):
+            self.assertEqual(plan_component_updates(catalog, manifest, names).status, status)
+            owners = manifest.effective_stack_ownership()
+            denied = (
+                legacy.model_copy(update={"components": manifest.components}),
+                manifest.model_copy(update={"installation_profile": None}),
+                manifest.model_copy(update={"host": "wsl2"}),
+                manifest.model_copy(update={"service_preset": "default"}),
+                manifest.model_copy(update={"service_exposure": {"swagger": "internal"}}),
+                *(manifest.model_copy(update={"stack_ownership": {**owners, name: managed}}) for name in names),
+            )
+            extra = manifest.model_copy(update={"resolved_services": (*manifest.resolved_services, "jenkins")})
+            for service in catalog.services:
+                if service.service_id in names:
+                    self.assertFalse(ComponentUpdateService._discovery_item(service, extra)["available_supported_targets"])
+            for other in denied:
+                for service in catalog.services:
+                    if service.service_id in names:
+                        item = ComponentUpdateService._discovery_item(service, other)
+                        self.assertFalse(item["available_supported_targets"])
+                        plan = plan_component_updates(catalog, other, (service.service_id,))
+                        self.assertEqual(plan.status, "blocked")
+
     def test_unqualified_catalog_candidates_cannot_be_planned(self):
         catalog, manifest = native_installation()
         for host in ("native-linux", "wsl2"):
