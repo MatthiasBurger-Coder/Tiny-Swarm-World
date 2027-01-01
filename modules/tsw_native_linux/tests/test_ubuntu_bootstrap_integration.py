@@ -54,6 +54,8 @@ class UbuntuJoinedBootstrapTests(unittest.TestCase):
             def package_run(command, **kwargs):
                 package_commands.append(command)
                 if command[0] == "dpkg-query":
+                    if command[-1] == "incus-client":
+                        return subprocess.CompletedProcess(command, 0, "7.8\n" * 3, "")
                     return subprocess.CompletedProcess(command, 0 if command[-1] in installed else 1,
                                                        "install ok installed" if command[-1] in installed else "", "")
                 if command[0] == "apt-cache":
@@ -100,6 +102,8 @@ class UbuntuJoinedBootstrapTests(unittest.TestCase):
                         "PIP_QUIET": "1",
                     }),
                     patch("tiny_swarm_world.prepare_linux.build_native_preparation_service", return_value=service),
+                    patch("tiny_swarm_world.infrastructure.adapters.incus_packages.provision",
+                          side_effect=lambda verify: (verify(), installed.add("incus"))),
                     patch("tiny_swarm_world.infrastructure.adapters.host.native_preparation._os_release", return_value={"VERSION_ID": "24.04"}),
                     patch("tiny_swarm_world.infrastructure.composition_installation.detect_host_runtime", return_value=HostRuntime("native_linux", "fixture")),
                     patch("tiny_swarm_world.infrastructure.composition_installation._python_imports_available", side_effect=lambda *args: runtime_ready),
@@ -217,7 +221,7 @@ class UbuntuJoinedBootstrapTests(unittest.TestCase):
                                             candidate_consent=lambda _: not decline,
                                             target_snapshot=Mock(side_effect=("target-a", "target-b" if target_drift else "target-a")))
             with self.assertRaises(RuntimeError):
-                manager.install(("incus",))
+                manager.install(("jq",))
             self.assertTrue(any("update" in command for command in commands))
             self.assertFalse(any("install" in command for command in commands))
 

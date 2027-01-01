@@ -107,6 +107,8 @@ class FakeHost:
 
     async def checked(self, args, timeout=5):
         self.calls.append(tuple(args))
+        if args[-1] == "version":
+            return "Client Version: 7.8\nServer version: 7.8\n"
         if "start" in args:
             self.daemon = True
         elif "usermod" in " ".join(args):
@@ -203,6 +205,12 @@ class IncusAcceptanceTests(unittest.IsolatedAsyncioTestCase):
             result = await self.service.apply(await self.service.plan(), approved=True)
         self.assertEqual(result.status, "READY")
         self.assertEqual(sum("POST" in call for call in self.host.calls), 4)
+
+    async def test_mismatched_daemon_blocks_resource_preparation(self):
+        with patch(f"{RUNTIME}.checked_command", return_value="Client version: 7.8\nServer version: 7.7"):
+            plan = await self.service.plan()
+        self.assertIn("7.8 required", " ".join(plan.blockers))
+        self.assertFalse(plan.actions)
 
     async def test_version_reassignment_changes_plan_and_stops_verification(self):
         env = self.host.server["environment"]
@@ -350,6 +358,18 @@ class IncusAcceptanceTests(unittest.IsolatedAsyncioTestCase):
                              ["tsw-pool", "tsw-control", "tsw-swarm", "tsw-swarm-manager"])
             self.assertEqual((await self.service.apply(plan, approved=True)).status, "READY")
         self.assertEqual(self.host.inventory["profiles"][0]["name"], "default")
+
+    async def test_guest_login_pause_replaces_only_the_native_restart_instruction(self):
+        self.host.active_group = self.host.persisted_group = False
+        with (patch("tiny_swarm_world.prepare_incus.build_incus_preparation_service", return_value=self.service),
+              patch("builtins.input", return_value="yes") as prompt):
+            for read_only, launcher in ((False, "1"), (True, "1"), (True, "0")):
+                output = io.StringIO()
+                with patch.dict(os.environ, TSW_WSL_PREPARATION=launcher), redirect_stdout(output):
+                    self.assertEqual(await prepare(read_only=read_only, service_profile="default"), 3)
+                self.assertIn("RESTART_REQUIRED", output.getvalue())
+                self.assertEqual("prepare_linux.sh" in output.getvalue(), launcher == "0")
+            prompt.assert_called_once()
 
     async def test_cli_daemon_stage_followed_by_separate_resource_consent(self):
         self.host.daemon = False

@@ -150,6 +150,9 @@ function Invoke-TswGuidedHandoff($Adapters, $Approval) {
                 if ($result['BlockedStage']) {
                     return @{ Code = 1; Message = "Blocked at $($result.BlockedStage). Check TSW-Ubuntu ownership and the approved checkout before retrying .\setup_wsl.ps1." }
                 }
+                if ($result.Code -eq 3 -and $mode -in 'PreviewLinux','PrepareLinux') {
+                    return @{ Code = 3; Message = 'Preparation paused. Start a fresh WSL session by running .\setup_wsl.ps1 again in PowerShell from the same checkout.' }
+                }
                 $detail = if ($result.Code -eq 130) { 'Interrupted.' } else { "Blocked during $mode (exit $($result.Code))." }
                 return @{ Code = $result.Code; Message = "$detail Review the reported prerequisite and rerun .\setup_wsl.ps1 with the same checkout." }
             }

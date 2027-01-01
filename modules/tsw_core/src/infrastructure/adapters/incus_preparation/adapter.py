@@ -62,7 +62,9 @@ class LocalIncusPreparation:
                 raise IncusPreparationFailure("Active incus-admin session cannot access Incus; inspect daemon/socket permissions, then ./modules/tsw_native_linux/boostrap/prepare_linux.sh --dry-run.")
             actions = (IncusAction("access:add-group", "access", user, privilege="sudo", restart="login"),)
             return self._snapshot(base, actions)
-        await runtime.checked_command((*runtime.LOCAL_INCUS, "version"))
+        versions = await runtime.checked_command((*runtime.LOCAL_INCUS, "version"))
+        if versions.lower().splitlines() != ["client version: 7.8", "server version: 7.8"]:
+            raise IncusPreparationFailure("Incus client and server 7.8 required. Preserve existing resources.")
         server = await server_inventory()
         if server["environment"].get("server_clustered") is not False:
             raise IncusPreparationFailure("Clustered or unknown Incus server is outside local bootstrap; preserve it and review the provider target.")

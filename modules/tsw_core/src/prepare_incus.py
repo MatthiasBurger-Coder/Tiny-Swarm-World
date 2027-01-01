@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 from collections.abc import Sequence
 from tiny_swarm_world.application.ports.incus_preparation import IncusPreparationFailure
 from tiny_swarm_world.infrastructure.composition_native_preparation import (
@@ -11,6 +12,12 @@ from tiny_swarm_world.infrastructure.composition_native_preparation import (
     report_pending,
     request_incus_consent,
 )
+
+
+def _report_restart(message: str) -> None:
+    if os.environ.get("TSW_WSL_PREPARATION") == "1":
+        message = "Incus access requires a fresh Linux login. Return to the Windows launcher."
+    print(f"RESTART_REQUIRED: {message}")
 
 
 async def prepare(*, read_only: bool, service_profile: str) -> int:
@@ -24,7 +31,10 @@ async def prepare(*, read_only: bool, service_profile: str) -> int:
             return stop_code
         approved = await request_consent()
         result = await service.apply(plan, approved=approved)
-        print(f"{result.status}: {result.message}")
+        if result.status == "RESTART_REQUIRED":
+            _report_restart(result.message)
+        else:
+            print(f"{result.status}: {result.message}")
         if result.evidence_path:
             print(f"Incus evidence: {result.evidence_path}")
         earlier_changes = earlier_changes or bool(result.completed)
@@ -44,7 +54,7 @@ def report_plan(plan, *, earlier_changes: bool, read_only: bool) -> int | None:
         print("Next: ./modules/tsw_native_linux/boostrap/prepare_linux.sh --dry-run after resolving the reported blocker.")
         return 4 if earlier_changes else 2
     if plan.restart_required:
-        print("RESTART_REQUIRED: Log out and log in to activate incus-admin access; then ./modules/tsw_native_linux/boostrap/prepare_linux.sh. No install handoff.")
+        _report_restart("Log out and log in to activate incus-admin access; then ./modules/tsw_native_linux/boostrap/prepare_linux.sh. No install handoff.")
         return 3
     if plan.verified:
         report_ready()

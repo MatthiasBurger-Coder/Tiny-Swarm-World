@@ -167,10 +167,10 @@ class StageTests(unittest.TestCase):
             self.assertEqual(self.commands(), [
                 ("/usr/bin/sudo", "-v"), (stages.PREPARE, *flags, "--service-profile", "service-access"),
             ])
-            expected = {"check": False}
+            env = {**os.environ, "TSW_WSL_PREPARATION": "1"}
             if mode == "PreviewLinux":
-                expected["env"] = {**os.environ, "TSW_GUIDED_PREPARATION_PREVIEW": "1"}
-            self.assertEqual(self.execute.call_args.kwargs, expected)
+                env["TSW_GUIDED_PREPARATION_PREVIEW"] = "1"
+            self.assertEqual(self.execute.call_args.kwargs, {"check": False, "env": env})
         self.answer.assert_not_called()
         self.worker.assert_not_called()
 
@@ -204,12 +204,23 @@ class StageTests(unittest.TestCase):
 
     def test_guided_commit_survives_interrupted_wrapper_without_redeployment(self):
         self.state.side_effect = [("absent", None), ("absent", None), ("committed", None), ("committed", None)]
-        with patch("modules.tsw_windows_wsl.setup_credentials.prepare_guided_credentials") as credentials:
+        with (patch("modules.tsw_windows_wsl.guest_assets.ensure") as assets,
+              patch("modules.tsw_windows_wsl.setup_credentials.prepare_guided_credentials") as credentials):
             stages.main("GuidedInstall", self.pin)
             stages.main("GuidedInstall", self.pin)
+        assets.assert_called_once()
         credentials.assert_called_once()
         self.assertEqual(self.commands().count((*stages.ENTRY, "--live", "--approve-live")), 1)
         self.answer.assert_called_once()
+
+    def test_guest_asset_drift_stops_before_credentials(self):
+        self.state.side_effect = [("absent", None), ("committed", None)]
+        with (patch("modules.tsw_windows_wsl.guest_assets.ensure", side_effect=lambda check: check()),
+              patch("modules.tsw_windows_wsl.setup_credentials.prepare_guided_credentials") as credentials,
+              self.assertRaisesRegex(SystemExit, "Installation changed")):
+            stages.main("GuidedInstall", self.pin)
+        credentials.assert_not_called()
+        self.execute.assert_not_called()
 
     def test_guided_recovery_needs_separate_consent(self):
         self.state.return_value = ("recover", Mock(stage="deploy", pending_action="resume"))

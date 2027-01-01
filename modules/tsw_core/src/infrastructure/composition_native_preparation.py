@@ -35,7 +35,7 @@ def build_native_preparation_service(
     return NativePreparationService(
         inspector,
         AptHostPackageManager(candidate_consent=confirm_apt_candidates if prerequisites_only else None,
-                              target_snapshot=(lambda: _prerequisite_snapshot(inspector, repository_root, service_profile)) if prerequisites_only else None),
+                              target_snapshot=lambda: _prerequisite_snapshot(inspector, repository_root, service_profile)),
         service_profile=service_profile,
         prerequisites_only=prerequisites_only,
         allow_wsl=allow_wsl,

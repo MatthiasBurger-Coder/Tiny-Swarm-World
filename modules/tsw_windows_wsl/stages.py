@@ -26,11 +26,13 @@ def qualify(revision: str) -> None:
 
 def run(*command: str, guided_preview: bool = False) -> None:
     print("+", *command, flush=True)
-    if guided_preview:
-        env = {**os.environ, "TSW_GUIDED_PREPARATION_PREVIEW": "1"}
+    if command[0] == PREPARE:
+        env = {**os.environ, "TSW_WSL_PREPARATION": "1"}
+        if guided_preview:
+            env["TSW_GUIDED_PREPARATION_PREVIEW"] = "1"
         status = subprocess.run(command, check=False, env=env).returncode
-        if status == 20:
-            print("Prerequisites pending. Review -PrepareLinux before installation.")
+        if guided_preview and status == 20:
+            print("Prerequisites pending. Review the Linux preparation plan before installation.")
             return
     else:
         status = subprocess.run(command, check=False).returncode
@@ -169,8 +171,15 @@ def main(mode: str, revision: str) -> None:
         if reconcile(mode, revision):
             return
         if mode == "GuidedInstall":
+            from .guest_assets import ensure
             from .setup_credentials import prepare_guided_credentials
 
+            def revalidate() -> None:
+                qualify(revision)
+                if installation_state(revision)[0] != "absent":
+                    raise SystemExit("Installation changed. Preserve the journal and review setup again.")
+
+            ensure(revalidate)
             prepare_guided_credentials()
     run("/usr/bin/sudo", "-v")
     if mode == "PreviewLinux":

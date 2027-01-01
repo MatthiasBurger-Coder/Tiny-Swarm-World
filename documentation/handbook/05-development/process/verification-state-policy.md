@@ -60,7 +60,7 @@ Verify both replacement checkouts independently.
 In [PR #643](https://github.com/MatthiasBurger-Coder/Tiny-Swarm-World/pull/643),
 the guest probe failed on `16407e91` before bridge registration. Native
 Windows preflight and 90 Pester tests passed. The network plan required
-Incus network project evidence. The Ubuntu 6.0.0 response omitted it.
+Incus network project evidence. The earlier Ubuntu package response omitted it.
 The [reviewed 7.8 build](../../07-evidence-release/evidence/incus-7.8-wsl-listener-qualification.md)
 provided it. The SSH session could not display the initial Windows dialog.
 Reinventory left only registration pending. A temporary PowerShell 7

@@ -220,17 +220,33 @@ the recorded preparation and installation checkpoints to decide where to
 continue. The Linux installation journal determines whether deployment
 has already committed.
 
+If preparation pauses for a new Incus group membership, run
+`.\setup_wsl.ps1` again from the same PowerShell checkout. The new guest
+session rechecks access before continuing.
+
 The guided path targets only `TSW-Ubuntu` and `tswoperator`. It checks the
 Ubuntu 24.04.5 download against the pinned publisher digest and stages the Git
 revision under `/home/tswoperator/Tiny-Swarm-World`. Review the guest tool
-and Linux preparation prompts. Keep the Windows session active. Supply
-private Infisical inputs at the hidden guest prompts. The file
+and Linux preparation prompts. Keep the Windows session active.
+
+On fresh Ubuntu 24.04 and 26.04 amd64 hosts, including the dedicated
+Ubuntu 24.04 guest, setup offers Incus 7.8 directly from Zabbly.
+Review the download and the exact APT transaction separately. Setup
+checks all three package digests and adds no package source. If an
+existing installation differs, preserve its data and review it before
+continuing.
+Approve the Ubuntu Noble container image from Linux Containers separately.
+Setup checks the archive digests and combined fingerprint before importing
+`ubuntu-24.04`. If a pinned download is unavailable or the existing alias
+differs, preserve the guest and review the approved release with the operator.
+
+Supply private Infisical inputs at the hidden guest prompts. The file
 `.tiny-swarm-world/local/live-installation.env` stays in the guest.
 Type `recover` only after reviewing a pending installation action.
 
 An installation commit and verified Windows HTTPS access are separate
 results. If access verification fails, use the displayed `-Diagnose`
-command. DNS, certificate trust and the local Incus image can require
+command. DNS and certificate trust can require
 separate preparation. Windows release qualification remains open.
 
 [[windows-wsl-prework]]

@@ -397,6 +397,28 @@ Describe 'WSL setup contracts' {
             @($calls | Where-Object { $_ -eq 'StartBridge' }).Count | Should -Be 1
         }
 
+        It 'offers a fresh session only for preparation exit 3 at <pauseAt>' -ForEach @(
+            @{ pauseAt = 'PreviewLinux' }, @{ pauseAt = 'PrepareLinux' }, @{ pauseAt = 'Install' }
+        ) {
+            $fake.Linux = {
+                param($target)
+                $calls.Add($target.Mode)
+                if ($target.Mode -eq $pauseAt) { return 3 }
+                0
+            }
+            $result = Invoke-TswGuidedHandoff $fake $approved
+            $result.Code | Should -Be 3
+            if ($pauseAt -eq 'Install') {
+                $result.Message | Should -Match 'Blocked during Install'
+            } else {
+                $result.Message | Should -Match 'fresh WSL session.*setup_wsl'
+                $calls | Should -Not -Contain 'Install'
+                if ($pauseAt -eq 'PrepareLinux') {
+                    (Get-Content "$stateRoot/TSW-Ubuntu.prepare.json" -Raw | ConvertFrom-Json).Phase | Should -Be 'started'
+                }
+            }
+        }
+
         It 'leaves an interrupted install to Linux reconciliation on the next guided run' {
             $fake.Linux = {
                 param($target)
