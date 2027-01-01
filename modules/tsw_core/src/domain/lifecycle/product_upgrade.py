@@ -2,12 +2,16 @@
 from typing import Annotated, Literal, Self
 from pydantic import Field, SerializerFunctionWrapHandler, field_validator, model_serializer, model_validator
 
-from tiny_swarm_world.domain.lifecycle.models import InstallationProfileIntent, Contract, Identifier, InstallationManifest, ProductIdentity, migrate_manifest_v1
+from tiny_swarm_world.domain.lifecycle.models import InstallationProfileIntent, Contract, Identifier, Revision, InstallationManifest, ProductIdentity, migrate_manifest_v1
+
+# These immutable readers predate schema two. Transition grants come from policy.
+SCHEMA_ONE_ONLY_REVISIONS = frozenset({
+    '346f4a43dbdc43380e7bc703ab185bc06746965b',
+    'b3de7fa16e24c5702d61f855851c6c3255871489',
+})
 
 SOURCE_RELEASE = '0.4.0'
-SOURCE_REVISION = '346f4a43dbdc43380e7bc703ab185bc06746965b'
 TARGET_RELEASE = '0.5.0'
-TARGET_REVISION = 'b3de7fa16e24c5702d61f855851c6c3255871489'
 RC6_RELEASES = ('0.6.0', '0.6.1', '0.6.2', '0.6.3')
 PRODUCT_UPGRADE_TARGETS = (TARGET_RELEASE, *RC6_RELEASES)
 MIGRATIONS = ('protected-infra-v1', 'installation-product-v1')
@@ -35,7 +39,7 @@ class ProductRelease(Contract):
 
     @model_validator(mode='after')
     def pinned_reader(self) -> Self:
-        if self.product.revision in {SOURCE_REVISION, TARGET_REVISION} and self.supported_manifest_schemas != (1,):
+        if self.product.revision in SCHEMA_ONE_ONLY_REVISIONS and self.supported_manifest_schemas != (1,):
             raise ValueError('Pinned released readers support only manifest schema one.')
         return self
 
@@ -45,35 +49,65 @@ WSL_BETA_SOURCE = ProductRelease(
                             dependency_lock='sha256:ac9474784f50b87087e5e24a5a3163118aaf1f2845597d07f7dfa86eb713ff08'),
     package_version='0.6.3', supported_manifest_schemas=(1, 2))
 
-# Publication review supplies exact release, revision, lock and reader metadata.
-# Preview entries never extend PRODUCT_UPGRADE_TARGETS (live and recovery).
-WSL_SUCCESSORS: tuple[ProductRelease, ...] = ()
-WSL_EXECUTABLE_REVISIONS: tuple[str, ...] = ()
+
+NATIVE_SOURCE = ProductRelease(
+    product=ProductIdentity(release='0.6.3', revision='a0b89db716e96b088a1d7405df738a92c02384aa',
+                            dependency_lock='sha256:ac9474784f50b87087e5e24a5a3163118aaf1f2845597d07f7dfa86eb713ff08'),
+    package_version='0.6.3', supported_manifest_schemas=(1, 2))
 
 
-def wsl_successor(tag: str) -> ProductRelease | None:
-    import re
-
-    matches = [item for item in WSL_SUCCESSORS if item.product.release == tag]
-    if not matches:
-        return None
-    target = matches[0]
-    if (len(matches) != 1 or tag in PRODUCT_UPGRADE_TARGETS or tag == SOURCE_RELEASE
-            or not re.fullmatch(r'[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*', tag)
-            or target.product.revision in {SOURCE_REVISION, TARGET_REVISION, WSL_BETA_SOURCE.product.revision}
-            or target.product.config_schema != 1 or 2 not in target.supported_manifest_schemas):
-        raise ValueError('Invalid or ambiguous WSL successor policy.')
-    return target
+def successor_source(host: str) -> ProductRelease:
+    return {'native-linux': NATIVE_SOURCE, 'wsl2': WSL_BETA_SOURCE}[host]
 
 
-def executable_wsl_successor(tag: str) -> ProductRelease | None:
-    """Activation requires a separate, unambiguous revision approval."""
-    target = wsl_successor(tag)
-    if target is None or WSL_EXECUTABLE_REVISIONS.count(target.product.revision) != 1:
-        return None
-    if sum(item.product.revision == target.product.revision for item in WSL_SUCCESSORS) != 1:
-        raise ValueError('Ambiguous executable WSL revision.')
-    return target
+class Successors(Contract):
+    """Historical pins and the grants for one installation platform."""
+    source_revision: Revision
+    target_revision: Revision
+    host: Literal['native-linux', 'wsl2'] = 'wsl2'
+    targets: tuple[ProductRelease, ...] = ()
+    executable: tuple[str, ...] = ()
+
+    def candidates(self, manifest: InstallationManifest) -> tuple[str, ...]:
+        identity = manifest.product
+        if identity.config_schema != 1:
+            return ()
+        if identity.revision == self.source_revision and identity.release == SOURCE_RELEASE:
+            return (TARGET_RELEASE,)
+        if (manifest.host == 'native-linux' and identity.revision == self.target_revision
+                and identity.release in (TARGET_RELEASE, '0.2.0')):
+            return RC6_RELEASES
+        if manifest.host == self.host and identity == successor_source(self.host).product:
+            return tuple(item.product.release for item in self.targets)
+        return ()
+
+    def preview(self, tag: str) -> ProductRelease | None:
+        import re
+
+        matches = [item for item in self.targets if item.product.release == tag]
+        if not matches:
+            return None
+        target = matches[0]
+        # The published package uses a canonical three-part version. A distinct
+        # reviewed descendant can legitimately retain the source version.
+        version = target.package_version
+        if (not re.fullmatch(r'(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}', version)
+                or tuple(map(int, version.split('.'))) < tuple(map(int, successor_source(self.host).package_version.split('.')))):
+            raise ValueError('Unsupported successor package version or downgrade.')
+        if (len(matches) != 1 or tag in PRODUCT_UPGRADE_TARGETS or tag in {SOURCE_RELEASE, 'latest'}
+                or not re.fullmatch(r'[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*', tag)
+                or target.product.revision in {self.source_revision, self.target_revision,
+                                               WSL_BETA_SOURCE.product.revision, NATIVE_SOURCE.product.revision}
+                or target.product.config_schema != 1 or 2 not in target.supported_manifest_schemas
+                or sum(item.product.revision == target.product.revision for item in self.targets) != 1):
+            raise ValueError('Invalid or ambiguous product successor policy.')
+        return target
+
+    def execution(self, tag: str) -> ProductRelease | None:
+        target = self.preview(tag)
+        if target is None or self.executable.count(target.product.revision) != 1:
+            return None
+        return target
 
 
 class ProductConfigurationSource(Contract):
@@ -147,22 +181,23 @@ class ProductCheckpoint(Contract):
     service_identities: dict[str, str]
 
 
-def admit_release_pair(source: ProductRelease, target: ProductRelease) -> None:
-    successor = wsl_successor(target.product.release)
+def admit_release_pair(source: ProductRelease, target: ProductRelease,
+                       successors: Successors) -> None:
+    successor = successors.preview(target.product.release)
     if successor is not None:
-        if source != WSL_BETA_SOURCE or target != successor:
-            raise ValueError('WSL successor differs from the reviewed transition.')
+        if source != successor_source(successors.host) or target != successor:
+            raise ValueError('Product successor differs from the reviewed transition.')
         return
     if target.product.release in RC6_RELEASES:
-        if (source.product.release != TARGET_RELEASE or source.product.revision != TARGET_REVISION
+        if (source.product.release != TARGET_RELEASE or source.product.revision != successors.target_revision
                 or source.package_version != '0.2.0' or target.package_version != target.product.release
-                or target.product.revision == TARGET_REVISION
+                or target.product.revision == successors.target_revision
                 or source.product.config_schema != 1 or target.product.config_schema != 1):
             raise ValueError('RC-6 requires the official prepared-Git RC-5 source and matching target package metadata.')
         return
-    if (source.product.release != SOURCE_RELEASE or source.product.revision != SOURCE_REVISION
+    if (source.product.release != SOURCE_RELEASE or source.product.revision != successors.source_revision
             or source.package_version != '0.2.0' or target.product.release != TARGET_RELEASE
-            or target.product.revision != TARGET_REVISION or target.package_version != '0.2.0'
+            or target.product.revision != successors.target_revision or target.package_version != '0.2.0'
             or source.product.config_schema != 1 or target.product.config_schema != 1):
         raise ValueError('Unsupported product transition; only official 0.4.0 to 0.5.0 is admitted. Downgrade is unsupported.')
     if source.product.revision == target.product.revision:

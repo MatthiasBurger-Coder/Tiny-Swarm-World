@@ -153,7 +153,9 @@ async def _run_early_workflow(args: Namespace) -> bool:
             _run_host_verify_command(args)
         return True
 
-    if args.workflow is not None and args.workflow.namespace in {"product", "services"} and args.workflow.action != "add":
+    if args.workflow_namespace == "update" or (
+        args.workflow is not None and args.workflow.namespace in {"product", "services"} and args.workflow.action != "add"
+    ):
         from tiny_swarm_world.infrastructure.adapters.cli.lifecycle import run_lifecycle_inspection
 
         await run_lifecycle_inspection(args)

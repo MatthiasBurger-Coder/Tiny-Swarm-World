@@ -120,6 +120,7 @@ class TestPackageEntrypoint(unittest.IsolatedAsyncioTestCase):
         supported_names = (
             "product version",
             "product upgrade",
+            "update --check",
             "services migration-check",
             "services migration-preview",
             "services list",
@@ -291,6 +292,7 @@ class TestPackageEntrypoint(unittest.IsolatedAsyncioTestCase):
                 await entrypoint.main(["--list-workflows"])
 
         build_services.assert_not_called()
+        self.assertIn("update --check", output.getvalue())
         self.assertIn("platform init", output.getvalue())
         self.assertIn("platform reconcile", output.getvalue())
         self.assertIn("platform expose", output.getvalue())

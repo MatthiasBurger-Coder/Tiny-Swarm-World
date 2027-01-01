@@ -747,10 +747,12 @@ class ActualProductRefusalEntryTests(unittest.IsolatedAsyncioTestCase):
         from contextlib import redirect_stdout
         import io
         from tiny_swarm_world.application.services.product_upgrade_preview import preview_product_upgrade
+        from tiny_swarm_world.infrastructure.adapters.lifecycle.release_policy import reviewed_successors
         from tiny_swarm_world.infrastructure.adapters.cli.dispatcher import main
         journal = Mock()
         journal.load.return_value = None
         installation = Mock()
+        installation.successors.return_value = reviewed_successors(native=True)
         service = SimpleNamespace(journal=journal,
             preview=lambda target, recovery=False: preview_product_upgrade(installation, journal, target, recovery=recovery))
         spec = suite.upgrades.REFUSALS['refuse-product-checkpoint']
@@ -775,6 +777,7 @@ class ActualProductRefusalEntryTests(unittest.IsolatedAsyncioTestCase):
         from contextlib import redirect_stdout
         import io
         from tiny_swarm_world.application.services.product_upgrade_preview import preview_product_upgrade
+        from tiny_swarm_world.infrastructure.adapters.lifecycle.release_policy import reviewed_successors
         from tiny_swarm_world.infrastructure.adapters.lifecycle.product_admission import _clean_source
         from tiny_swarm_world.infrastructure.adapters.lifecycle.product_source import OFFICIAL_REPOSITORY
         from tiny_swarm_world.infrastructure.adapters.cli.dispatcher import main
@@ -789,6 +792,7 @@ class ActualProductRefusalEntryTests(unittest.IsolatedAsyncioTestCase):
                     return '/different-root' if fault == 'root' else str(root)
                 return 'https://unofficial.invalid/repository' if fault == 'origin' else OFFICIAL_REPOSITORY
             installation = SimpleNamespace(root=root, state=root / '.tiny-swarm-world/product', _command=command)
+            installation.successors = lambda: reviewed_successors(native=True)
             installation.plan = lambda target: _clean_source(installation, allow_external=True)
             journal = Mock()
             journal.load.return_value = None

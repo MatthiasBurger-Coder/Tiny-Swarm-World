@@ -8,6 +8,75 @@ That result is specific to the prepared native installation and tested revisions
 The existing `0.6.0` and `0.6.1` targets remain available for their original operations.
 The historical **0.4.0 → 0.5.0 (RC-5)** path retains its pinned release policy.
 
+## Select and resume a product update
+
+Use the CLI from a trusted management checkout. Keep the installation
+and management checkouts separate. On native Linux, activate the management
+environment, then run `tsw` from the directory containing the installed
+`.tiny-swarm-world/installation/manifest.json`. To run from the management
+checkout instead, set `TSW_REPOSITORY_ROOT` to the absolute path of the
+installation. Preserve the original infrastructure settings.
+
+```bash
+tsw update --check --json
+tsw update --preview
+```
+
+With a single eligible target, `tsw update` previews that target.
+If multiple releases are listed, select the exact reviewed tag. For
+example, on a directly installed native RC-5 system use
+`tsw update --to 0.6.3 --preview`. Inspect the current and target revisions,
+service impact, migration steps, backup requirements and recovery limits.
+Only for an approved execution, use `tsw update --to 0.6.3 --live`
+and confirm the plan. Management access can be interrupted. No automated
+data backup or restore is included.
+
+A product journal pins the original target. After an interruption,
+preserve both checkouts, the profile, journal and active links. Inspect
+`tsw update --recover --preview` before `tsw update --recover --live`.
+An inconsistent checkpoint or changed release requires investigation.
+After completion, preview reports `verification_required`. Repeating
+the approved live command verifies the active installation, runtime
+and service identities before reporting `no_op`.
+For Windows, follow the [registered guest procedure](../../04-operations/manuals/wsl2-service-access.md#on-demand-updates-from-windows).
+
+## Publishing reviewed successors
+
+Native Linux and WSL2 have different source identities for package
+`0.6.3`. Native Linux uses the direct installation of tag `0.6.3` at
+`a0b89db716e96b088a1d7405df738a92c02384aa`. WSL2 uses the
+[Beta-1 source](#wsl2-successor-review-on-the-beta-1-line). A package
+version alone cannot identify the installation.
+
+The release owner publishes reviewed metadata through the management
+checkout in `modules/tsw_core/src/product-successors.json` (schema 2).
+The core package includes this file and the immutable RC-5 record in
+`modules/tsw_core/infra/config/product-releases.json`. Keep the original
+infrastructure tree intact for WSL provenance. Each `wsl_successors`
+entry pins a published `tag`, full
+`revision`, `package_version`, SHA-256 `dependency_lock` and manifest
+`readers` (`[2]` or `[1, 2]`). Use a unique tag and commit, a canonical
+three-part package version at least as high as the source, forward
+ancestry and unchanged infrastructure assets. A reviewed descendant can
+retain the same package version.
+
+The array name also covers native-only entries. Record each platform's
+decision as `none`, `preview` or `execute`. Preview permits inspection only.
+Execution still requires operator consent.
+
+| Field | Admission |
+|---|---|
+| `native_linux` | Optional, defaults to `none`. Applies only to the native source. |
+| `wsl2` | Required. Use `none` for native-only entries. |
+| `windows` | Required. Windows preview requires at least a WSL2 preview grant. Execution requires both grants at `execute`. |
+
+For a native-only entry, set both `wsl2` and `windows` to `none`.
+At least one Linux platform must allow the transition.
+
+Missing or invalid metadata blocks resolution. If the official source
+is unavailable, eligibility remains unverified. Keep the last reviewed
+checkout and retry with the same target. Discovery never rewrites policy.
+
 ## WSL2 successor review on the Beta-1 line
 
 No successor is currently approved. The controller recognizes the prepared
@@ -16,11 +85,9 @@ package and dependency lock. Its package version `0.6.3` also appears on
 earlier commits. The Beta-1 draft precedes this source. Preserve the
 installation, its original Git metadata and its profile journal.
 
-The Linux release review must pin a published successor in
-`WSL_SUCCESSORS` with its exact tag, commit, package, dependency digest
-and schema 2 reader support. The list is empty. A reviewed entry permits
-only an initial `product upgrade --to <reviewed-tag> --preview --json`
-from a separate management checkout. The controller requires a clean
+The list is empty. A preview-only grant permits initial inspection with
+`tsw update --to <reviewed-tag> --preview --json` or the explicit
+`product upgrade` command from a separate management checkout. The controller requires a clean
 direct WSL2 installation with a committed schema 2 profile, a matching
 published tag and forward ancestry, and unchanged infrastructure assets.
 The source normally requires the official repository. Changing the remote
@@ -48,9 +115,8 @@ alone establishes neither the historical transfer route nor release approval.
 
 ### Execution approval and interrupted upgrades
 
-The execution list `WSL_EXECUTABLE_REVISIONS` is empty. Execution requires
-one exact revision in that list, one matching reviewed successor and a
-matching independent Windows approval. Publishing a tag alone grants no
+No successor has execution approval. Execution through Windows requires
+one exact reviewed revision with both platform grants set to `execute`. Publishing a tag alone grants no
 permission. The published `beta-1` commit `e229c4ca` differs from the
 prepared source above. Do not substitute one for the other.
 

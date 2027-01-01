@@ -34,6 +34,7 @@ setup(
     entry_points={
         "console_scripts": [
             "tiny-swarm-world=tiny_swarm_world.__main__:cli",
+            "tsw=tiny_swarm_world.__main__:cli",
         ],
     },
 )

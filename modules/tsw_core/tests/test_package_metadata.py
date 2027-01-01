@@ -134,7 +134,7 @@ class TestPackageMetadata(unittest.TestCase):
         entry_points = ast.literal_eval(keyword_values["entry_points"])
         self.assertEqual(
             entry_points["console_scripts"],
-            ["tiny-swarm-world=tiny_swarm_world.__main__:cli"],
+            ["tiny-swarm-world=tiny_swarm_world.__main__:cli", "tsw=tiny_swarm_world.__main__:cli"],
         )
 
 

@@ -80,3 +80,37 @@ class ManagedComponentRuntimeTests(unittest.IsolatedAsyncioTestCase):
         result = await self.runtime.transition(self.stage, LiveConsent(True, confirmed=True), recovery=False)
         self.assertFalse(result)
         self.delegate.transition.assert_not_awaited()
+
+    async def test_retained_member_revalidates_task_owner_and_routes_without_rewriting_compose(self):
+        retained = self.stage.model_copy(update={"target": self.stage.source})
+        task = Mock(stack_name="swagger", service_name="swagger-ui", service_id="running")
+        task.converged.return_value = True
+        self.runtime.observer.observe = AsyncMock(return_value=task)
+        with patch("tiny_swarm_world.infrastructure.adapters.lifecycle.managed_component_runtime.ManagedStackOperation") as writer:
+            self.assertTrue(await self.runtime.transition(retained, LiveConsent(True, confirmed=True), recovery=False))
+            writer.assert_not_called()
+        self.assertEqual(self.api.inspect.call_count, 2)
+        task.converged.assert_called_once_with(image_reference(self.stage.source), allow_completed_rollback=False)
+        self.operation.verify_effective_routes.assert_awaited_once()
+        self.operation.record_stack_ownership.assert_not_awaited()
+        self.api.update.assert_not_called()
+        self.delegate.transition.assert_not_awaited()
+
+    async def test_retained_member_refuses_drift_instead_of_repairing(self):
+        consent = LiveConsent(True, confirmed=True)
+        mismatched = self.stage.model_copy(update={"source": self.stage.target})
+        self.runtime.observer.observe = AsyncMock()
+        self.assertFalse(await self.runtime.transition(mismatched, consent, recovery=False))
+        self.runtime.observer.observe.assert_not_awaited()
+        retained = self.stage.model_copy(update={"target": self.stage.source})
+        task = Mock(stack_name="swagger", service_name="swagger-ui", service_id="running")
+        task.converged.return_value = False
+        self.runtime.observer.observe.return_value = task
+        self.assertFalse(await self.runtime.transition(retained, consent, recovery=False))
+        task.converged.return_value = True
+        prior = self.api.inspect.return_value
+        changed = self.owner.model_copy(update={"resource_control_id": 88})
+        self.api.inspect.side_effect = [prior, ManagedStackSnapshot(changed, prior.definition, {})]
+        self.assertFalse(await self.runtime.transition(retained, consent, recovery=False))
+        self.api.update.assert_not_called()
+        self.operation.record_stack_ownership.assert_not_awaited()

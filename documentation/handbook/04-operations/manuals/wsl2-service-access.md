@@ -816,6 +816,42 @@ reboot or unattended operation after idle shutdown.
 3. Only for the verified disposable registration, run `wsl.exe --unregister TSW-Ubuntu` in owner PowerShell. This destroys its filesystem. Compare `wsl.exe --list --verbose` and unrelated user data with the original inventory. Inspect residual test tasks and receipts individually before removing them.
 4. If global limits changed, compare the current Windows profile's `.wslconfig` with the approved post-change copy. If unchanged, restore the original from the planner's private `Backup` or remove the unchanged TSW-created file if originally absent. On intervening edits coordinate a selective rollback with the other owners. Leave shared Windows features enabled unless separately approved. Coordinate any WSL-wide restart and verify the original limits and unrelated workloads afterwards.
 
+## On-demand updates from Windows
+
+Use PowerShell 7.3 or later as the registered Windows owner. From the
+clean management checkout, run the launcher against the **already running**
+WSL2 installation.
+
+```powershell
+.\tsw.ps1 update --check --json
+.\tsw.ps1 update swagger --preview
+.\tsw.ps1 update --all --preview
+```
+
+The launcher checks the owner record, installation receipt, distribution
+registration and Linux account. It never selects the default distribution
+implicitly. A missing receipt, a stopped guest or a changed registration
+blocks dispatch. Leave the original installation checkout in place.
+When the Windows management revision differs from the installation,
+prepare a matching clean guest checkout and its installation environment
+at `/home/<linux-user>/tsw-management-<full-management-revision>`.
+Keep the enrolled guest binding intact.
+
+For a reviewed product pair, use `.\tsw.ps1 update --preview` and select
+`--to <reviewed-tag>` if needed. Product previews, product execution and
+live application changes require separate permission to inspect relay
+ownership and read root-owned node unit hashes. Approve the interactive
+prompt or supply `--approve-relay-inspection` only for these requests.
+Keep the verified bridge and session active throughout the operation.
+
+Review the [selection and recovery rules](../../03-user-guide/commands.md#on-demand-updates).
+Replace `--preview` with `--live` for an approved change. Unattended
+execution also requires `--approve-live`. Relay inspection alone grants
+no update authority. After interruption, preserve the original target,
+checkout and registration. Request `--recover --preview` before any
+live recovery. If session verification fails after dispatch, inspect the
+guest journal before retrying.
+
 ## Product upgrade on WSL2
 
 ### Identify the Beta-1 development revision
@@ -848,8 +884,9 @@ the task's script path and pinned checkout until a reviewed migration exists.
 The Windows preview list is empty. No Beta-1 successor can currently
 be requested. To qualify a future release, review the
 [Linux successor policy](../../03-user-guide/user_guide/product-upgrades.md#wsl2-successor-review-on-the-beta-1-line)
-first. Only reviewed target commits may appear in
-`Get-TswSuccessorPreviewPins` in the matching Windows management checkout.
+first. The matching management checkout reads `windows` from
+`modules/tsw_core/src/product-successors.json`. Only `preview` and
+`execute` include the revision in the Windows preview list.
 Use a matching prepared guest controller and retain the enrolled #574
 recovery helper. For the initial successor preview, Windows can verify the
 running recovery task from a separate management checkout. It checks the
@@ -872,9 +909,9 @@ checkout or installation is switched by this preview.
 
 ### Execution and recovery controls
 
-Both Windows pin lists are empty. For a future approved transition,
-`Get-TswSuccessorExecutionPins` must also contain the exact preview target
-once. Linux enforces its own execution list. Keep the management checkout,
+No Windows execution grant is published. A future transition requires
+a single matching entry with both `windows` and `wsl2` set to `execute`.
+Linux checks its own grant again. Keep the management checkout,
 running recovery task, linked installation and relay unchanged. A product
 switch grants no permission to start a new session.
 

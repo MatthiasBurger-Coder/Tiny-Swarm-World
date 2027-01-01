@@ -1,6 +1,6 @@
 """Declared workflow names and command metadata."""
 
-from argparse import Namespace
+from argparse import ArgumentParser, Namespace
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -45,7 +45,7 @@ class CliWorkflow:
 
     @property
     def implemented(self) -> bool:
-        return self.platform_kind is not None or self.namespace in {
+        return self.platform_kind is not None or (self.namespace, self.action) == ("update", "--check") or self.namespace in {
             "artifacts",
             "deployment",
             "host",
@@ -70,6 +70,7 @@ PLATFORM_WORKFLOW_ORDER = (
 CLI_WORKFLOWS = (
     CliWorkflow(namespace="product", action="version", mutating=False, destructive=False),
     CliWorkflow(namespace="product", action="upgrade", mutating=True, destructive=False),
+    CliWorkflow(namespace="update", action="--check", mutating=False, destructive=False),
     CliWorkflow(namespace="services", action="migration-check", mutating=False, destructive=False),
     CliWorkflow(namespace="services", action="migration-preview", mutating=False, destructive=False),
     CliWorkflow(namespace="services", action="list", mutating=False, destructive=False),
@@ -117,3 +118,14 @@ def prepare_migration_check_args(argv: Sequence[str] | None):
     from tiny_swarm_world.infrastructure.adapters.cli.migration_admission import prepare_arguments
 
     return prepare_arguments(argv)
+
+
+def parse_workflow_args(parser: ArgumentParser, raw: list[str]) -> Namespace:
+    if raw[:1] == ["update"]:
+        from tiny_swarm_world.infrastructure.adapters.cli.simple_update import parse_update
+
+        return parse_update(raw[1:], parser.parse_args([]))
+    args = parser.parse_args(raw)
+    if args.check or args.workflow_namespace == "update":
+        parser.error("Use update as the first argument.")
+    return args

@@ -64,9 +64,12 @@ async def scenario(root, bare, dependencies, stop):
         product = ProductIdentity(release=VERSION, revision=revision, dependency_lock=lock)
         return ProductRelease(product=product, package_version=VERSION, supported_manifest_schemas=(1, 2))
 
+    from tiny_swarm_world.infrastructure.adapters.lifecycle.release_policy import reviewed_successors
+
     source, target = release(SOURCE), release(TARGET)
+    successors = reviewed_successors()
     try:
-        admit_release_pair(source, target)
+        admit_release_pair(source, target, successors)
     except ValueError:
         pass
     else:

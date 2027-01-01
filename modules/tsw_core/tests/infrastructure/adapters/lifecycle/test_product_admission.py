@@ -6,9 +6,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from modules.tsw_core.tests.application.services.test_product_upgrade import product_plan
+from modules.tsw_core.tests.application.services.test_product_upgrade import TARGET_REVISION, product_plan
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
-from tiny_swarm_world.domain.lifecycle.product_upgrade import TARGET_REVISION
 from tiny_swarm_world.infrastructure.adapters.lifecycle.manifest import JsonManifestRepository
 from tiny_swarm_world.infrastructure.adapters.lifecycle.installation_operation_lock import JsonInstallationOperationLock
 from tiny_swarm_world.infrastructure.adapters.lifecycle.product_installation import PreparedProductInstallation

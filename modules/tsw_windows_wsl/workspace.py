@@ -14,6 +14,7 @@ import time
 
 
 MAX_BUNDLE_BYTES = 1 << 30
+ARCHIVED_EVIDENCE_REVISION = "346f4a43dbdc43380e7bc703ab185bc06746965b"
 
 
 class WorkspaceError(ValueError):
@@ -123,7 +124,7 @@ def verify_checkout(root, revision, *, upgrade_source=False):
     for name in (".tiny-swarm-world", ".tiny-swarm"):
         if upgrade_source and name == ".tiny-swarm":
             # The published 0.4.0 tree includes archived evidence under an ignored directory.
-            require(revision == "346f4a43dbdc43380e7bc703ab185bc06746965b"
+            require(revision == ARCHIVED_EVIDENCE_REVISION
                     and command(*git, "rev-parse", "--verify", "HEAD:.tiny-swarm")
                     == "0a83cb5ff8a0e9f8de6ea0003cd440d4c10d8b1f"
                     and not command(*git, "ls-files", "--", name, ":(exclude).tiny-swarm/evidence/")

@@ -8,9 +8,9 @@ import stat
 import subprocess
 import sys
 
-from tiny_swarm_world.domain.lifecycle import product_upgrade as policy
+from tiny_swarm_world.infrastructure.adapters.lifecycle import release_policy as policy
 from tiny_swarm_world.domain.lifecycle.product_upgrade import (
-    SOURCE_RELEASE, SOURCE_REVISION, TARGET_RELEASE, TARGET_REVISION, WSL_BETA_SOURCE,
+    SOURCE_RELEASE, TARGET_RELEASE, WSL_BETA_SOURCE,
 )
 from tiny_swarm_world.infrastructure.adapters.lifecycle.manifest import JsonManifestRepository
 from tiny_swarm_world.infrastructure.adapters.lifecycle.profile_journal import read_checkpoint
@@ -22,6 +22,10 @@ from .experimental import PORTS
 
 
 def revision_refusal(observed: str, *, successor: bool = False) -> str:
+    try:
+        successors = policy.reviewed_successors(windows=True)
+    except ValueError:
+        return "Release policy unavailable. Preserve the installation and journal."
     # Identify only reviewed commits. HEAD cannot establish the installed manifest version.
     label = {
         "a0b89db716e96b088a1d7405df738a92c02384aa": "package 0.6.3 (RC-6.3 tag a0b89db7)",
@@ -29,11 +33,11 @@ def revision_refusal(observed: str, *, successor: bool = False) -> str:
         "1780746861b9e09ed3abf4717ee63229a1819a15": "package 0.6.3 (Beta-1 development, WSL controller 17807468)",
         "46071658a0773693b9205290183a2d02e144d55a": "package 0.6.3 (Beta-1 development, session helper 46071658)",
         "9d1de0ae3213804aefcc7bb6321134643ddf5c6f": "package 0.6.3 (Beta-1 development, #574 merge 9d1de0ae)",
-        TARGET_REVISION: f"release {TARGET_RELEASE} (target checkout)",
+        successors.target_revision: f"release {TARGET_RELEASE} (target checkout)",
     }.get(observed, "unknown revision")
     expected = (f"WSL update requires source {WSL_BETA_SOURCE.product.revision}."
-                if successor else f"Prepared Git requires source {SOURCE_RELEASE} ({SOURCE_REVISION}) -> "
-                f"target {TARGET_RELEASE} ({TARGET_REVISION}).")
+                if successor else f"Prepared Git requires source {SOURCE_RELEASE} ({successors.source_revision}) -> "
+                f"target {TARGET_RELEASE} ({successors.target_revision}).")
     return (
         f"Update blocked. Observed checkout HEAD: {label}. Manifest not checked. "
         f"{expected} No Windows or Linux changes. "
@@ -82,7 +86,7 @@ def verify_relay(distro: str) -> tuple[str, str, int]:
 def recorded_version(root: Path, *, successor: str | None = None) -> str:
     manifest = JsonManifestRepository(root / ".tiny-swarm-world/installation/manifest.json").load().manifest
     if successor:
-        executable = policy.executable_wsl_successor(successor)
+        executable = policy.reviewed_successors(windows=True).execution(successor)
         require(manifest is not None and manifest.host == "wsl2" and manifest.schema_version == 2
                 and manifest.installation_profile is not None
                 and (manifest.product == WSL_BETA_SOURCE.product
@@ -92,25 +96,27 @@ def recorded_version(root: Path, *, successor: str | None = None) -> str:
     if manifest is None:
         return "unrecorded (Linux inventory or recovery journal required)"
     product = manifest.product
+    successors = policy.reviewed_successors(windows=True)
     require(manifest.host == "wsl2" and (product.release, product.revision) in {
-        (SOURCE_RELEASE, SOURCE_REVISION), (TARGET_RELEASE, TARGET_REVISION),
+        (SOURCE_RELEASE, successors.source_revision), (TARGET_RELEASE, successors.target_revision),
     }, "Unsupported installation")
     return product.release
 
 
 def target_release(args: argparse.Namespace) -> str:
-    if (args.source, args.target) == (SOURCE_REVISION, TARGET_REVISION):
+    successors = policy.reviewed_successors(windows=True)
+    if (args.source, args.target) == (successors.source_revision, successors.target_revision):
         require(args.session_correlation is None, "Unexpected session correlation")
         return TARGET_RELEASE
     require(args.source == WSL_BETA_SOURCE.product.revision
             and bool(re.fullmatch("[0-9a-f]{64}", args.session_correlation or ""))
             and not args.inventory, "Expected a linked WSL installation without adoption")
-    matches = [item for item in policy.WSL_SUCCESSORS if item.product.revision == args.target]
+    matches = [item for item in successors.targets if item.product.revision == args.target]
     require(len(matches) == 1, "Unknown or ambiguous WSL successor")
     tag = matches[0].product.release
-    require(policy.wsl_successor(tag) == matches[0], "Unreviewed WSL successor")
+    require(successors.preview(tag) == matches[0], "Unreviewed WSL successor")
     if args.apply or args.resume:
-        require(policy.executable_wsl_successor(tag) == matches[0], "WSL successor is preview only")
+        require(successors.execution(tag) == matches[0], "WSL successor is preview only")
     return tag
 
 
@@ -207,13 +213,13 @@ def main(argv: list[str]) -> None:
         current, target, command = prepare(args)
         distro = os.environ["WSL_DISTRO_NAME"]
         identity = verify_relay(distro)
+        successor = args.source == WSL_BETA_SOURCE.product.revision
+        preview_only = successor and policy.reviewed_successors(windows=True).execution(target) is None
     except workspace.CheckoutRevisionMismatch as error:
         sys.exit(revision_refusal(error.observed, successor=args.source == WSL_BETA_SOURCE.product.revision))
     except OBSERVATION_ERRORS:
         sys.exit("Update blocked. Check source, inventory, relay ownership and original operation.")
-    successor = args.source == WSL_BETA_SOURCE.product.revision
     source = WSL_BETA_SOURCE.product.release if successor else SOURCE_RELEASE
-    preview_only = successor and policy.executable_wsl_successor(target) is None
     impact = ("Linux: initial preview only. Activation unavailable." if preview_only else
               "Linux: stage code, environment and configuration, retain component images.")
     print(f"Current manifest: {current}. Prepared Git source {source} ({args.source}) "

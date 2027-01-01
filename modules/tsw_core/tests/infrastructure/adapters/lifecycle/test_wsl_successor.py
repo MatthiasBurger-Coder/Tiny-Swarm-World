@@ -16,6 +16,7 @@ from modules.tsw_core.tests.infrastructure.adapters.lifecycle.test_product_upgra
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
 from tiny_swarm_world.application.services.product_upgrade import ProductUpgradeService
 from tiny_swarm_world.domain.lifecycle import product_upgrade as policy
+from tiny_swarm_world.infrastructure.adapters.lifecycle import release_policy as metadata
 from tiny_swarm_world.domain.lifecycle.models import ProductIdentity, migrate_manifest_v1
 from tiny_swarm_world.domain.lifecycle.profile_lifecycle import ProfileLifecycleCheckpoint, installation_manifest_sha256
 from tiny_swarm_world.domain.preflight import LiveConsent
@@ -34,11 +35,19 @@ TARGET = policy.ProductRelease(
     package_version='0.6.3', supported_manifest_schemas=(1, 2))
 
 
+def publication(grant='preview', *, duplicate=False, native='none', windows='none'):
+    document = json.loads((Path(__file__).resolve().parents[6] / 'modules/tsw_core/src/product-successors.json').read_text())
+    row = dict(tag=TAG, revision=TARGET.product.revision, dependency_lock=TARGET.product.dependency_lock,
+               package_version=TARGET.package_version, readers=[1, 2], wsl2=grant, windows=windows, native_linux=native)
+    document['wsl_successors'] = [] if grant is None else [row] * (2 if duplicate else 1)
+    return patch.object(metadata, '_read_bytes', return_value=json.dumps(document).encode())
+
+
 class PublishedPolicyTests(unittest.TestCase):
     def test_isolated_rc11_controller_does_not_authorize_a_product_upgrade(self):
         tag = 'beta-1-wsl13-rc11'
-        self.assertIsNone(policy.wsl_successor(tag))
-        self.assertIsNone(policy.executable_wsl_successor(tag))
+        self.assertIsNone(metadata.wsl_successor(tag))
+        self.assertIsNone(metadata.executable_wsl_successor(tag))
         for flags in (['--preview'], ['--live'], ['--live', '--recover']):
             with self.subTest(flags=flags), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 parse_args(['product', 'upgrade', '--to', tag, *flags])
@@ -46,7 +55,7 @@ class PublishedPolicyTests(unittest.TestCase):
 
 class SuccessorTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.enterContext(patch.object(policy, 'WSL_SUCCESSORS', (TARGET,)))
+        self.enterContext(publication())
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.source = OfficialProductSource()
         self.release = response(dict(tag_name=TAG, target_commitish=TARGET.product.revision,
@@ -90,11 +99,11 @@ class SuccessorTests(unittest.IsolatedAsyncioTestCase):
                             ['--preview', '--adoption-manifest', 'inventory.json']):
                 with self.assertRaises(SystemExit):
                     parse_args(prefix + options)
-            with patch.object(policy, 'WSL_SUCCESSORS', ()), self.assertRaises(SystemExit):
+            with publication(None), self.assertRaises(SystemExit):
                 parse_args(prefix + ['--preview'])
         for source, target in ((TARGET, TARGET), (SOURCE, TARGET.model_copy(update={'package_version': 'other'}))):
             with self.assertRaises(ValueError):
-                policy.admit_release_pair(source, target)
+                policy.admit_release_pair(source, target, metadata.reviewed_successors())
 
     async def test_preview_error_never_suggests_unavailable_recovery(self):
         for error in (LifecycleStateError('inspect --recover --preview'), ValueError('private'), OSError('private')):
@@ -107,17 +116,23 @@ class SuccessorTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('--recover', output.getvalue())
             self.assertNotIn('private', output.getvalue())
 
-    def fixture(self):
+    def fixture(self, *, host='wsl2', catalog=None):
+        source = policy.successor_source(host)
         root = self.root
         directory = root / '.tiny-swarm-world/installation'
         directory.parent.mkdir(mode=0o700)
         directory.mkdir(mode=0o700)
         intent = intent_fixture()
-        profile = intent.profile.model_copy(update={'controller_revision': SOURCE.product.revision,
-                                                   'product_source_revision': SOURCE.product.revision})
-        manifest = migrate_manifest_v1(manifest_fixture()).model_copy(update={
-            'host': 'wsl2', 'installation_id': profile.installation_id, 'installation_profile': profile.profile,
-            'checkpoint_reference': 'profile-' + profile.operation_id, 'product': SOURCE.product})
+        profile = intent.profile.model_copy(update={'controller_revision': source.product.revision,
+                                                   'product_source_revision': source.product.revision})
+        inventory = manifest_fixture()
+        if catalog is not None:
+            components = tuple(item for service in catalog.services if service.service_id in inventory.resolved_services
+                               for item in service.components)
+            inventory = inventory.model_copy(update={'components': components})
+        manifest = migrate_manifest_v1(inventory).model_copy(update={
+            'host': host, 'installation_id': profile.installation_id, 'installation_profile': profile.profile,
+            'checkpoint_reference': 'profile-' + profile.operation_id, 'product': source.product})
         creation = ProfileLifecycleCheckpoint(
             intent=intent.model_copy(update={'profile': profile}), stage='completed', previous_stage='completed',
             instance_uuid='11111111-1111-1111-1111-111111111111', installation_committed=True,
@@ -131,7 +146,13 @@ class SuccessorTests(unittest.IsolatedAsyncioTestCase):
         (root / 'requirements.lock').write_bytes((Path(__file__).resolve().parents[6] / 'requirements.lock').read_bytes())
         self.commands = {'status': '', '--show-toplevel': str(root), 'remote': OFFICIAL_REPOSITORY,
                          'config': 'remote.origin.url\n' + OFFICIAL_REPOSITORY + '\0', 'ls-tree': self.listing(),
-                         'HEAD': SOURCE.product.revision, 'HEAD^{tree}': 'bb74dd6a503369f6017196bf960da9bf234a5314'}
+                         'HEAD': source.product.revision, 'HEAD^{tree}': 'bb74dd6a503369f6017196bf960da9bf234a5314'}
+        if host == 'native-linux':
+            self.commands['HEAD^{tree}'] = 'ece63a47453c31e9278721e46b2b94c57d8d787e'
+            self.enterContext(patch.object(wsl_source_tree, 'NATIVE_LISTING_SHA256', wsl_source_tree.LISTING_SHA256))
+            self.compare.json.return_value['merge_base_commit']['sha'] = source.product.revision
+            for tree in self.responses[-2:]:
+                tree.json.return_value['tree'][0]['sha'] = '495612ea5b40eceda47446567a1917c4bd84bc9d'
         def command(args):
             if 'status' in args:
                 self.assertIn('--no-optional-locks', args)
@@ -143,6 +164,62 @@ class SuccessorTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.dict('os.environ', {'TSW_INFRA_ROOT': ''}))
         self.enterContext(patch.object(self.source, '_get', side_effect=self.responses * 2))
         return ProductUpgradeService(manifests, adapter, journal, Mock(), operation_lock=Mock())
+
+    async def test_native_successor_cli_rechecks_official_ancestry_and_preserves_inventory_when_offline(self):
+        from tiny_swarm_world.infrastructure.adapters.lifecycle.catalog import NativeComponentCatalog
+        from tiny_swarm_world.infrastructure.composition_lifecycle import build_installation_lifecycle_service
+
+        catalog = NativeComponentCatalog(Path(__file__).resolve().parents[6]).load()
+        service = self.fixture(host='native-linux', catalog=catalog)
+        lifecycle = build_installation_lifecycle_service(self.root)
+        before = service.manifests.path.read_bytes()
+        self.assertEqual(service.installation.successors().candidates(service.manifests.load().manifest), ())
+        with (publication('none', native='preview'),
+              patch('tiny_swarm_world.infrastructure.adapters.cli.lifecycle.build_installation_lifecycle_service',
+                    return_value=lifecycle),
+              patch.object(NativeComponentCatalog, 'load', return_value=catalog),
+              patch.object(PreparedProductInstallation, '_command', side_effect=service.installation._command),
+              patch.object(PreparedProductInstallation, '_host_and_resources'),
+              patch.object(OfficialProductSource, '_get', side_effect=self.responses * 2) as get,
+              redirect_stdout(StringIO()) as output):
+            await main(['update', '--check', '--json'])
+            result = json.loads(output.getvalue())
+            self.assertEqual(result['installed']['revision'], policy.NATIVE_SOURCE.product.revision)
+            item = result['product']['targets'][0]
+            self.assertEqual(item['target'], TAG)
+            self.assertFalse(item['preview']['activation_allowed'])
+            self.assertIn(policy.NATIVE_SOURCE.product.revision + '...' + TARGET.product.revision,
+                          get.call_args_list[4].args[0])
+            get.side_effect = LifecycleStateError('Official release unavailable.')
+            with redirect_stdout(StringIO()) as offline, self.assertRaises(SystemExit) as stopped:
+                await main(['update', '--check', '--json'])
+            self.assertEqual(stopped.exception.code, 1)
+            self.assertEqual(json.loads(offline.getvalue())['product']['status'], 'unverified')
+        self.assertEqual(service.manifests.path.read_bytes(), before)
+        self.assertFalse(service.journal.path.exists())
+
+    async def test_native_activation_grant_cannot_be_borrowed_from_wsl_or_preview(self):
+        service = self.fixture(host='native-linux')
+        with self.assertRaises(LifecycleStateError):
+            await service.preview(TAG)
+        with publication('execute', native='preview'), self.assertRaises(LifecycleStateError):
+            await service.run(TAG, consent=LiveConsent(True, confirmed=True))
+        service.operation_lock.assert_not_called()
+        self.source._get.assert_not_called()
+        with publication('none', native='execute'):
+            self.assertEqual(service.installation.plan(TAG).source, policy.NATIVE_SOURCE)
+        with publication('none', native='preview'), patch.dict(self.commands, {'HEAD': SOURCE.product.revision}), \
+                self.assertRaises(LifecycleStateError):
+            await service.preview(TAG)
+
+    async def test_windows_management_cannot_borrow_a_guest_grant(self):
+        service = self.fixture()
+        with patch.dict('os.environ', {'TSW_WSL_MANAGEMENT_REVISION': 'e' * 40}):
+            with publication('execute'):
+                self.assertIsNone(service.installation.successors().preview(TAG))
+            with publication('execute', windows='preview'):
+                self.assertEqual(service.installation.successors().preview(TAG), TARGET)
+                self.assertIsNone(service.installation.successors().execution(TAG))
 
     async def test_preview_requires_original_and_never_takes_a_lease(self):
         service = self.fixture()
@@ -224,7 +301,7 @@ class SuccessorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bundle_does_not_authorize_regular_validation(self):
         service, bundle = self.bundle_fixture()
-        self.enterContext(patch.object(policy, 'WSL_EXECUTABLE_REVISIONS', (TARGET.product.revision,)))
+        self.enterContext(publication('execute'))
         with patch.dict(self.commands, {'remote': OFFICIAL_REPOSITORY,
                                         'config': 'remote.origin.url\n' + OFFICIAL_REPOSITORY + '\0'}):
             plan = service.installation.plan(TAG)
@@ -275,7 +352,7 @@ class SuccessorTests(unittest.IsolatedAsyncioTestCase):
 
     def execution_service(self):
         service = self.fixture()
-        self.enterContext(patch.object(policy, 'WSL_EXECUTABLE_REVISIONS', (TARGET.product.revision,)))
+        self.enterContext(publication('execute'))
         self.source._get.side_effect = self.responses * 20
         prefix = ['product', 'upgrade', '--to', TAG]
         self.assertTrue(parse_args(prefix + ['--live', '--recover']).recover)
@@ -294,7 +371,7 @@ class SuccessorTests(unittest.IsolatedAsyncioTestCase):
     async def test_successor_apply_preserves_services_and_requires_unique_approval(self):
         service = self.execution_service()
         consent = LiveConsent(True, confirmed=True)
-        with patch.object(policy, 'WSL_EXECUTABLE_REVISIONS', (TARGET.product.revision,) * 2):
+        with publication('execute', duplicate=True):
             with self.assertRaises(LifecycleStateError):
                 await service.run(TAG, consent=consent)
         service.installation.stage.assert_not_called()
@@ -344,7 +421,7 @@ class SuccessorTests(unittest.IsolatedAsyncioTestCase):
 
     def executable_fixture(self):
         service = self.fixture()
-        self.enterContext(patch.object(policy, 'WSL_EXECUTABLE_REVISIONS', (TARGET.product.revision,)))
+        self.enterContext(publication('execute'))
         self.source._get.side_effect = self.responses * 20
         plan = service.installation.plan(TAG)
         checkpoint = policy.ProductCheckpoint(plan=plan, stage='admitted', service_identities={'stack': 'id'})
@@ -355,7 +432,7 @@ class SuccessorTests(unittest.IsolatedAsyncioTestCase):
         service, checkpoint = self.executable_fixture()
         adapter, plan = service.installation, checkpoint.plan
         adapter.validate(plan)
-        with patch.object(policy, 'WSL_EXECUTABLE_REVISIONS', ()), self.assertRaises(LifecycleStateError):
+        with publication(), self.assertRaises(LifecycleStateError):
             adapter.validate(plan)
         for key in ('config', 'remote', 'HEAD^{tree}', 'ls-tree'):
             with self.subTest(key=key), patch.dict(self.commands, {key: 'drift'}), self.assertRaises(LifecycleStateError):
@@ -370,7 +447,7 @@ class SuccessorTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(LifecycleStateError):
             adapter.validate(plan)
         service.journal.path.chmod(0o644)
-        with self.assertRaisesRegex(LifecycleStateError, 'Unsafe WSL product checkpoint'):
+        with self.assertRaisesRegex(LifecycleStateError, 'Unsafe product checkpoint'):
             adapter.validate(plan)
 
     def test_manifest_switch_during_admission_is_refused(self):
@@ -378,7 +455,7 @@ class SuccessorTests(unittest.IsolatedAsyncioTestCase):
         plan = checkpoint.plan
         service.installation._host_and_resources.side_effect = lambda _: service.manifests.save(
             plan.committed_manifest(), expected_token=plan.manifest_token)
-        with self.assertRaisesRegex(LifecycleStateError, 'WSL manifest changed'):
+        with self.assertRaisesRegex(LifecycleStateError, 'wsl2 manifest changed'):
             service.installation.validate(plan)
 
     def test_switch_and_commit_crash_windows_require_matching_activation_and_manifest(self):
@@ -432,7 +509,7 @@ class SuccessorTests(unittest.IsolatedAsyncioTestCase):
     async def test_completed_journal_cannot_grant_preview_or_session_on_drift(self):
         service = self.fixture()
         adapter = service.installation
-        with patch.object(policy, 'WSL_EXECUTABLE_REVISIONS', (TARGET.product.revision,)):
+        with publication('execute'):
             plan = adapter.plan(TAG)
         checkpoint = policy.ProductCheckpoint(plan=plan, stage='completed', service_identities={})
         service.journal.save(checkpoint)

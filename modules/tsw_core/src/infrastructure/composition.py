@@ -332,10 +332,16 @@ def build_portainer_upgrade_journal(lifecycle: Any) -> Any:
     return build(lifecycle)
 
 
-def build_product_upgrade(*, adoption_file=None) -> Any:
+def product_successors(target: str) -> Any:
+    from .composition_product import product_successors as resolve
+
+    return resolve(target)
+
+
+def build_product_upgrade(*, adoption_file=None, lifecycle=None) -> Any:
     from .composition_product import build_product_upgrade as build
 
-    return build(adoption_file=adoption_file, runtime_factory=_runtime,
+    return build(adoption_file=adoption_file, lifecycle=lifecycle, runtime_factory=_runtime,
                  platform_factory=build_platform_services,
                  deployment_factory=build_deployment_services_for_provider)
 

@@ -23,7 +23,7 @@ def inspect_wsl_product_transition(root, lease):
     lease.require_active()
 
 
-def build_product_upgrade(*, adoption_file=None, runtime_factory, platform_factory, deployment_factory):
+def build_product_upgrade(*, adoption_file=None, lifecycle=None, runtime_factory, platform_factory, deployment_factory):
     from tiny_swarm_world.application.services.product_upgrade import ProductUpgradeService
     from tiny_swarm_world.infrastructure.composition_lifecycle import build_installation_lifecycle_service, profile_runtime_factory
     from tiny_swarm_world.infrastructure.adapters.lifecycle.product_installation import PreparedProductInstallation
@@ -32,7 +32,8 @@ def build_product_upgrade(*, adoption_file=None, runtime_factory, platform_facto
     from tiny_swarm_world.infrastructure.adapters.lifecycle.product_runtime import ClassicProductRuntime
     from tiny_swarm_world.infrastructure.process.runner import SubprocessProcessRunner
 
-    lifecycle = build_installation_lifecycle_service()
+    if lifecycle is None:
+        lifecycle = build_installation_lifecycle_service()
     root = lifecycle.catalog.root
     installation = PreparedProductInstallation(root, lifecycle.manifests, lifecycle.catalog,
         OfficialProductSource(), SubprocessProcessRunner(), adoption_file=adoption_file)
@@ -56,3 +57,19 @@ def build_product_upgrade(*, adoption_file=None, runtime_factory, platform_facto
     return ProductUpgradeService(lifecycle.manifests, installation,
         JsonProductJournal(lifecycle.manifests.path.parent / 'product-upgrade.json',
                            source_binder=installation.bind_configuration), runtime, operation_lock=lifecycle.operation_lock, profile_runtime_factory=profile_runtime_factory(lifecycle))
+
+
+def product_successors(target):
+    import os
+    from tiny_swarm_world.domain.lifecycle.product_upgrade import PRODUCT_UPGRADE_TARGETS
+    from tiny_swarm_world.infrastructure.adapters.lifecycle.release_policy import release_policy, reviewed_successors
+
+    # Parsing alone cannot establish the installed platform. The installation
+    # adapter checks the matching grant against inventory and runtime again.
+    windows = bool(os.environ.get('TSW_WSL_MANAGEMENT_REVISION'))
+    document = release_policy()
+    guest = reviewed_successors(document, windows=windows)
+    if windows or target in PRODUCT_UPGRADE_TARGETS or guest.execution(target):
+        return guest
+    native = reviewed_successors(document, native=True)
+    return native if native.execution(target) or not guest.preview(target) else guest

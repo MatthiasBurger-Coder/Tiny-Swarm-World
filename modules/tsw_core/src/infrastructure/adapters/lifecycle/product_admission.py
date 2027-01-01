@@ -9,9 +9,10 @@ import tomllib
 from tiny_swarm_world.application.ports.lifecycle import LifecycleStateError
 from tiny_swarm_world.domain.lifecycle.models import ProductIdentity
 from tiny_swarm_world.domain.lifecycle.product_upgrade import (
-    MIGRATIONS, RC6_MIGRATIONS, RC6_RELEASES, SOURCE_RELEASE, TARGET_RELEASE, TARGET_REVISION,
-    ProductPlan, ProductRelease, WSL_BETA_SOURCE, admit_release_pair, wsl_successor,
+    MIGRATIONS, NATIVE_SOURCE, PRODUCT_UPGRADE_TARGETS, RC6_MIGRATIONS, RC6_RELEASES, SOURCE_RELEASE, TARGET_RELEASE,
+    ProductPlan, ProductRelease, WSL_BETA_SOURCE, admit_release_pair,
 )
+from tiny_swarm_world.infrastructure.adapters.lifecycle.release_policy import installation_successors, reviewed_successors
 from tiny_swarm_world.infrastructure.adapters.lifecycle.desired_images import require_settled_updates
 from tiny_swarm_world.infrastructure.adapters.lifecycle.manifest import decode_manifest
 from tiny_swarm_world.infrastructure.adapters.lifecycle.product_layout import infra_root
@@ -20,7 +21,7 @@ from tiny_swarm_world.infrastructure.adapters.lifecycle.product_layout import in
 def plan(installation, target):
     require_settled_updates(installation.root)
     _clean_source(installation, allow_external=True)
-    if wsl_successor(target) is not None:
+    if target not in PRODUCT_UPGRADE_TARGETS:
         from tiny_swarm_world.infrastructure.adapters.lifecycle.wsl_bundle import require_official_origin
 
         require_official_origin(installation)
@@ -34,22 +35,23 @@ def preview_wsl_successor(installation, target):
     from tiny_swarm_world.infrastructure.adapters.lifecycle.wsl_bundle import preview_origin
     from tiny_swarm_world.infrastructure.adapters.lifecycle.wsl_successor import require_direct_source
 
-    successor = wsl_successor(target)
+    successors = installation.successors()
+    successor = successors.preview(target)
     if successor is None:
-        raise LifecycleStateError('No reviewed WSL successor.')
+        raise LifecycleStateError('No reviewed product successor.')
     require_settled_updates(installation.root)
     _clean_checkout(installation, allow_external=True)
-    with preview_origin(installation) as origin:
+    with preview_origin(installation, allow_bundle=successors.host == 'wsl2') as origin:
         candidate = _build_plan(installation, target)
-        if candidate.target != successor:
-            raise LifecycleStateError('WSL preview resolved a different release.')
+        if candidate.target != successor or candidate.manifest.host != successors.host:
+            raise LifecycleStateError('Product preview resolved a different release.')
         _validate_inputs(installation, candidate)
         require_settled_updates(installation.root)
         _clean_checkout(installation, allow_external=candidate.configuration_source is not None)
         snapshot = installation.manifests.load()
-        require_direct_source(installation, snapshot)
+        require_direct_source(installation, snapshot, host=successors.host)
         if snapshot.token != candidate.manifest_token or snapshot.manifest != candidate.manifest:
-            raise LifecycleStateError('WSL source changed during preview.')
+            raise LifecycleStateError('Product source changed during preview.')
         return {**candidate.preview(), 'source_origin': origin}
 
 
@@ -61,10 +63,12 @@ def _build_plan(installation, target):
     if any(item.startswith('interrupted_write') for item in snapshot.diagnostics):
         raise LifecycleStateError('Interrupted manifest write requires review before product upgrade.')
     manifest = snapshot.manifest
-    if wsl_successor(target) is not None:
+    if target not in PRODUCT_UPGRADE_TARGETS:
         from tiny_swarm_world.infrastructure.adapters.lifecycle.wsl_successor import require_direct_source
 
-        require_direct_source(installation, snapshot)
+        if manifest is None or installation_successors(manifest.host).preview(target) is None:
+            raise LifecycleStateError('No reviewed successor for this installation platform.')
+        require_direct_source(installation, snapshot, host=manifest.host)
     if target in RC6_RELEASES:
         active = installation.state / 'active'
         if active.exists() or active.is_symlink():
@@ -84,8 +88,8 @@ def _build_plan(installation, target):
         recorded = recorded.model_copy(update={'release': TARGET_RELEASE})
     if recorded != source.product:
         raise LifecycleStateError('Installation inventory differs from actual source revision/lock/release; inspect explicit adoption.')
-    target_release, changes = installation.source.resolve(target)
-    admit_release_pair(source, target_release)
+    target_release, changes = installation.source.resolve(target, host=manifest.host)
+    admit_release_pair(source, target_release, installation_successors(manifest.host))
     plan = ProductPlan(source=source, target=target_release, manifest=manifest, manifest_token=snapshot.token,
                        adoption=snapshot.manifest is None, configuration_changes=changes,
                        migrations=RC6_MIGRATIONS if target in RC6_RELEASES else MIGRATIONS,
@@ -97,11 +101,12 @@ def _source_identity(installation):
         revision = installation._command(('git', 'rev-parse', '--verify', 'HEAD'))
         package = tomllib.loads((installation.root / 'pyproject.toml').read_text())['project']['version']
         lock = 'sha256:' + hashlib.sha256((installation.root / 'requirements.lock').read_bytes()).hexdigest()
-        if revision == WSL_BETA_SOURCE.product.revision:
-            if package != WSL_BETA_SOURCE.package_version or lock != WSL_BETA_SOURCE.product.dependency_lock:
-                raise LifecycleStateError('WSL source package or dependency lock differs from the pinned revision.')
-            return WSL_BETA_SOURCE
-        release = TARGET_RELEASE if revision == TARGET_REVISION else SOURCE_RELEASE
+        for pinned in (NATIVE_SOURCE, WSL_BETA_SOURCE):
+            if revision == pinned.product.revision:
+                if package != pinned.package_version or lock != pinned.product.dependency_lock:
+                    raise LifecycleStateError('Product source package or dependency lock differs from the pinned revision.')
+                return pinned
+        release = TARGET_RELEASE if revision == reviewed_successors().target_revision else SOURCE_RELEASE
         return ProductRelease(product=ProductIdentity(release=release, revision=revision, dependency_lock=lock),
                               package_version=package)
     except (OSError, ValueError, KeyError):
@@ -134,16 +139,17 @@ def validate(installation, plan):
     # Revalidate persisted reader metadata before source/runtime/staging effects.
     ProductPlan.model_validate(plan.model_dump())
     observed = None
-    if wsl_successor(plan.target.product.release) is not None:
+    if plan.target.product.release not in PRODUCT_UPGRADE_TARGETS:
         from tiny_swarm_world.infrastructure.adapters.lifecycle.wsl_bundle import require_official_origin
         from tiny_swarm_world.infrastructure.adapters.lifecycle.wsl_successor import validate_transition
 
-        admit_release_pair(plan.source, plan.target)
+        admit_release_pair(plan.source, plan.target, installation_successors(plan.manifest.host))
         require_official_origin(installation)
         observed = installation.manifests.load()
         validate_transition(installation, plan, observed)
-    elif plan.target.product.release in RC6_RELEASES or plan.source.product.revision == WSL_BETA_SOURCE.product.revision:
-        admit_release_pair(plan.source, plan.target)
+    elif plan.target.product.release in RC6_RELEASES or plan.source.product.revision in {
+            NATIVE_SOURCE.product.revision, WSL_BETA_SOURCE.product.revision}:
+        admit_release_pair(plan.source, plan.target, installation_successors(plan.manifest.host))
     require_settled_updates(installation.root)
     _clean_source(installation, allow_external=plan.configuration_source is not None)
     _validate_inputs(installation, plan, observed=observed)
@@ -155,13 +161,13 @@ def _validate_inputs(installation, plan, *, observed=None):
     validate_configuration(installation, plan)
     if installation._source_identity() != plan.source:
         raise LifecycleStateError('Source checkout changed since admission; preserve checkpoint and inspect drift.')
-    resolved, changes = installation.source.resolve(plan.target.product.release)
+    resolved, changes = installation.source.resolve(plan.target.product.release, host=plan.manifest.host)
     if resolved != plan.target or changes != plan.configuration_changes:
         raise LifecycleStateError('Release ref/content moved; pinned operation cannot resume against a different target.')
     installation._host_and_resources(plan)
     snapshot = installation.manifests.load()
     if observed is not None and observed != snapshot:
-        raise LifecycleStateError('WSL manifest changed during transition validation.')
+        raise LifecycleStateError(f'{plan.manifest.host} manifest changed during transition validation.')
     expected = plan.committed_manifest()
     if not ((snapshot.token == plan.manifest_token and snapshot.manifest == (None if plan.adoption else plan.manifest))
             or snapshot.manifest == expected):
